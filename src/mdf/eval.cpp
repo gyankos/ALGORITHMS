@@ -99,8 +99,7 @@ SafeBool eval_bexpr(const BExpr& b, Ctx& c) {
     }
     const auto& a = std::get<BExpr::AVal>(n);
     const Safe l = eval_expr(a.lhs, c), r = eval_expr(a.rhs, c);
-    const auto cmp = Number::compare(l.value, r.value);
-    SafeBool out{a.op == Rop::Ge ? cmp >= 0 : cmp <= 0, 1, {}};
+    SafeBool out{rop_holds(a.op, compare_tolerant(l.value, r.value, c.cfg)), 1, {}};
     merge(out, l.admissible, l.reason);
     merge(out, r.admissible, r.reason);
     return out;

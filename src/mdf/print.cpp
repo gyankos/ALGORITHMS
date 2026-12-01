@@ -58,7 +58,7 @@ std::string to_source(const BExpr& b) {
     if (auto p = std::get_if<BExpr::BVal>(&n))
         return b_operand(p->lhs) + (p->op == Bop::aand ? "&&" : "||") + b_operand(p->rhs);
     const auto& a = std::get<BExpr::AVal>(n);
-    return to_source(a.lhs) + (a.op == Rop::Ge ? ">=" : "<=") + to_source(a.rhs);
+    return to_source(a.lhs) + rop_source(a.op) + to_source(a.rhs);
 }
 
 
@@ -72,7 +72,29 @@ std::ostream& operator<<(std::ostream& os, Aop op) {
 }
 
 std::ostream& operator<<(std::ostream& os, Bop op) { return os << (op == Bop::aand ? "∧" : "∨"); }
-std::ostream& operator<<(std::ostream& os, Rop op) { return os << (op == Rop::Ge ? "≥" : "≤"); }
+std::ostream& operator<<(std::ostream& os, Rop op) {
+    switch (op) {
+        case Rop::Ge: return os << "\u2265";
+        case Rop::Le: return os << "\u2264";
+        case Rop::Lt: return os << '<';
+        case Rop::Gt: return os << '>';
+        case Rop::Eq: return os << '=';
+        case Rop::Ne: return os << "\u2260";
+    }
+    return os;
+}
+
+const char* rop_source(Rop op) noexcept {
+    switch (op) {
+        case Rop::Ge: return ">=";
+        case Rop::Le: return "<=";
+        case Rop::Lt: return "<";
+        case Rop::Gt: return ">";
+        case Rop::Eq: return "==";
+        case Rop::Ne: return "!=";
+    }
+    return "?";
+}
 
 std::ostream& operator<<(std::ostream& os, const Expr& e) {
     const auto& n = e.node();

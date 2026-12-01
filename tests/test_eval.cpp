@@ -136,6 +136,41 @@ void test_run() {
     }
 }
 
+void test_relational_operators() {
+    const Store s{};
+    auto holds = [&](const BExpr& b, const MathConfig& cfg = {}) { return eval(b, s, cfg).value; };
+    // exact numbers: exact comparisons
+    check(holds(lt(Rat(1, 3), Rat(1, 2))) && !holds(gt(Rat(1, 3), Rat(1, 2))), "1/3 < 1/2");
+    check(holds(eq(Rat(2, 4), Rat(1, 2))) && !holds(ne(Int(1), Rat(3, 3))), "2/4 == 1/2, 1 == 3/3");
+    const Expr big = Num(Number(BigInt::pow(BigInt(10), 20)));
+    check(holds(lt(big, big + Int(1))), "10^20 < 10^20 + 1 (exact: no tolerance)");
+    // reals: tolerance
+    check(holds(eq(Real(0.1) + Real(0.2), Real(0.3))), "0.1 + 0.2 == 0.3");
+    check(!holds(lt(Real(0.3), Real(0.1) + Real(0.2))), "0.3 < 0.1 + 0.2 is false");
+    check(holds(eq(Rat(3, 10), Real(0.1) + Real(0.2))), "3/10 == 0.1 + 0.2");
+    check(holds(eq(sin(Pi()), Int(0))), "sin(pi) == 0");
+    check(holds(eq(Real(1e-17), Int(0))) && !holds(lt(Real(-1e-17), Int(0))), "comparisons with 0: 1e-17 == 0");
+    check(holds(gt(Real(1e-6), Int(0))), "1e-6 > 0");
+    check(holds(eq(Real(1e20), Real(1e20 + 1e7))), "relative tolerance on large reals");
+    MathConfig strict;
+    strict.cmp_abs_tolerance = strict.cmp_rel_tolerance = 0;
+    check(!holds(eq(Real(0.1) + Real(0.2), Real(0.3)), strict), "tolerance 0: 0.1 + 0.2 != 0.3");
+    // consistency of the six relations on many pairs
+    const std::vector<Expr> vals{Int(0), Int(-3), Rat(1, 3), Real(1.0 / 3), Real(1e-17), Real(-1e-17), Real(0.3),
+                                 Real(0.1) + Real(0.2), Pi(), Real(3.141592653589793), big, Real(1e20)};
+    int bad = 0;
+    for (const Expr& a : vals)
+        for (const Expr& b : vals) {
+            const bool l = holds(lt(a, b)), e = holds(eq(a, b)), g = holds(gt(a, b));
+            if (int(l) + int(e) + int(g) != 1) ++bad;
+            if (holds(le(a, b)) != (l || e) || holds(ge(a, b)) != (g || e) || holds(ne(a, b)) != !e) ++bad;
+            if (holds(lt(a, b)) != holds(gt(b, a)) || holds(!lt(a, b)) != holds(ge(a, b))) ++bad;
+        }
+    check(bad == 0, "exactly one of <, ==, > holds, and the others agree (" + std::to_string(bad) + " bad)");
+    check_eq(to_source(lt(x1, x2) || ne(x3, Int(0))), "x1<x2||x3!=0", "to_source of the new relations");
+    check_eq(show(eq(x1, Rat(1, 2))), "(Var 1 = Rat 1/2)", "Matita-style printing of ==");
+}
+
 }  // namespace
 
 int main() {
@@ -143,6 +178,7 @@ int main() {
     test_analyses_on_extended_programs();
     test_eval();
     test_run();
+    test_relational_operators();
     std::cout << checks - failures << '/' << checks << " extension checks passed\n";
     return failures == 0 ? 0 : 1;
 }

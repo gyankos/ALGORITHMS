@@ -22,6 +22,8 @@ namespace mdf {
 std::ostream& operator<<(std::ostream& os, Aop op);
 std::ostream& operator<<(std::ostream& os, Bop op);
 std::ostream& operator<<(std::ostream& os, Rop op);
+/// ">=", "<=", "<", ">", "==", "!=".
+const char* rop_source(Rop op) noexcept;
 std::ostream& operator<<(std::ostream& os, const Expr& e);
 std::ostream& operator<<(std::ostream& os, const BExpr& b);
 std::ostream& operator<<(std::ostream& os, const Stm& s);

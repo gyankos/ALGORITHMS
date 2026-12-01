@@ -39,6 +39,11 @@ namespace mdf {
 
 struct MathConfig {
     double tolerance = 1e-12;
+    /// Comparisons involving a Real: a and b are equal when
+    /// |a - b| <= max(cmp_abs_tolerance, cmp_rel_tolerance * max(|a|, |b|)).
+    /// The absolute part makes comparisons with 0 meaningful (1e-17 == 0).
+    double cmp_abs_tolerance = 1e-12;
+    double cmp_rel_tolerance = 1e-12;
     /// Exact results with more decimal digits than this are computed as Real instead
     /// (powers and factorials can be astronomically large).
     std::size_t max_exact_digits = 100000;
@@ -81,6 +86,10 @@ inline Safe apply(Fn f, const Number& x, const MathConfig& cfg = {}) { return ap
 inline Safe apply(Fn f, const Number& x, const Number& y, const MathConfig& cfg = {}) {
     return apply(f, std::vector<Number>{x, y}, cfg);
 }
+
+/// Three-way comparison (-1, 0, 1) used by the relational operators: exact between exact
+/// numbers; when a Real is involved, values within the tolerances of MathConfig are equal.
+int compare_tolerant(const Number& a, const Number& b, const MathConfig& cfg = {});
 
 /// The constants π and e (inexact).
 Number pi_value();

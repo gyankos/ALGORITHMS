@@ -289,6 +289,17 @@ const std::vector<Fn>& all_fns() {
     return fns;
 }
 
+int compare_tolerant(const Number& a, const Number& b, const MathConfig& cfg) {
+    if (a.is_exact() && b.is_exact()) {
+        const auto c = *a.exact() <=> *b.exact();
+        return c < 0 ? -1 : (c > 0 ? 1 : 0);
+    }
+    const double x = a.to_double(), y = b.to_double();
+    const double tol = std::max(cfg.cmp_abs_tolerance, cfg.cmp_rel_tolerance * std::max(std::fabs(x), std::fabs(y)));
+    if (std::fabs(x - y) <= tol) return 0;
+    return x < y ? -1 : 1;
+}
+
 Number pi_value() { return Number::real(PI); }
 Number e_value() { return Number::real(2.71828182845904523536); }
 

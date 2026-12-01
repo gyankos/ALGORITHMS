@@ -30,8 +30,46 @@ namespace mdf {
 // Operators
 // ---------------------------------------------------------------------------
 
-/// `inductive rop`: relational operators.
-enum class Rop { Ge, Le };
+/// `inductive rop`: relational operators.  Ge and Le are the original ones;
+/// Lt, Gt, Eq, Ne are an extension.  All six are decided from one three-way
+/// comparison (with floating-point tolerance when a Real is involved, see
+/// compare_tolerant in mdf/safe_math.hpp), so !(a < b) is exactly a >= b.
+enum class Rop { Ge, Le, Lt, Gt, Eq, Ne };
+
+/// Whether `op` holds for a three-way comparison result c (-1, 0, 1).
+constexpr bool rop_holds(Rop op, int c) noexcept {
+    switch (op) {
+        case Rop::Ge: return c >= 0;
+        case Rop::Le: return c <= 0;
+        case Rop::Lt: return c < 0;
+        case Rop::Gt: return c > 0;
+        case Rop::Eq: return c == 0;
+        case Rop::Ne: return c != 0;
+    }
+    return false;
+}
+/// The relation that holds exactly when `op` does not.
+constexpr Rop rop_negate(Rop op) noexcept {
+    switch (op) {
+        case Rop::Ge: return Rop::Lt;
+        case Rop::Le: return Rop::Gt;
+        case Rop::Lt: return Rop::Ge;
+        case Rop::Gt: return Rop::Le;
+        case Rop::Eq: return Rop::Ne;
+        case Rop::Ne: return Rop::Eq;
+    }
+    return op;
+}
+/// The relation with its operands swapped: a op b  ⇔  b (rop_swap op) a.
+constexpr Rop rop_swap(Rop op) noexcept {
+    switch (op) {
+        case Rop::Ge: return Rop::Le;
+        case Rop::Le: return Rop::Ge;
+        case Rop::Lt: return Rop::Gt;
+        case Rop::Gt: return Rop::Lt;
+        default: return op;
+    }
+}
 /// `inductive aop`: arithmetic operators.
 enum class Aop { sum, dif, tim };
 /// `inductive bop`: boolean connectives.
@@ -337,6 +375,14 @@ inline Expr operator*(Expr a, Expr b) { return Val(std::move(a), Aop::tim, std::
 /// interpretation "Bexp less/greater or equal": x ≤ y = AVal x Le y, x ≥ y = AVal x Ge y.
 inline BExpr operator<=(Expr a, Expr b) { return AVal(std::move(a), Rop::Le, std::move(b)); }
 inline BExpr operator>=(Expr a, Expr b) { return AVal(std::move(a), Rop::Ge, std::move(b)); }
+/// The other relations as functions: on Expr, C++ == and < are structural equality and
+/// ordering (used by std::set and friends), so they cannot build tests.
+inline BExpr le(Expr a, Expr b) { return AVal(std::move(a), Rop::Le, std::move(b)); }
+inline BExpr ge(Expr a, Expr b) { return AVal(std::move(a), Rop::Ge, std::move(b)); }
+inline BExpr lt(Expr a, Expr b) { return AVal(std::move(a), Rop::Lt, std::move(b)); }
+inline BExpr gt(Expr a, Expr b) { return AVal(std::move(a), Rop::Gt, std::move(b)); }
+inline BExpr eq(Expr a, Expr b) { return AVal(std::move(a), Rop::Eq, std::move(b)); }
+inline BExpr ne(Expr a, Expr b) { return AVal(std::move(a), Rop::Ne, std::move(b)); }
 /// interpretation "Bexp not/and/or".
 inline BExpr operator!(BExpr a) { return Not(std::move(a)); }
 inline BExpr operator&&(BExpr a, BExpr b) { return BVal(std::move(a), Bop::aand, std::move(b)); }
