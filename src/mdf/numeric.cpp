@@ -280,6 +280,8 @@ BigInt BigInt::pow(const BigInt& base, std::uint64_t exp) {
 BigInt BigInt::iroot(const BigInt& a, std::uint64_t n) {
     if (a.is_negative() || n == 0) throw std::domain_error("BigInt::iroot");
     if (a.is_zero() || n == 1) return a;
+    // a < 10^digits <= 2^(4·digits): for n >= 4·digits the root is in [1, 2), i.e. 1.
+    if (n >= 4 * static_cast<std::uint64_t>(a.digits())) return BigInt(1);
     // Start above the root: 10^ceil(digits/n) > a^(1/n).
     BigInt x = pow(BigInt(10), (a.digits() + n - 1) / n);
     const BigInt nn(static_cast<long long>(n)), n1(static_cast<long long>(n - 1));
