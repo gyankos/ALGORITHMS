@@ -1,9 +1,11 @@
-cmake_minimum_required(VERSION 3.16)
+cmake_minimum_required(VERSION 3.20)
 
-project(matita_dataflow
+project(formallogic
         VERSION 1.0.0
-        DESCRIPTION "C++ port of the Matita Dataflow Library (Giacomo Bergami, 2013)"
+        DESCRIPTION "Theory of concurrent systems (CCS, HML) and the Matita Dataflow Library in C++"
         LANGUAGES CXX)
+
+set(CMAKE_CXX_STANDARD 20)
 
 option(MDF_BUILD_EXAMPLES "Build the all_lib example program" ON)
 option(MDF_BUILD_TESTS "Build the unit and regression tests" ON)
@@ -63,6 +65,19 @@ if(MDF_BUILD_TESTS)
     set_tests_properties(compare_runs PROPERTIES FAIL_REGULAR_EXPRESSION "WORKLIST DISAGREES")
   endif()
 endif()
+
+# --------------------------------------------------------------------------
+# Theory of Concurrent Systems: HML and CCS (from jackbergus/theory_of_concurrent_systems)
+# --------------------------------------------------------------------------
+add_library(hmllib SHARED src/hml/hml_formula.cpp include/hml/hml_formula.h src/hml/system.cpp include/hml/system.h src/hml/Rel.cpp include/hml/Rel.h src/hml/LTS.cpp include/hml/LTS.h src/hml/semantics.cpp include/hml/semantics.h include/hml/hml.h)
+target_include_directories(hmllib PUBLIC $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>)
+add_executable(hml main_hml.cpp)
+target_link_libraries(hml hmllib)
+
+add_library(ccslib SHARED src/ccs/act.cpp src/ccs/ccs.cpp src/ccs/generate_lts.cpp)
+target_include_directories(ccslib PUBLIC $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>)
+add_executable(ccs main_ccs.cpp)
+target_link_libraries(ccs ccslib)
 
 include(GNUInstallDirs)
 install(TARGETS matita_dataflow EXPORT matita_dataflowTargets
