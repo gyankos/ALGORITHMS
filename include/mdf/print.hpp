@@ -29,6 +29,10 @@ std::ostream& operator<<(std::ostream& os, const IdxStm& s);
 std::ostream& operator<<(std::ostream& os, const Block& b);
 std::ostream& operator<<(std::ostream& os, const LabelExt& l);
 
+/// Source-like rendering: x1+x4, (x1+x4)*(x2-x1), x1/(7/2), sqrt(x1), -x2, x1^x2, pi, x2>=x1, !(b), b&&c.
+std::string to_source(const Expr& e);
+std::string to_source(const BExpr& b);
+
 template <class A>
 std::ostream& operator<<(std::ostream& os, const List<A>& l);
 template <class A>

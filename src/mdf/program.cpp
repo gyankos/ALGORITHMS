@@ -142,9 +142,13 @@ List<Flow> fflowR(const Stm& s) {
 List<nat> FVe(const Expr& e) {
     const auto& n = e.node();
     if (auto p = std::get_if<Expr::Var>(&n)) return {p->id};
-    if (std::holds_alternative<Expr::Nat>(n)) return {};
-    const auto& v = std::get<Expr::Val>(n);
-    return union_(nat_eq, FVe(v.lhs), FVe(v.rhs));
+    if (auto a = std::get_if<Expr::App>(&n)) {  // extension: like Val, folded over the arguments
+        List<nat> acc = FVe(a->args.front());
+        for (std::size_t k = 1; k < a->args.size(); ++k) acc = union_(nat_eq, acc, FVe(a->args[k]));
+        return acc;
+    }
+    if (auto v = std::get_if<Expr::Val>(&n)) return union_(nat_eq, FVe(v->lhs), FVe(v->rhs));
+    return {};  // Nat, and the extension literals Num, Const
 }
 
 List<nat> FVb(const BExpr& e) {
@@ -167,6 +171,11 @@ List<nat> FV(const IdxStm& s) {
 }
 
 List<Expr> AExp_a(const Expr& e) {
+    if (const auto* a = std::get_if<Expr::App>(&e.node())) {  // extension: a non-trivial expression, like Val
+        List<Expr> acc = AExp_a(a->args.front());
+        for (std::size_t k = 1; k < a->args.size(); ++k) acc = union_(expr_eq, acc, AExp_a(a->args[k]));
+        return union_(expr_eq, List<Expr>{e}, acc);
+    }
     const auto* v = std::get_if<Expr::Val>(&e.node());
     if (!v) return {};
     return union_(expr_eq, List<Expr>{e}, union_(expr_eq, AExp_a(v->lhs), AExp_a(v->rhs)));

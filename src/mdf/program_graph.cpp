@@ -6,48 +6,6 @@
 
 namespace mdf {
 
-// --------------------------------------------------------------------------- rendering
-
-namespace {
-
-const char* op_string(Aop op) {
-    switch (op) {
-        case Aop::sum: return "+";
-        case Aop::dif: return "-";
-        case Aop::tim: return "*";
-    }
-    return "?";
-}
-
-std::string operand(const Expr& e) {
-    return e.is_val() ? "(" + to_source(e) + ")" : to_source(e);
-}
-
-std::string b_operand(const BExpr& b) {
-    return std::holds_alternative<BExpr::BVal>(b.node()) ? "(" + to_source(b) + ")" : to_source(b);
-}
-
-}  // namespace
-
-std::string to_source(const Expr& e) {
-    const auto& n = e.node();
-    if (auto p = std::get_if<Expr::Var>(&n)) return "x" + std::to_string(p->id);
-    if (auto p = std::get_if<Expr::Nat>(&n)) return std::to_string(p->value);
-    const auto& v = std::get<Expr::Val>(n);
-    return operand(v.lhs) + op_string(v.op) + operand(v.rhs);
-}
-
-std::string to_source(const BExpr& b) {
-    const auto& n = b.node();
-    if (std::holds_alternative<BExpr::TT>(n)) return "true";
-    if (std::holds_alternative<BExpr::FF>(n)) return "false";
-    if (auto p = std::get_if<BExpr::Not>(&n)) return "!(" + to_source(p->arg) + ")";
-    if (auto p = std::get_if<BExpr::BVal>(&n))
-        return b_operand(p->lhs) + (p->op == Bop::aand ? "&&" : "||") + b_operand(p->rhs);
-    const auto& a = std::get<BExpr::AVal>(n);
-    return to_source(a.lhs) + (a.op == Rop::Ge ? ">=" : "<=") + to_source(a.rhs);
-}
-
 std::string fact_string(nat var) { return "x" + std::to_string(var); }
 std::string fact_string(const Expr& e) { return to_source(e); }
 std::string fact_string(const RDef& d) {

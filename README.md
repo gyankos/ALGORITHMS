@@ -10,6 +10,11 @@ Formal methods in C++20, in one CMake project:
 * **Program graphs** (`include/mdf/program_graph.hpp`, `include/ccs/to_lts.h`): a While
   program, annotated with the results of its dataflow analyses, and a CCS term become the
   same `LTS` structure, so the same HML checker proves properties of both.
+* **Numbers and safe mathematics** (`include/mdf/numeric.hpp`, `safe_math.hpp`, `eval.hpp`):
+  the While language extended from ℕ to ℤ, ℚ (exact, arbitrary precision) and ℝ, with
+  mathematical functions that never return NaN or ±inf. Each one returns a safe value plus
+  an *admissible* flag (1 or 0). An interpreter runs programs and reports every
+  inadmissible step.
 
 ## Build
 
@@ -18,6 +23,7 @@ cmake -S . -B build
 cmake --build build
 cd build && ctest            # all tests (dataflow, HML, program graphs, Matita reference)
 ./build/program_graph        # HML properties of While programs and of a CCS process
+./build/numeric              # safe functions, exact arithmetic, programs with diagnostics
 ./build/all_lib              # dataflow: the queries of all_lib.ma (faithful port)
 ./build/compare              # dataflow: faithful vs corrected analyses
 ./build/hml  ./build/ccs     # the original HML and CCS examples
@@ -30,7 +36,7 @@ No third-party dependencies.
 |---|---|---|
 | `hmllib` | HML formulas, `LTS`/`Rel`, semantics, `solve_system`, `inv`/`pos`/`even`/`safe` | |
 | `ccslib` | CCS terms, `build_graph`, `ccs_to_lts` | `hmllib` |
-| `matita_dataflow` | While syntax, the dataflow analyses (`mdf::`, `mdf::fixed::`) | |
+| `matita_dataflow` | While syntax, the dataflow analyses (`mdf::`, `mdf::fixed::`), numbers, safe math, interpreter | |
 | `mdf_lts` | `ProgramGraph`: While programs as `LTS`, dataflow facts as actions | `matita_dataflow`, `hmllib` |
 
 ## Program graphs: dataflow meets HML
@@ -84,6 +90,89 @@ Running `program_graph` shows, among others:
 * **CCS through the same checker:** `ccs_to_lts` numbers the states of `build_graph` and
   returns an `LTS` (labels `a`, `~a`, `tau`). For `BAD := coin.(coffee.0 + tea.BAD)`, HML
   shows it may deadlock.
+
+## Numbers and safe mathematics
+
+The original Matita library has only natural numbers and no evaluator: its analyses read
+the syntax of programs. The C++ version extends the language and adds an interpreter. The
+original constructors and every result on the original programs are unchanged; the Matita
+reference test still matches byte for byte.
+
+**Numbers** (`mdf/numeric.hpp`) form the tower ℕ ⊂ ℤ ⊂ ℚ ⊂ ℝ:
+
+* `BigInt` and `Rational` are arbitrary precision and exact, written from scratch with no
+  dependencies. They are tested against 5,000 vectors from Python's `int` and `Fraction`.
+* Reals are `double`s.
+* A `Number` is always kept in its most specific form: `6/3` is the natural 2. Results stay
+  exact while the true result is rational: `7/2`, `2^-3 = 1/8`, `sqrt(9/4) = 3/2`,
+  `8^(2/3) = 4`, `25!`, `exp(0) = 1`. Otherwise they are reals.
+
+**Syntax.** Literals `Int(-3)`, `Rat(7, 2)`, `Real(0.5)`, `Num(n)`; the constants `Pi()` and
+`E()`; division `a / b`, unary `-a`, and the functions below, through `call(Fn, …)` or named
+builders such as `sqrt(x)` and `atan2(y, x)`. The analyses (faithful and corrected), the
+printers and the program graphs all handle them. In particular, `sqrt(x1)` is an available
+expression like `x1+x2`.
+
+**Safe functions** (`mdf/safe_math.hpp`). `apply(f, args)` returns `Safe{value, admissible,
+reason}`:
+
+* **Admissible = 1:** the function is defined at the arguments, and the value is its result.
+* **Admissible = 0:** the value is the one Lean's Mathlib uses for its total functions. That
+  is the real part of the principal complex value when there is one, and 0 otherwise.
+  `mod(x, 0) = x` follows Lean. An inexact result too large for a `double` becomes ±the
+  largest finite double.
+
+| Function | Inadmissible when | Safe value |
+|---|---|---|
+| `x / y`, `idiv(x, y)` | y = 0 | 0 |
+| `mod(x, y)` (Euclidean, 0 ≤ r < \|y\|) | y = 0 | x |
+| `sqrt(x)`, `root(x, n)` | x < 0 and n even; n not a positive integer | real part: 0 for `sqrt`, \|x\|^(1/n)·cos(π/n); 0 |
+| `pow(x, y)` | x < 0, y not an integer; x = 0, y < 0 | \|x\|^y·cos(πy); 0 |
+| `log`, `log2`, `log10`, `logb(x, b)` | x ≤ 0; b ≤ 0 or b = ±1 | log\|x\| (scaled); 0 for log 0 and b = ±1 |
+| `asin(x)`, `acos(x)` | \|x\| > 1 | ±π/2; 0 or π |
+| `atan2(y, x)` | x = y = 0 | 0 |
+| `tan`, `sec` / `cot`, `csc` | at π/2 + kπ / at kπ | 0 |
+| `acosh(x)` | x < 1 | acosh\|x\| for x < −1, else 0 |
+| `atanh(x)` | \|x\| ≥ 1 | ½·log\|(1+x)/(1−x)\|; 0 at ±1 |
+| `gamma(x)`, `fact(x)` = Γ(x+1) | pole at 0, −1, −2, … | 0 |
+| `exp`, `sinh`, `cosh`, `pow`, `*`, … | result beyond the `double` range | ±1.797…e308 |
+| always admissible | `+ - *` (exact), `neg`, `abs`, `sign`, `floor`, `ceil`, `round` (half away from 0), `trunc`, `min`, `max`, `sin`, `cos`, `atan`, `tanh`, `asinh`, `hypot` | |
+
+`exp(-y)` is admissible for every real `y`. A negative base with a decimal exponent, such
+as `(-e)^0.5`, is not.
+
+**Tolerance** (`MathConfig::tolerance`, default 1e-12) applies only to inexact arguments,
+in two cases:
+
+* Poles at irrational points: floating point cannot represent π/2, so `tan(pi/2)` sees
+  cos ≈ 6e-17 and would otherwise return 1.6e16. It is flagged when
+  |cos x| ≤ tol·max(1, |x|).
+* Rounding just outside a domain edge is snapped back and admissible: `sqrt(-1e-17) = 0`,
+  `asin(1 + 1e-16) = π/2`.
+
+Every other test is exact equality, so `1/1e-300` and `log(1e-300)` are admissible.
+The values and flags match the real parts of Python's `cmath` principal values on a grid
+of 250 inputs (`tests/numeric/gen_cmath.py`).
+
+**Interpreter** (`mdf/eval.hpp`):
+
+* `eval(expr, store)` returns a `Safe`, and `eval(bexpr, store)` a `SafeBool`. Admissible
+  is 1 only if every operation was. Reading an unassigned variable gives 0 with
+  admissible 0.
+* `run(program, store, {fuel, …})` executes a program with a step budget. It returns the
+  final store, `admissible`, `terminated`, the number of steps, and a `Diagnostic` (label,
+  step, message) for each inadmissible step, for example
+  `label 2, step 3: log(x1+(1/2)) with 0: logarithm of 0`.
+
+```cpp
+const Expr x1 = Var(1), x2 = Var(2), x3 = Var(3);
+// x1 := 2; x2 := 1; x3 := 0; while x3 <= 4 do (x2 := (x2 + x1/x2)/2; x3 := x3 + 1)
+Program newton(assign(1, Int(2)) >> assign(2, Int(1)) >> assign(3, Int(0)) >>
+               While(x3 <= Int(4), assign(2, (x2 + x1 / x2) / Int(2)) >> assign(3, x3 + Int(1))));
+Execution ex = run(newton);   // x2 = 886731088897/627013566048, exact; ex.admissible == 1
+
+Safe s = apply(Fn::tan, eval(Pi() / Int(2), {}).value);   // s.value == 0.0, s.admissible == 0
+```
 
 ## Theory of Concurrent Systems (CCS and HML)
 

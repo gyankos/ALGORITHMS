@@ -21,6 +21,8 @@
 #include <variant>
 
 #include "mdf/list_ops.hpp"
+#include "mdf/numeric.hpp"
+#include "mdf/safe_math.hpp"
 
 namespace mdf {
 
@@ -49,22 +51,36 @@ inline std::size_t hash_mix(std::size_t seed, std::size_t v) noexcept {
 // expr
 // ---------------------------------------------------------------------------
 
-/// `inductive expr ≝ Var : nat → expr | Nat : nat → expr | Val : expr → aop → expr → expr`.
+/// The named constants of the extended language.
+enum class Constant { pi, e };
+
+/// `inductive expr ≝ Var : nat → expr | Nat : nat → expr | Val : expr → aop → expr → expr`,
+/// extended (not in the Matita original) with
+///   Num    a literal of the numeric tower (integer, rational or real),
+///   Const  π or e,
+///   App    a function applied to its arguments (division, powers, sqrt, log, sin, …).
 class Expr {
 public:
     struct Var { nat id; };
     struct Nat { nat value; };
     struct Val;
-    using Node = std::variant<Var, Nat, Val>;
+    struct Num { Number value; };
+    struct Const { Constant c; };
+    struct App;
+    using Node = std::variant<Var, Nat, Val, Num, Const, App>;
 
     Expr(Var v);
     Expr(Nat n);
     Expr(Val v);
+    Expr(Num n);
+    Expr(Const c);
+    Expr(App a);  ///< throws std::invalid_argument if the number of arguments is not fn_arity
 
     const Node& node() const noexcept;
     bool is_var() const noexcept;
     bool is_nat() const noexcept;
     bool is_val() const noexcept;
+    bool is_app() const noexcept;
 
     friend bool operator==(const Expr& a, const Expr& b);
     friend std::strong_ordering operator<=>(const Expr& a, const Expr& b);
@@ -79,6 +95,11 @@ struct Expr::Val {
     Expr lhs;
     Aop op;
     Expr rhs;
+};
+
+struct Expr::App {
+    Fn fn;
+    std::vector<Expr> args;
 };
 
 inline const Expr::Node& Expr::node() const noexcept { return *node_; }
@@ -233,7 +254,9 @@ inline bool isAAssign(const Block& b) noexcept { return std::holds_alternative<A
 ///   Nat a   vs Nat c   ⇒ false      (!)
 ///   Val ... vs Val ... ⇒ componentwise
 /// so it is neither reflexive on Nat nor symmetric.  Use operator== for real
-/// structural equality.
+/// structural equality.  The extension constructors are compared structurally:
+/// Num vs Num by value (kind included), Const vs Const, App vs App by function and
+/// argument-wise expr_e (like Val).
 bool expr_e(const Expr& x, const Expr& y);
 /// `bexpr_e`.
 bool bexpr_e(const BExpr& x, const BExpr& y);
@@ -247,6 +270,59 @@ bool asset_e(const Block& a, const Block& b);
 inline Expr Var(nat n) { return Expr(Expr::Var{n}); }
 inline Expr Nat(nat n) { return Expr(Expr::Nat{n}); }
 inline Expr Val(Expr a, Aop op, Expr b) { return Expr(Expr::Val{std::move(a), op, std::move(b)}); }
+
+// Extension: numeric literals, constants and functions.
+inline Expr Num(Number n) { return Expr(Expr::Num{std::move(n)}); }
+inline Expr Int(long long n) { return Num(Number(n)); }
+/// The exact rational n/d (throws std::domain_error if d == 0).
+inline Expr Rat(long long n, long long d) { return Num(Number(Rational(BigInt(n), BigInt(d)))); }
+/// An inexact real literal (throws std::domain_error if not finite).
+inline Expr Real(double d) { return Num(Number::real(d)); }
+inline Expr Pi() { return Expr(Expr::Const{Constant::pi}); }
+inline Expr E() { return Expr(Expr::Const{Constant::e}); }
+inline Expr call(Fn f, std::vector<Expr> args) { return Expr(Expr::App{f, std::move(args)}); }
+inline Expr call(Fn f, Expr x) { return call(f, std::vector<Expr>{std::move(x)}); }
+inline Expr call(Fn f, Expr x, Expr y) { return call(f, std::vector<Expr>{std::move(x), std::move(y)}); }
+
+inline Expr operator/(Expr a, Expr b) { return call(Fn::div, std::move(a), std::move(b)); }
+inline Expr operator-(Expr a) { return call(Fn::neg, std::move(a)); }
+inline Expr idiv(Expr a, Expr b) { return call(Fn::idiv, std::move(a), std::move(b)); }
+inline Expr mod(Expr a, Expr b) { return call(Fn::mod, std::move(a), std::move(b)); }
+inline Expr pow(Expr a, Expr b) { return call(Fn::pow, std::move(a), std::move(b)); }
+inline Expr abs(Expr a) { return call(Fn::abs, std::move(a)); }
+inline Expr sign(Expr a) { return call(Fn::sign, std::move(a)); }
+inline Expr floor(Expr a) { return call(Fn::floor, std::move(a)); }
+inline Expr ceil(Expr a) { return call(Fn::ceil, std::move(a)); }
+inline Expr round(Expr a) { return call(Fn::round, std::move(a)); }
+inline Expr trunc(Expr a) { return call(Fn::trunc, std::move(a)); }
+inline Expr min(Expr a, Expr b) { return call(Fn::min, std::move(a), std::move(b)); }
+inline Expr max(Expr a, Expr b) { return call(Fn::max, std::move(a), std::move(b)); }
+inline Expr sqrt(Expr a) { return call(Fn::sqrt, std::move(a)); }
+inline Expr root(Expr a, Expr n) { return call(Fn::root, std::move(a), std::move(n)); }
+inline Expr exp(Expr a) { return call(Fn::exp, std::move(a)); }
+inline Expr log(Expr a) { return call(Fn::log, std::move(a)); }
+inline Expr log2(Expr a) { return call(Fn::log2, std::move(a)); }
+inline Expr log10(Expr a) { return call(Fn::log10, std::move(a)); }
+inline Expr logb(Expr a, Expr base) { return call(Fn::logb, std::move(a), std::move(base)); }
+inline Expr sin(Expr a) { return call(Fn::sin, std::move(a)); }
+inline Expr cos(Expr a) { return call(Fn::cos, std::move(a)); }
+inline Expr tan(Expr a) { return call(Fn::tan, std::move(a)); }
+inline Expr cot(Expr a) { return call(Fn::cot, std::move(a)); }
+inline Expr sec(Expr a) { return call(Fn::sec, std::move(a)); }
+inline Expr csc(Expr a) { return call(Fn::csc, std::move(a)); }
+inline Expr asin(Expr a) { return call(Fn::asin, std::move(a)); }
+inline Expr acos(Expr a) { return call(Fn::acos, std::move(a)); }
+inline Expr atan(Expr a) { return call(Fn::atan, std::move(a)); }
+inline Expr atan2(Expr y, Expr x) { return call(Fn::atan2, std::move(y), std::move(x)); }
+inline Expr sinh(Expr a) { return call(Fn::sinh, std::move(a)); }
+inline Expr cosh(Expr a) { return call(Fn::cosh, std::move(a)); }
+inline Expr tanh(Expr a) { return call(Fn::tanh, std::move(a)); }
+inline Expr asinh(Expr a) { return call(Fn::asinh, std::move(a)); }
+inline Expr acosh(Expr a) { return call(Fn::acosh, std::move(a)); }
+inline Expr atanh(Expr a) { return call(Fn::atanh, std::move(a)); }
+inline Expr hypot(Expr a, Expr b) { return call(Fn::hypot, std::move(a), std::move(b)); }
+inline Expr gamma(Expr a) { return call(Fn::gamma, std::move(a)); }
+inline Expr fact(Expr a) { return call(Fn::fact, std::move(a)); }
 
 inline BExpr tt() { return BExpr(BExpr::TT{}); }  ///< ⊤
 inline BExpr ff() { return BExpr(BExpr::FF{}); }  ///< ⊥

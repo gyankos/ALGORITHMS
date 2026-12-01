@@ -2,6 +2,9 @@
 // Original Matita code: Giacomo Bergami (c) 2013. GNU GPL v3 or later (see COPYING).
 #include "mdf/syntax.hpp"
 
+#include <algorithm>
+#include <stdexcept>
+#include <string>
 #include <type_traits>
 
 namespace mdf {
@@ -42,6 +45,18 @@ Expr::Expr(Val v)
     node_ = std::make_shared<const Node>(std::move(v));
 }
 
+Expr::Expr(Num n) : hash_(hash_mix(4, n.value.hash())) { node_ = std::make_shared<const Node>(std::move(n)); }
+Expr::Expr(Const c) : node_(std::make_shared<const Node>(c)), hash_(hash_mix(5, h_enum(c.c))) {}
+Expr::Expr(App a) {
+    if (static_cast<int>(a.args.size()) != fn_arity(a.fn))
+        throw std::invalid_argument(std::string("wrong number of arguments for ") + fn_name(a.fn));
+    std::size_t h = hash_mix(6, h_enum(a.fn));
+    for (const Expr& x : a.args) h = hash_mix(h, x.hash());
+    hash_ = h;
+    node_ = std::make_shared<const Node>(std::move(a));
+}
+
+bool Expr::is_app() const noexcept { return std::holds_alternative<App>(*node_); }
 bool Expr::is_var() const noexcept { return std::holds_alternative<Var>(*node_); }
 bool Expr::is_nat() const noexcept { return std::holds_alternative<Nat>(*node_); }
 bool Expr::is_val() const noexcept { return std::holds_alternative<Val>(*node_); }
@@ -59,6 +74,15 @@ std::strong_ordering operator<=>(const Expr& a, const Expr& b) {
     return compare_variant(x, y, [&]() -> std::strong_ordering {
         if (auto p = std::get_if<Expr::Var>(&x)) return p->id <=> std::get<Expr::Var>(y).id;
         if (auto p = std::get_if<Expr::Nat>(&x)) return p->value <=> std::get<Expr::Nat>(y).value;
+        if (auto p = std::get_if<Expr::Num>(&x)) return p->value <=> std::get<Expr::Num>(y).value;
+        if (auto p = std::get_if<Expr::Const>(&x)) return cmp(p->c, std::get<Expr::Const>(y).c);
+        if (auto p = std::get_if<Expr::App>(&x)) {
+            const auto& q = std::get<Expr::App>(y);
+            if (auto c = cmp(p->fn, q.fn); c != 0) return c;
+            for (std::size_t k = 0; k < p->args.size() && k < q.args.size(); ++k)
+                if (auto c = p->args[k] <=> q.args[k]; c != 0) return c;
+            return p->args.size() <=> q.args.size();
+        }
         const auto& u = std::get<Expr::Val>(x);
         const auto& v = std::get<Expr::Val>(y);
         if (auto c = u.lhs <=> v.lhs; c != 0) return c;
@@ -211,6 +235,22 @@ bool expr_e(const Expr& x, const Expr& y) {
         // Original: `Nat a ⇒ match y with [ Var c ⇒ eqb a c | _ ⇒ false]`.
         auto q = std::get_if<Expr::Var>(&b);
         return q && eqb(p->value, q->id);
+    }
+    // Extension constructors: structural.
+    if (auto p = std::get_if<Expr::Num>(&a)) {
+        auto q = std::get_if<Expr::Num>(&b);
+        return q && p->value == q->value;
+    }
+    if (auto p = std::get_if<Expr::Const>(&a)) {
+        auto q = std::get_if<Expr::Const>(&b);
+        return q && p->c == q->c;
+    }
+    if (auto p = std::get_if<Expr::App>(&a)) {
+        auto q = std::get_if<Expr::App>(&b);
+        if (!q || p->fn != q->fn || p->args.size() != q->args.size()) return false;
+        for (std::size_t k = 0; k < p->args.size(); ++k)
+            if (!expr_e(p->args[k], q->args[k])) return false;
+        return true;
     }
     const auto& u = std::get<Expr::Val>(a);
     auto v = std::get_if<Expr::Val>(&b);

@@ -19,7 +19,10 @@ add_library(matita_dataflow
   src/mdf/program.cpp
   src/mdf/analyses.cpp
   src/mdf/print.cpp
-  src/mdf/fixed.cpp)
+  src/mdf/fixed.cpp
+  src/mdf/numeric.cpp
+  src/mdf/safe_math.cpp
+  src/mdf/eval.cpp)
 add_library(matita_dataflow::matita_dataflow ALIAS matita_dataflow)
 
 target_include_directories(matita_dataflow PUBLIC
@@ -53,7 +56,7 @@ add_executable(ccs examples/main_ccs.cpp)
 target_link_libraries(ccs ccslib)
 
 if(MDF_BUILD_EXAMPLES)
-  foreach(example all_lib compare program_graph)
+  foreach(example all_lib compare program_graph numeric)
     add_executable(${example} examples/${example}.cpp)
     target_link_libraries(${example} PRIVATE matita_dataflow mdf_lts ccslib)
     if(MSVC)
@@ -70,6 +73,18 @@ if(MDF_BUILD_TESTS)
     target_compile_options(mdf_tests PRIVATE /utf-8)
   endif()
   add_test(NAME unit_tests COMMAND mdf_tests)
+
+  add_executable(numeric_tests tests/test_numeric.cpp)
+  target_link_libraries(numeric_tests PRIVATE matita_dataflow)
+  add_test(NAME numeric_tests COMMAND numeric_tests ${CMAKE_CURRENT_SOURCE_DIR}/tests/numeric/vectors.txt)
+
+  add_executable(safe_math_tests tests/test_safe_math.cpp)
+  target_link_libraries(safe_math_tests PRIVATE matita_dataflow)
+  add_test(NAME safe_math_tests COMMAND safe_math_tests ${CMAKE_CURRENT_SOURCE_DIR}/tests/numeric/cmath_vectors.txt)
+
+  add_executable(eval_tests tests/test_eval.cpp)
+  target_link_libraries(eval_tests PRIVATE matita_dataflow)
+  add_test(NAME eval_tests COMMAND eval_tests)
 
   add_executable(hml_tests tests/test_hml.cpp)
   target_link_libraries(hml_tests PRIVATE hmllib)

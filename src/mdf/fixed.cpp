@@ -11,11 +11,14 @@ namespace mdf::fixed {
 Set<nat> fv(const Expr& e) {
     const auto& n = e.node();
     if (auto p = std::get_if<Expr::Var>(&n)) return {p->id};
-    if (std::holds_alternative<Expr::Nat>(n)) return {};
-    const auto& v = std::get<Expr::Val>(n);
-    Set<nat> out = fv(v.lhs);
-    out.merge(fv(v.rhs));
-    return out;
+    Set<nat> out;
+    if (auto a = std::get_if<Expr::App>(&n))
+        for (const Expr& x : a->args) out.merge(fv(x));
+    if (auto v = std::get_if<Expr::Val>(&n)) {
+        out = fv(v->lhs);
+        out.merge(fv(v->rhs));
+    }
+    return out;  // Nat, Num, Const: no variables
 }
 
 Set<nat> fv(const BExpr& b) {
@@ -46,6 +49,11 @@ Set<nat> fv(const Program& p) {
 }
 
 Set<Expr> aexp(const Expr& e) {
+    if (const auto* a = std::get_if<Expr::App>(&e.node())) {
+        Set<Expr> out{e};
+        for (const Expr& x : a->args) out.merge(aexp(x));
+        return out;
+    }
     const auto* v = std::get_if<Expr::Val>(&e.node());
     if (!v) return {};
     Set<Expr> out{e};

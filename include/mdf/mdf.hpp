@@ -12,3 +12,6 @@
 #include "mdf/analyses.hpp"
 #include "mdf/print.hpp"
 #include "mdf/fixed.hpp"
+#include "mdf/numeric.hpp"
+#include "mdf/safe_math.hpp"
+#include "mdf/eval.hpp"

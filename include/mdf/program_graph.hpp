@@ -28,12 +28,9 @@
 
 #include "mdf/analyses.hpp"
 #include "mdf/fixed.hpp"
+#include "mdf/print.hpp"
 
 namespace mdf {
-
-/// Source-like rendering used for actions and facts: x1+x4, (x1+x4)*(x2-x1), x2>=x1, !(b), b&&c.
-std::string to_source(const Expr& e);
-std::string to_source(const BExpr& b);
 
 /// Dataflow facts as strings: a variable "x2", an expression "x1+x4", a definition "x1@3" / "x1@?".
 std::string fact_string(nat var);
