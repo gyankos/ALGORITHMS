@@ -13,11 +13,11 @@ if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
 endif()
 
 add_library(matita_dataflow
-  src/syntax.cpp
-  src/program.cpp
-  src/analyses.cpp
-  src/print.cpp
-  src/fixed.cpp)
+  src/mdf/syntax.cpp
+  src/mdf/program.cpp
+  src/mdf/analyses.cpp
+  src/mdf/print.cpp
+  src/mdf/fixed.cpp)
 add_library(matita_dataflow::matita_dataflow ALIAS matita_dataflow)
 
 target_include_directories(matita_dataflow PUBLIC
