@@ -48,6 +48,17 @@ target_include_directories(ccslib PUBLIC $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURC
 target_link_libraries(ccslib PUBLIC hmllib)
 
 # --------------------------------------------------------------------------
+# COtt: language and small-step semantics from prioritised rules (from LogDS/COtt)
+# --------------------------------------------------------------------------
+add_library(operational_semantics_lib INTERFACE)
+target_include_directories(operational_semantics_lib INTERFACE $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>)
+add_executable(operational_semantics main.cpp)
+add_executable(uint_arithmetics examples/uint_arithmetics.cpp)
+target_link_libraries(uint_arithmetics operational_semantics_lib)
+add_executable(finite_ccs examples/finite_ccs.cpp)
+target_link_libraries(finite_ccs operational_semantics_lib)
+
+# --------------------------------------------------------------------------
 # Bridge: While programs (mdf) as LTSs of the HML library (program graphs)
 # --------------------------------------------------------------------------
 add_library(mdf_lts src/mdf/program_graph.cpp)

@@ -10,6 +10,8 @@ Formal methods in C++20, in one CMake project:
 * **Program graphs** (`include/mdf/program_graph.hpp`, `include/ccs/to_lts.h`): a While
   program, annotated with the results of its dataflow analyses, and a CCS term become the
   same `LTS` structure, so the same HML checker proves properties of both.
+* **COtt** (`include/operational_semantics`): language semantics and small-step semantics
+  defined by prioritised rules, with the generation of the transition graph.
 * **Numbers and safe mathematics** (`include/mdf/numeric.hpp`, `safe_math.hpp`, `eval.hpp`):
   the While language extended from ℕ to ℤ, ℚ (exact, arbitrary precision) and ℝ, with
   mathematical functions that never return NaN or ±inf. Each one returns a safe value plus
@@ -208,6 +210,25 @@ Additions: `inv`/`pos`/`even`/`safe` take an optional action set (default: all a
 before), and `build_graph` takes an optional log stream (default `std::cout`, as before).
 Recursive CCS definitions are `shared_ptr` cycles and are not freed. LeakSanitizer reports
 them, but they do not affect results.
+
+![](COtt.png "COtt: Cooking with Symbols")
+
+## COtt: cooking language semantics with C++
+
+> In [Ferrara Dialect](https://en.wikipedia.org/wiki/Emilian%E2%80%93Romagnol) *(èsar) cott* means "to be cooked" (e.g., *l'è cott!*), but also "to be knackered/wasted" (e.g., *a't j'è pròpria còtt!*). This acronym 
+> is a crasis for *C*, as this is a C++ library, and *[Ott](https://github.com/ott-lang/ott)*, the original tool
+> from which I took inspiration for making this library.
+
+Why on Earth would you need to use Rust for writing functional code, when the only thing you need is a proper way 
+to better structuring your code? Fear not, as this library is what it needs for having both automatic memory
+management à la Java (shared_pointers) with automated recursive view of your rules expressed in lambda notation through
+[Yoneda's Lemma](https://en.wikipedia.org/wiki/Yoneda_lemma#Representable_functor).
+
+
+Some examples given with this library include:
+
+ * Implemeting [natural numbers arithmetics semantics](examples/uint_arithmetics.cpp) while directly evaluating to ```size_t```
+ * Implementing [finite CCS small-step semantics](examples/finite_ccs.cpp) while generating the LTS.
 
 ## Matita Dataflow Library (C++ port)
 
