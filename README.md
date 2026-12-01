@@ -10,6 +10,10 @@ Formal methods in C++20, in one CMake project:
 * **Program graphs** (`include/mdf/program_graph.hpp`, `include/ccs/to_lts.h`): a While
   program, annotated with the results of its dataflow analyses, and a CCS term become the
   same `LTS` structure, so the same HML checker proves properties of both.
+* **Lattices and Galois connections** (`include/lattice`): a generic library of ordered sets,
+  lattices, closure operators, Galois connections and fixpoints. It is instantiated as the
+  interval domain, which verifies **interval contracts** on While programs and guards their
+  execution (`include/mdf/interval.hpp`, `contract.hpp`).
 * **COtt** (`include/operational_semantics`): language semantics and small-step semantics
   defined by prioritised rules, with the generation of the transition graph. The small-step
   semantics of the (extended) While language is written with it (`include/mdf/sos.hpp`), and
@@ -29,6 +33,7 @@ cd build && ctest            # all tests (dataflow, HML, program graphs, Matita 
 ./build/program_graph        # HML properties of While programs and of a CCS process
 ./build/numeric              # safe functions, exact arithmetic, programs with diagnostics
 ./build/sos                  # small-step derivations of While programs, configuration graphs + HML
+./build/contracts            # relational operators, Galois connections, interval contracts
 ./build/finite_ccs           # COtt's finite CCS, its LTS and HML properties
 ./build/all_lib              # dataflow: the queries of all_lib.ma (faithful port)
 ./build/compare              # dataflow: faithful vs corrected analyses
@@ -42,7 +47,8 @@ No third-party dependencies.
 |---|---|---|
 | `hmllib` | HML formulas, `LTS`/`Rel`, semantics, `solve_system`, `inv`/`pos`/`even`/`safe` | |
 | `ccslib` | CCS terms, `build_graph`, `ccs_to_lts` | `hmllib` |
-| `matita_dataflow` | While syntax, the dataflow analyses (`mdf::`, `mdf::fixed::`), numbers, safe math, interpreter | |
+| `matita_dataflow` | While syntax, the dataflow analyses (`mdf::`, `mdf::fixed::`), numbers, safe math, interpreter, interval domain and contracts | `lattice_lib` |
+| `lattice_lib` | header-only: lattices, Galois connections, fixpoints | |
 | `operational_semantics_lib` | COtt (header-only): `language_semantics`, `small_step_semantics`, `small_step_to_lts` | (`hmllib` for `to_lts.h`) |
 | `mdf_lts` | `ProgramGraph`: While programs as `LTS`, dataflow facts as actions; `mdf::sos`: small-step semantics | `matita_dataflow`, `hmllib`, `operational_semantics_lib` |
 
@@ -180,6 +186,101 @@ Execution ex = run(newton);   // x2 = 886731088897/627013566048, exact; ex.admis
 
 Safe s = apply(Fn::tan, eval(Pi() / Int(2), {}).value);   // s.value == 0.0, s.admissible == 0
 ```
+
+## Relational operators
+
+Tests can use `<`, `<=`, `==`, `>=`, `>`, `!=`. `>=` and `<=` keep their C++ operator form;
+all six are available as `lt`, `le`, `eq`, `ge`, `gt`, `ne`. C++ `==` and `<` on `Expr` are
+structural equality and ordering, which `std::set` relies on, so they can't build tests.
+
+* **One comparison decides all six.** `compare_tolerant` returns −1, 0 or 1, so the relations
+  are always consistent: exactly one of `<`, `==`, `>` holds, and `!(a < b)` is `a >= b`.
+* **Exact numbers** (ℕ, ℤ, ℚ) are compared exactly: `10^20 < 10^20 + 1`.
+* **When a real is involved**, a and b are equal when
+  |a − b| ≤ max(`cmp_abs_tolerance`, `cmp_rel_tolerance`·max(|a|, |b|)). Both default to
+  1e-12 (`MathConfig`). The absolute part is what makes comparisons with zero work
+  (`1e-17 == 0`, `sin(pi) == 0`), and the relative part what makes them scale
+  (`0.1 + 0.2 == 0.3`, `1e20 == 1e20 + 1e7`).
+
+## Lattices and Galois connections
+
+`include/lattice/lattice.hpp` is a generic, header-only library. Its definitions and names
+follow H. A. Priestley, *Ordered Sets and Complete Lattices: A Primer for Computer Science*
+(`lattices-for-CS.pdf`).
+
+* **Lattices:** concepts `Poset`, `Lattice`, `BoundedLattice`; powerset, dual, product and
+  pointwise lattices.
+* **Law checkers** run on samples, so on a finite lattice they are proofs: partial order
+  (po1–po3), lub/glb, monotonicity, closure (clo1–clo3) and interior operators.
+* **`GaloisConnection<P, Q>`** pairs the lower adjoint F (α) with the upper adjoint G (γ):
+  * `check_galois` checks Gal (F(p) ≤ q ⇔ p ≤ G(q)), Gal1–Gal3, that F preserves joins and G
+    preserves meets, and that GF is a closure and FG an interior;
+  * `check_insertion` checks FG = id (6.12);
+  * `upper_adjoint` / `lower_adjoint` derive each map from the other (6.11);
+  * also `compose` (6.1), `product`, `from_relation` (Method II, 6.6), and `best_transformer`
+    (F ∘ f ∘ G).
+* **Fixpoints:** Kleene `lfp` / `gfp`, `lfp_tarski` (⋀{x : f(x) ≤ x} on finite lattices), and
+  `lfp_widening` (widening, then narrowing).
+
+The section of the primer I could read (up to §7) doesn't include the fixpoint theorems; the
+fixpoint functions use their standard statements.
+
+## Interval contracts
+
+The library is instantiated as the **interval domain** (`mdf/interval.hpp`):
+
+* **Intervals** have exact rational endpoints, each open or closed, or ±∞: `[0, +∞)`,
+  `(-∞, 5]`, `(1/2, 3)`.
+* **The Galois connection** between ⟨℘(U), ⊆⟩ and intervals is α(S) = [min S, max S],
+  γ(I) = U ∩ I (`interval_connection`; checked, and not an insertion over a finite U).
+* **Abstract values** carry an `exact` flag (all concrete values are exact numbers).
+  `abstract_apply` abstracts every safe function soundly, including the safe values of
+  inadmissible cases: `sqrt` over [−4, 9] gives [0, 3], and `1/x` over an interval containing 0
+  gives ⊤ with a warning. When a result may be inexact, its bounds are rounded outward by
+  4 ulps, then tightened by facts every IEEE result obeys: `exp ≥ 0`, `|tanh| ≤ 1`, and signs of
+  `+ − * /` and powers.
+* **Sampling tests** check soundness: every concrete safe result lies in the abstract result,
+  and is exact when the abstraction says so. Narrowing by tests is checked the same way.
+
+A **`Contract`** states:
+* **`input(x, interval, exact_only)`**: the interval an input variable must start in;
+* **`bound(x, interval)`**: the interval a variable must stay in, checked at every assignment.
+
+**`verify(program, contract)`** is an abstract interpretation over non-relational abstract
+stores (each variable's interval, exactness, and whether it may be unassigned):
+* Branch and loop conditions narrow the variables they compare: exactly for exact values, with
+  the comparison tolerance when reals are involved.
+* Loops use widening and narrowing (`lattice::lfp_widening`).
+* The report lists, for every assignment to a bounded variable, the computed interval and
+  whether it is **proven** to lie within the bound.
+* It also warns about every operation that *might* be inadmissible under the contract, and every
+  variable that might be read before it is assigned.
+
+**`guarded_run(program, contract, inputs, policy)`**:
+1. **aborts before running** if an input is missing, outside its interval (checked exactly:
+   `100.00000000000001 ∉ [0, 100]`), not exact when required, or if the store has a variable
+   that is not an input;
+2. **runs with no runtime checks** if every bound was proven;
+3. otherwise **refuses** (`OnUnproven::refuse`), or **monitors** the run and aborts at the first
+   assignment that leaves its bound (`OnUnproven::monitor`, the default), e.g.
+   `label 0: x3 = 20 ∉ [-10, 10]`.
+
+```cpp
+Contract c;
+c.input(1, Interval::open_closed(Q(0), Q(1000)))      // mass   ∈ (0, 1000]
+ .input(2, Interval::closed(Q(-50), Q(50)))           // speed  ∈ [-50, 50]
+ .bound(3, Interval::closed(Q(0), Q(1300000)));       // energy ∈ [0, 1.3e6]
+Program p(assign(3, Var(1) * pow(Var(2), Int(2)) / Int(2)));
+VerificationReport r = verify(p, c);                  // r.verified == true
+GuardedRun g = guarded_run(p, c, {{1, Number(0)}, {2, Number(1)}});
+// g.status == precondition_violated: x1 = 0 ∉ (0, 1000]
+```
+
+**Limits.** Intervals are non-relational: they don't know that two variables are related, or
+that the two operands of `x*x` are the same value. So write `pow(x, 2)` rather than `x*x`. A
+bound that holds only through a relation between variables (e.g. `sqrt(2·E/m) = |v|`) stays
+unproven and is checked at runtime. Outward rounding also means a bound exactly at the edge of
+an inexact result (e.g. `exp(-x) ≤ 1`) can't be proven; leave a little room.
 
 ## Small-step semantics of the While language (on COtt)
 

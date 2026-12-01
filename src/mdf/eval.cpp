@@ -140,6 +140,13 @@ struct Runner {
             Safe v = eval_expr(p->value, c);
             ex.store[p->var] = v.value;
             end_block(v.admissible);
+            if (opt.on_assign)
+                if (auto why = opt.on_assign(p->label, p->var, v.value)) {
+                    ex.aborted = true;
+                    ex.terminated = false;
+                    ex.abort_reason = *why;
+                    return false;
+                }
             return true;
         }
         if (std::holds_alternative<IdxStm::Skip>(n)) return begin_block();

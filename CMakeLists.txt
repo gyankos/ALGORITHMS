@@ -22,13 +22,16 @@ add_library(matita_dataflow
   src/mdf/fixed.cpp
   src/mdf/numeric.cpp
   src/mdf/safe_math.cpp
-  src/mdf/eval.cpp)
+  src/mdf/eval.cpp
+  src/mdf/interval.cpp
+  src/mdf/contract.cpp)
 add_library(matita_dataflow::matita_dataflow ALIAS matita_dataflow)
 
 target_include_directories(matita_dataflow PUBLIC
   $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
   $<INSTALL_INTERFACE:include>)
 target_compile_features(matita_dataflow PUBLIC cxx_std_20)
+target_link_libraries(matita_dataflow PUBLIC lattice_lib)
 if(MSVC)
   target_compile_options(matita_dataflow PRIVATE /W4 /utf-8)
 else()
@@ -51,7 +54,7 @@ target_link_libraries(ccslib PUBLIC hmllib)
 # Ordered sets, lattices, Galois connections, fixpoints (header-only)
 # --------------------------------------------------------------------------
 add_library(lattice_lib INTERFACE)
-target_include_directories(lattice_lib INTERFACE $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>)
+target_include_directories(lattice_lib INTERFACE $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include> $<INSTALL_INTERFACE:include>)
 target_compile_features(lattice_lib INTERFACE cxx_std_20)
 
 # --------------------------------------------------------------------------
@@ -74,7 +77,7 @@ add_executable(ccs examples/main_ccs.cpp)
 target_link_libraries(ccs ccslib)
 
 if(MDF_BUILD_EXAMPLES)
-  foreach(example all_lib compare program_graph numeric sos)
+  foreach(example all_lib compare program_graph numeric sos contracts)
     add_executable(${example} examples/${example}.cpp)
     target_link_libraries(${example} PRIVATE matita_dataflow mdf_lts ccslib)
     if(MSVC)
@@ -107,6 +110,10 @@ if(MDF_BUILD_TESTS)
   add_executable(lattice_tests tests/test_lattice.cpp)
   target_link_libraries(lattice_tests PRIVATE lattice_lib)
   add_test(NAME lattice_tests COMMAND lattice_tests)
+
+  add_executable(contract_tests tests/test_contract.cpp)
+  target_link_libraries(contract_tests PRIVATE matita_dataflow)
+  add_test(NAME contract_tests COMMAND contract_tests)
 
   add_executable(cott_tests tests/test_cott.cpp)
   target_link_libraries(cott_tests PRIVATE operational_semantics_lib)
@@ -144,10 +151,10 @@ if(MDF_BUILD_TESTS)
 endif()
 
 include(GNUInstallDirs)
-install(TARGETS matita_dataflow EXPORT matita_dataflowTargets
+install(TARGETS matita_dataflow lattice_lib EXPORT matita_dataflowTargets
         ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR}
         LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR})
-install(DIRECTORY include/mdf DESTINATION ${CMAKE_INSTALL_INCLUDEDIR})
+install(DIRECTORY include/mdf include/lattice DESTINATION ${CMAKE_INSTALL_INCLUDEDIR})
 install(EXPORT matita_dataflowTargets
         NAMESPACE matita_dataflow::
         DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/matita_dataflow)
