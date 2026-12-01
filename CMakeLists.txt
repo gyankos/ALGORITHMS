@@ -48,6 +48,13 @@ target_include_directories(ccslib PUBLIC $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURC
 target_link_libraries(ccslib PUBLIC hmllib)
 
 # --------------------------------------------------------------------------
+# Ordered sets, lattices, Galois connections, fixpoints (header-only)
+# --------------------------------------------------------------------------
+add_library(lattice_lib INTERFACE)
+target_include_directories(lattice_lib INTERFACE $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>)
+target_compile_features(lattice_lib INTERFACE cxx_std_20)
+
+# --------------------------------------------------------------------------
 # COtt: language and small-step semantics from prioritised rules (from LogDS/COtt)
 # --------------------------------------------------------------------------
 add_library(operational_semantics_lib INTERFACE)
@@ -96,6 +103,10 @@ if(MDF_BUILD_TESTS)
   add_executable(eval_tests tests/test_eval.cpp)
   target_link_libraries(eval_tests PRIVATE matita_dataflow)
   add_test(NAME eval_tests COMMAND eval_tests)
+
+  add_executable(lattice_tests tests/test_lattice.cpp)
+  target_link_libraries(lattice_tests PRIVATE lattice_lib)
+  add_test(NAME lattice_tests COMMAND lattice_tests)
 
   add_executable(cott_tests tests/test_cott.cpp)
   target_link_libraries(cott_tests PRIVATE operational_semantics_lib)
