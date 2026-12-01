@@ -32,6 +32,19 @@ else()
   target_compile_options(matita_dataflow PRIVATE -Wall -Wextra -Wpedantic)
 endif()
 
+# --------------------------------------------------------------------------
+# Theory of Concurrent Systems: HML and CCS (from jackbergus/theory_of_concurrent_systems)
+# --------------------------------------------------------------------------
+add_library(hmllib SHARED src/hml/hml_formula.cpp include/hml/hml_formula.h src/hml/system.cpp include/hml/system.h src/hml/Rel.cpp include/hml/Rel.h src/hml/LTS.cpp include/hml/LTS.h src/hml/semantics.cpp include/hml/semantics.h include/hml/hml.h)
+target_include_directories(hmllib PUBLIC $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>)
+add_executable(hml main_hml.cpp)
+target_link_libraries(hml hmllib)
+
+add_library(ccslib SHARED src/ccs/act.cpp src/ccs/ccs.cpp src/ccs/generate_lts.cpp)
+target_include_directories(ccslib PUBLIC $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>)
+add_executable(ccs main_ccs.cpp)
+target_link_libraries(ccs ccslib)
+
 if(MDF_BUILD_EXAMPLES)
   foreach(example all_lib compare)
     add_executable(${example} examples/${example}.cpp)
@@ -51,6 +64,10 @@ if(MDF_BUILD_TESTS)
   endif()
   add_test(NAME unit_tests COMMAND mdf_tests)
 
+  add_executable(hml_tests tests/test_hml.cpp)
+  target_link_libraries(hml_tests PRIVATE hmllib)
+  add_test(NAME hml_tests COMMAND hml_tests)
+
   if(MDF_BUILD_EXAMPLES)
     # Regression test: the output of all_lib must match, byte for byte, the
     # output of tests/reference/matita_reference.py, a literal Python
@@ -65,19 +82,6 @@ if(MDF_BUILD_TESTS)
     set_tests_properties(compare_runs PROPERTIES FAIL_REGULAR_EXPRESSION "WORKLIST DISAGREES")
   endif()
 endif()
-
-# --------------------------------------------------------------------------
-# Theory of Concurrent Systems: HML and CCS (from jackbergus/theory_of_concurrent_systems)
-# --------------------------------------------------------------------------
-add_library(hmllib SHARED src/hml/hml_formula.cpp include/hml/hml_formula.h src/hml/system.cpp include/hml/system.h src/hml/Rel.cpp include/hml/Rel.h src/hml/LTS.cpp include/hml/LTS.h src/hml/semantics.cpp include/hml/semantics.h include/hml/hml.h)
-target_include_directories(hmllib PUBLIC $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>)
-add_executable(hml main_hml.cpp)
-target_link_libraries(hml hmllib)
-
-add_library(ccslib SHARED src/ccs/act.cpp src/ccs/ccs.cpp src/ccs/generate_lts.cpp)
-target_include_directories(ccslib PUBLIC $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>)
-add_executable(ccs main_ccs.cpp)
-target_link_libraries(ccs ccslib)
 
 include(GNUInstallDirs)
 install(TARGETS matita_dataflow EXPORT matita_dataflowTargets

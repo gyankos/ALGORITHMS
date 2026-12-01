@@ -55,11 +55,11 @@ hml_formula hml_formula::DIAM(const std::string &act, const hml_formula &f) {
 }
 
 hml_formula hml_formula::LBOX(const strings &act, const hml_formula &f) {
-    return {hml_Box, act, {f}};
+    return {hml_LBox, act, {f}};
 }
 
 hml_formula hml_formula::LDIAM(const strings &act, const hml_formula &f) {
-    return {hml_Diam, act, {f}};
+    return {hml_LDiam, act, {f}};
 }
 
 hml_formula hml_formula::REC(size_t i) {
@@ -70,7 +70,8 @@ bool hml_formula::operator==(const hml_formula &rhs) const {
     return casusu == rhs.casusu &&
            args == rhs.args &&
            args_l == rhs.args_l &&
-           arg == rhs.arg;
+           arg == rhs.arg &&
+           i == rhs.i;
 }
 
 bool hml_formula::operator!=(const hml_formula &rhs) const {

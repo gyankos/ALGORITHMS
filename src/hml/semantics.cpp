@@ -46,13 +46,13 @@ ResultSet semantics(const hml_formula& s,
         case hml_Or:{
             auto v1 = semantics(s.args.at(0), qar, repo, i, qset);
             auto v2 = semantics(s.args.at(1), qar, repo, i, qset);
-            v2.insert(v1.begin(), v1.end());
+            v1.insert(v2.begin(), v2.end());
             return v1;
         }
         case hml_LDiam: {
             bool isFirst = true;
             auto QS = qar.getstring(s.args_l);
-            if (QS.empty()) return qset;
+            if (QS.empty()) return {};
             ResultSet v1;
             for (const std::string& c : QS) {
                 if (isFirst) {
@@ -68,7 +68,7 @@ ResultSet semantics(const hml_formula& s,
         case hml_LBox: {
             bool isFirst = true;
             auto QS = qar.getstring(s.args_l);
-            if (QS.empty()) return qset;
+            if (QS.empty()) return qar.Q;
             ResultSet v1;
             for (const std::string& c : QS) {
                 if (isFirst) {
@@ -106,7 +106,7 @@ ResultSet semantics(const hml_formula& s,
 
 std::function<ResultSet(ResultSet)>
 semantics(const hml_formula &s, const LTS &qar, std::vector<ResultSet> &repo, size_t i) {
-    return [&](const ResultSet& x) {
+    return [s, &qar, &repo, i](const ResultSet& x) {
         return semantics(s, qar, repo, i, x);
     };
 }
@@ -133,7 +133,7 @@ std::vector<ResultSet> solve_system(const std::vector<System> &next, const LTS &
     std::vector<ResultSet> prev;
     for (const System& sys : next) {
         prev.emplace_back(
-                solve_step_system(sys.first, sys.second, qar, prev, i).second);
+                solve_step_system(sys.first, sys.second, qar, prev, i + prev.size()).second);
     }
     return prev;
 }

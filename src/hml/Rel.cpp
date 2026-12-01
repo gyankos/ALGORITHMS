@@ -41,7 +41,7 @@ bool Rel::operator!=(const Rel &rhs) const {
 }
 
 std::ostream&  operator<<(std::ostream&  os, const Rel &rel) {
-    os << rel.src << "\t" << rel.label << "\t" << rel.dst << rel.dst;
+    os << rel.src << "\t" << rel.label << "\t" << rel.dst;
     return os;
 }
 

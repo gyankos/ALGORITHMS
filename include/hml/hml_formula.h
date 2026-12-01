@@ -48,7 +48,7 @@ struct hml_formula {
     std::vector<hml_formula> args;
     strings                  args_l;
     std::string              arg;
-    size_t                   i;
+    size_t                   i = 0;
 
     hml_formula();
     hml_formula(const hml_formula& ) = default;

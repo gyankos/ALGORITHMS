@@ -84,7 +84,7 @@ template <> struct std::hash<struct ccs> {
         size_t act = 31;
         for (const auto & y : x.actV)
             act = act ^ std::hash<struct act>()(y);
-        return 0;
+        return (val * arg) ^ act;
     }
 };
 
