@@ -37,6 +37,10 @@ template <typename K, typename V> struct std::hash<std::pair<K, V>> {
 #include <ccs/ccs.h>
 
 
-std::unordered_map<ccs, std::unordered_set<std::pair < act, ccs>>> build_graph(const ccs& f);
+#include <iostream>
+
+// `log`: where the states and transitions are printed while exploring
+// (std::cout by default, as before; nullptr for no output).
+std::unordered_map<ccs, std::unordered_set<std::pair < act, ccs>>> build_graph(const ccs& f, std::ostream* log = &std::cout);
 
 #endif //CCS_GENERATE_LTS_H

@@ -37,18 +37,25 @@ endif()
 # --------------------------------------------------------------------------
 add_library(hmllib SHARED src/hml/hml_formula.cpp include/hml/hml_formula.h src/hml/system.cpp include/hml/system.h src/hml/Rel.cpp include/hml/Rel.h src/hml/LTS.cpp include/hml/LTS.h src/hml/semantics.cpp include/hml/semantics.h include/hml/hml.h)
 target_include_directories(hmllib PUBLIC $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>)
-add_executable(hml main_hml.cpp)
+add_executable(hml examples/main_hml.cpp)
 target_link_libraries(hml hmllib)
 
-add_library(ccslib SHARED src/ccs/act.cpp src/ccs/ccs.cpp src/ccs/generate_lts.cpp)
+add_library(ccslib SHARED src/ccs/act.cpp src/ccs/ccs.cpp src/ccs/generate_lts.cpp src/ccs/to_lts.cpp)
 target_include_directories(ccslib PUBLIC $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>)
-add_executable(ccs main_ccs.cpp)
+target_link_libraries(ccslib PUBLIC hmllib)
+
+# --------------------------------------------------------------------------
+# Bridge: While programs (mdf) as LTSs of the HML library (program graphs)
+# --------------------------------------------------------------------------
+add_library(mdf_lts src/mdf/program_graph.cpp)
+target_link_libraries(mdf_lts PUBLIC matita_dataflow hmllib)
+add_executable(ccs examples/main_ccs.cpp)
 target_link_libraries(ccs ccslib)
 
 if(MDF_BUILD_EXAMPLES)
-  foreach(example all_lib compare)
+  foreach(example all_lib compare program_graph)
     add_executable(${example} examples/${example}.cpp)
-    target_link_libraries(${example} PRIVATE matita_dataflow)
+    target_link_libraries(${example} PRIVATE matita_dataflow mdf_lts ccslib)
     if(MSVC)
       target_compile_options(${example} PRIVATE /utf-8)
     endif()
@@ -67,6 +74,10 @@ if(MDF_BUILD_TESTS)
   add_executable(hml_tests tests/test_hml.cpp)
   target_link_libraries(hml_tests PRIVATE hmllib)
   add_test(NAME hml_tests COMMAND hml_tests)
+
+  add_executable(bridge_tests tests/test_bridge.cpp)
+  target_link_libraries(bridge_tests PRIVATE mdf_lts ccslib)
+  add_test(NAME bridge_tests COMMAND bridge_tests)
 
   if(MDF_BUILD_EXAMPLES)
     # Regression test: the output of all_lib must match, byte for byte, the

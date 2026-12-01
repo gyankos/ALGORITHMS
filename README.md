@@ -1,22 +1,124 @@
 # formallogic
 
-Two libraries, merged into one CMake project:
+Formal methods in C++20, in one CMake project:
 
 * **Theory of Concurrent Systems** (`include/ccs`, `include/hml`): Regular CCS with the
-  generation of its LTS, and Hennessy–Milner Logic on finite LTSs.
+  generation of its LTS, and Hennessy–Milner Logic with recursion on finite LTSs.
 * **Matita Dataflow Library, C++ port** (`include/mdf`): the monotone dataflow frameworks
-  (AE, RD, VB, LV) for the While language.
+  (AE, RD, VB, LV) for the While language, both as a faithful port of the Matita
+  original and as corrected textbook analyses.
+* **Program graphs** (`include/mdf/program_graph.hpp`, `include/ccs/to_lts.h`): a While
+  program, annotated with the results of its dataflow analyses, and a CCS term become the
+  same `LTS` structure, so the same HML checker proves properties of both.
+
+## Build
+
+```sh
+cmake -S . -B build
+cmake --build build
+cd build && ctest            # all tests (dataflow, HML, program graphs, Matita reference)
+./build/program_graph        # HML properties of While programs and of a CCS process
+./build/all_lib              # dataflow: the queries of all_lib.ma (faithful port)
+./build/compare              # dataflow: faithful vs corrected analyses
+./build/hml  ./build/ccs     # the original HML and CCS examples
+```
+
+Requirements: a C++20 compiler (tested with GCC 13 and Clang 18) and CMake ≥ 3.20.
+No third-party dependencies.
+
+| Library target | Contents | Depends on |
+|---|---|---|
+| `hmllib` | HML formulas, `LTS`/`Rel`, semantics, `solve_system`, `inv`/`pos`/`even`/`safe` | |
+| `ccslib` | CCS terms, `build_graph`, `ccs_to_lts` | `hmllib` |
+| `matita_dataflow` | While syntax, the dataflow analyses (`mdf::`, `mdf::fixed::`) | |
+| `mdf_lts` | `ProgramGraph`: While programs as `LTS`, dataflow facts as actions | `matita_dataflow`, `hmllib` |
+
+## Program graphs: dataflow meets HML
+
+A While program is turned into an LTS of the HML library. This is its *program graph*
+(Nielson & Nielson, *Formal Methods: An Appetizer*):
+
+* **States:** one per label (the program point before that block), plus an end state with no
+  control transitions.
+* **Transitions:** the flow of the program, labelled by the block executed:
+  `x1:=x1+x4`, `skip`, and for a test both `x2>=x1` (true branch) and `!(x2>=x1)` (false
+  branch or loop exit).
+
+The result of any analysis (`mdf::fixed::Solution`, or a faithful `State`) can then be
+attached to the states as self-loops with namespaced actions. For example, `LV.exit:x2` at
+state *l* means x2 ∈ LV_exit(*l*). HML formulas can then combine control and data:
+`⟨LV.exit:x2⟩tt` says "x2 is live after this block" and `[LV.exit:x2]ff` says it is not.
+The temporal patterns `inv`, `pos`, `even` and `safe` take the set of actions to range
+over. Pass `control_actions()` so they follow program steps and ignore the annotation loops.
+
+```cpp
+#include "mdf/program_graph.hpp"
+using namespace mdf;
+using F = hml_formula;
+
+Program p(stm);
+ProgramGraph g(p);                                   // states 0..n-1 + end state n
+g.annotate("LV", fixed::solve_LV(p).solution);       // LV.entry:x / LV.exit:x self-loops
+StringSet C = g.control_actions();
+
+// Dead store: an assignment to x here, with x not live afterwards.
+F dead_x = F::AND(F::LDIAM(g.assignments_to(1), F{}),
+                  F::BOX(ProgramGraph::fact_action("LV", "exit", "x1"), F::FALSEHOOD()));
+ResultSet where = holds(g.lts(), dead_x);
+
+// Every run terminates: even([C]ff) over control actions only.
+ResultSet terminating = holds(g.lts(), {even(0, F::LBOX(C, F::FALSEHOOD()), C)});
+bool ok = terminating.count(g.initial());
+```
+
+Running `program_graph` shows, among others:
+
+* **Dead stores in the textbook live-variables example** (`profe_2` of `LVan.ma`): labels 0
+  and 6. Label 0 is `x:=2`, overwritten before use. Label 6 is `x:=z`, never read again. The
+  faithful LV finds only label 0, because its ι = FV(S) makes every variable live at the end.
+* **Available expressions on NNH Example 2.5:** `a+b` is available every time the loop test
+  is evaluated (`inv`), and `a*b` is not.
+* **Termination:** a loop program *may* terminate (`pos([C]ff)`), but its graph does not
+  guarantee it (`even([C]ff)` fails at the initial state). The graph ignores data, so this is
+  a sound "possibly diverges" warning, not a proof of divergence.
+* **CCS through the same checker:** `ccs_to_lts` numbers the states of `build_graph` and
+  returns an `LTS` (labels `a`, `~a`, `tau`). For `BAD := coin.(coffee.0 + tea.BAD)`, HML
+  shows it may deadlock.
 
 ## Theory of Concurrent Systems (CCS and HML)
 
-This repository provides some implementations of the theory of concurrent systems
+* **CCS:** Regular CCS and its behavioural semantics (the generation of an LTS from a
+  Regular CCS formula).
+* **HML:** Hennessy–Milner Logic for finite LTSs, with recursion through systems of
+  equations solved by least and greatest fixed points (`solve_system`, `inv`, `pos`, `even`,
+  `safe`).
 
-* CCS: this library is supporting Regular CCS and its behavioural semantics (i.e., the generation of a LTS out of a Regular CCS formula)
-* HML: this library supports simple HML semantics for finite LTS.
-
-Suggested Reading:
+Suggested reading:
 
 * R. Gorrieri, C. Versari. "[Introduction to Concurrency Theory. Transition Systems and CCS](https://link.springer.com/book/10.1007/978-3-319-21491-7)" Texts in Theoretical Computer Science. An EATCS Series, Springer 2015, ISBN 978-3-319-21490-0, pp. 1-321
+
+### Changes made when merging
+
+The HML code had bugs that made `solve_system` and the temporal patterns unusable. They are
+fixed, each covered by `tests/test_hml.cpp`, which fails on the old code and passes now:
+
+* `OR` returned only its left operand.
+* `LBOX`/`LDIAM` built a plain box/diamond over an empty action name, so `[−]F`, `⟨−⟩F`
+  and therefore `inv`, `pos`, `even`, `safe` were wrong.
+* The fixed-point iteration captured `s` and `i` by reference after they went out of scope.
+  It crashed with optimisations on and read freed memory otherwise.
+* Every equation of a system was solved with the same index, so `REC(j)` could not refer to
+  an earlier equation's solution.
+* `hml_formula::operator==` ignored the variable index (`REC(0) == REC(1)`).
+* `⟨∅⟩F` and `[∅]F` returned the current approximant instead of ∅ and Q.
+* `Rel`'s `operator<<` printed the target twice.
+* `std::hash<ccs>` always returned 0. This was correct but slow, and the generated graph is
+  unchanged.
+
+Additions: `inv`/`pos`/`even`/`safe` take an optional action set (default: all actions, as
+before), and `build_graph` takes an optional log stream (default `std::cout`, as before).
+Recursive CCS definitions are `shared_ptr` cycles and are not freed. LeakSanitizer reports
+them, but they do not affect results.
 
 ## Matita Dataflow Library (C++ port)
 
@@ -47,17 +149,8 @@ The project offers two versions of the analyses, side by side:
 
 ### Build
 
-```sh
-cmake -S . -B build
-cmake --build build
-./build/all_lib          # faithful: the examples of all_lib.ma and the other .ma files
-./build/compare          # faithful vs corrected, on every example program and analysis
-cd build && ctest        # unit tests + byte-for-byte comparison with the reference
-```
-
-Requirements: a C++20 compiler (tested with GCC 13 and Clang 18) and CMake ≥ 3.16.
-No third-party dependencies. Options: `MDF_BUILD_EXAMPLES`, `MDF_BUILD_TESTS` (both ON).
-The library installs as `matita_dataflow::matita_dataflow` (`cmake --install build`).
+The dataflow parts are built by the top-level CMake project (targets `matita_dataflow`,
+`all_lib`, `compare`, tests `unit_tests`, `all_lib_matches_reference`, `compare_runs`).
 
 ### Usage
 
@@ -258,7 +351,10 @@ out in `dataflow.ma`, `AEan.ma`, `RDan.ma`, `VBEan.ma`, `LVan.ma` and `all_lib.m
   (`compare_runs` ctest).
 * The whole test suite runs clean under AddressSanitizer and UndefinedBehaviorSanitizer.
 
-### License
+## License
 
-Like the original, GNU General Public License v3 or later (see `COPYING`).
-Original Matita code © 2013 Giacomo Bergami.
+GNU General Public License v3 or later (`COPYING`). The CCS and HML files
+(`include/ccs`, `include/hml`, `src/ccs`, `src/hml`, `examples/main_*.cpp`, `antlr4/`)
+came from `theory_of_concurrent_systems` under "GPL version 2 or (at your option) any later
+version" (`LICENSE`), which allows distributing them as part of this GPLv3 project.
+Original Matita code and CCS/HML code © Giacomo Bergami.

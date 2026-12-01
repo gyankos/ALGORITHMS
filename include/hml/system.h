@@ -35,9 +35,13 @@ enum Sol {
 
 using System = std::pair<Sol, hml_formula>;
 
-System inv(size_t i, const hml_formula& f);
-System pos(size_t i, const hml_formula& f);
-System even(size_t i, const hml_formula& f);
-System safe(size_t i, const hml_formula& f);
+// The temporal patterns, as equations for variable i.  `acts` is the set of
+// actions the modalities range over: all actions by default (Act(true)), or a
+// StringSet, e.g. only the control actions of a program graph whose states
+// also carry dataflow facts as self-loops.
+System inv(size_t i, const hml_formula& f, const strings& acts = Act(true));   // max X. f ∧ [acts]X
+System pos(size_t i, const hml_formula& f, const strings& acts = Act(true));   // min X. f ∨ <acts>X
+System even(size_t i, const hml_formula& f, const strings& acts = Act(true));  // min X. f ∨ (<acts>tt ∧ [acts]X)
+System safe(size_t i, const hml_formula& f, const strings& acts = Act(true));  // max X. f ∧ ([acts]ff ∨ <acts>X)
 
 #endif //HML_SYSTEM_H

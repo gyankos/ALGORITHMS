@@ -23,7 +23,7 @@
 #include <sstream>
 #include <queue>
 
-std::unordered_map<ccs, std::unordered_set<std::pair<act, ccs>>> build_graph(const ccs &f) {
+std::unordered_map<ccs, std::unordered_set<std::pair<act, ccs>>> build_graph(const ccs &f, std::ostream* log) {
     std::queue<ccs> q;
     q.emplace(f);
     std::unordered_set<std::string> visited;
@@ -39,18 +39,18 @@ std::unordered_map<ccs, std::unordered_set<std::pair<act, ccs>>> build_graph(con
             std::vector<std::pair<act, ccs>> result;
             std::unordered_set<const ccs*> memo;
             curr.collect_next(result, memo);
-            std::cout << curr << std::endl;
+            if (log) *log << curr << std::endl;
             auto& S = graph[curr];
             for (auto& ref : result) {
                 ref.second.clearArguments();
                 if (S.insert(ref).second) {
-                    std::cout << "\t" << ref.first << "-->" << ref.second << std::endl;
+                    if (log) *log << "\t" << ref.first << "-->" << ref.second << std::endl;
                     s.clear(); s << ref.second;
                     if (!visited.contains(s.str()))
                         q.emplace(ref.second);
                 }
             }
-            std::cout << std::endl;
+            if (log) *log << std::endl;
         }
     }
 
