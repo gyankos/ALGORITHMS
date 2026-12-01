@@ -2,24 +2,24 @@
 
 This acronym stands for:
 
-• ☐ Alignment of Ontologies
-• ☐ Labelled Transition Systems with \(\pi \)-calculus, Free-Registry Automata, and Multi-CCS Concurrency. (`include/ccs`, `include/hml`): Regular CCS with the
-  generation of its LTS, and Hennessy–Milner Logic with recursion on finite LTSs.
-• ☑ Galois Connections (`include/lattice`): a generic library of ordered sets,
-  lattices, closure operators, Galois connections and fixpoints. It is instantiated as the
-  interval domain, which verifies **interval contracts** on While programs and guards their
-  execution (`include/mdf/interval.hpp`, `contract.hpp`).
-• ☐ Orchestration and Microservice Composition
-• ☐ Runtime (Time) Complexity Inference
-• ☑ Inference of Complexity / Small-Step Semantics (SOS)
-• ☑ Hennessy-Milner Logic
-• ☑ Monotone Frameworks: (`include/mdf`) the monotone dataflow frameworks
-  (AE, RD, VB, LV) for the While language, both as a faithful port of the Matita
-  original and as corrected textbook analyses.
-• ☑ Small-Step Operational Semantics through **COtt** (`include/operational_semantics`): language semantics and small-step semantics
-  defined by prioritised rules, with the generation of the transition graph. The small-step
-  semantics of the (extended) While language is written with it (`include/mdf/sos.hpp`), and
-  any COtt transition graph, finite CCS included, becomes an HML `LTS`.
+ ☐ Alignment of Ontologies
+
+ ☐ Labelled Transition Systems with \(\pi \)-calculus, Free-Registry Automata, and Multi-CCS Concurrency. (`include/ccs`, `include/hml`): Regular CCS with the generation of its LTS, and Hennessy–Milner Logic with recursion on finite LTSs.
+
+ ☑ Galois Connections (`include/lattice`): a generic library of ordered sets, lattices, closure operators, Galois connections and fixpoints. It is instantiated as the interval domain, which verifies **interval contracts** on While programs and guards their execution (`include/mdf/interval.hpp`, `contract.hpp`).
+
+ ☐ Orchestration and Microservice Composition
+
+ ☐ Runtime (Time) Complexity Inference
+
+ ☑ Inference of Complexity / Small-Step Semantics (SOS)
+
+ ☑ Hennessy-Milner Logic
+
+ ☑ Monotone Frameworks: (`include/mdf`) the monotone dataflow frameworks (AE, RD, VB, LV) for the While language, both as a faithful port of the Matita original and as corrected textbook analyses.
+
+ ☑ Small-Step Operational Semantics through **COtt** (`include/operational_semantics`): language semantics and small-step semantics defined by prioritised rules, with the generation of the transition graph. The small-step semantics of the (extended) While language is written with it (`include/mdf/sos.hpp`), and any COtt transition graph, finite CCS included, becomes an HML `LTS`.
+
 
 This is only possible through the combined provision of:
 
