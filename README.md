@@ -11,7 +11,9 @@ Formal methods in C++20, in one CMake project:
   program, annotated with the results of its dataflow analyses, and a CCS term become the
   same `LTS` structure, so the same HML checker proves properties of both.
 * **COtt** (`include/operational_semantics`): language semantics and small-step semantics
-  defined by prioritised rules, with the generation of the transition graph.
+  defined by prioritised rules, with the generation of the transition graph. The small-step
+  semantics of the (extended) While language is written with it (`include/mdf/sos.hpp`), and
+  any COtt transition graph, finite CCS included, becomes an HML `LTS`.
 * **Numbers and safe mathematics** (`include/mdf/numeric.hpp`, `safe_math.hpp`, `eval.hpp`):
   the While language extended from ℕ to ℤ, ℚ (exact, arbitrary precision) and ℝ, with
   mathematical functions that never return NaN or ±inf. Each one returns a safe value plus
@@ -26,6 +28,8 @@ cmake --build build
 cd build && ctest            # all tests (dataflow, HML, program graphs, Matita reference)
 ./build/program_graph        # HML properties of While programs and of a CCS process
 ./build/numeric              # safe functions, exact arithmetic, programs with diagnostics
+./build/sos                  # small-step derivations of While programs, configuration graphs + HML
+./build/finite_ccs           # COtt's finite CCS, its LTS and HML properties
 ./build/all_lib              # dataflow: the queries of all_lib.ma (faithful port)
 ./build/compare              # dataflow: faithful vs corrected analyses
 ./build/hml  ./build/ccs     # the original HML and CCS examples
@@ -39,7 +43,8 @@ No third-party dependencies.
 | `hmllib` | HML formulas, `LTS`/`Rel`, semantics, `solve_system`, `inv`/`pos`/`even`/`safe` | |
 | `ccslib` | CCS terms, `build_graph`, `ccs_to_lts` | `hmllib` |
 | `matita_dataflow` | While syntax, the dataflow analyses (`mdf::`, `mdf::fixed::`), numbers, safe math, interpreter | |
-| `mdf_lts` | `ProgramGraph`: While programs as `LTS`, dataflow facts as actions | `matita_dataflow`, `hmllib` |
+| `operational_semantics_lib` | COtt (header-only): `language_semantics`, `small_step_semantics`, `small_step_to_lts` | (`hmllib` for `to_lts.h`) |
+| `mdf_lts` | `ProgramGraph`: While programs as `LTS`, dataflow facts as actions; `mdf::sos`: small-step semantics | `matita_dataflow`, `hmllib`, `operational_semantics_lib` |
 
 ## Program graphs: dataflow meets HML
 
@@ -176,6 +181,50 @@ Execution ex = run(newton);   // x2 = 886731088897/627013566048, exact; ex.admis
 Safe s = apply(Fn::tan, eval(Pi() / Int(2), {}).value);   // s.value == 0.0, s.admissible == 0
 ```
 
+## Small-step semantics of the While language (on COtt)
+
+`mdf::sos::WhileSemantics` is a COtt `small_step_semantics<Config, Step>`. It implements the
+structural operational semantics of Nielson & Nielson (*Semantics with Applications*) for the
+While language as extended above, with values from the numeric tower:
+
+| Rule | Transition |
+|---|---|
+| `[ass]` | ⟨x := a, σ⟩ ⇒ σ[x ↦ A⟦a⟧σ] |
+| `[skip]` | ⟨skip, σ⟩ ⇒ σ |
+| `[comp¹]` | ⟨S₁; S₂, σ⟩ ⇒ ⟨S₁′; S₂, σ′⟩ if ⟨S₁, σ⟩ ⇒ ⟨S₁′, σ′⟩ |
+| `[comp²]` | ⟨S₁; S₂, σ⟩ ⇒ ⟨S₂, σ′⟩ if ⟨S₁, σ⟩ ⇒ σ′ |
+| `[if-tt]`, `[if-ff]` | ⟨if b then S₁ else S₂, σ⟩ ⇒ ⟨S₁, σ⟩ / ⟨S₂, σ⟩ by B⟦b⟧σ |
+| `[while]` | ⟨while b do S, σ⟩ ⇒ ⟨if b then (S; while b do S) else skip, σ⟩ |
+
+* **Configurations** (`Config`) are ⟨S, σ⟩ on labelled statements, or a final σ. The `if` and
+  `skip` produced by unfolding a loop keep the loop's label.
+* **Each transition is labelled** by a `Step`:
+  * the axiom at the leaf of its derivation (`ass`, `skip`, `if-tt`, `if-ff`, `while`);
+  * the action, as in program graphs (`x1:=sqrt(x1)`, `x2>=x1`, `!(x2>=x1)`, `skip`, `while`);
+  * the label of the block, matching the labels of the dataflow analyses;
+  * the **admissible** flag of the evaluation, with its reason.
+* `derive(program, σ)` gives the derivation sequence γ₀ ⇒ γ₁ ⇒ …
+* `configuration_lts(program, σ, max_configs)` explores the configurations with COtt's
+  `visit` and returns them as an HML `LTS`. Inadmissible steps carry actions ending in
+  ` [inadmissible]` (`inadmissible_actions(lts)`), so you can check, for example:
+
+```cpp
+auto g = sos::configuration_lts(program, sigma);
+StringSet B = sos::inadmissible_actions(g.lts);
+bool safe       = holds(g.lts, {inv(0, F::LBOX(B, F::FALSEHOOD()))}).count(g.initial);   // no bad step ever
+bool terminates = holds(g.lts, {even(0, F::LBOX(Act(true), F::FALSEHOOD()))}).count(g.initial);
+```
+
+The semantics is checked against the interpreter (`tests/test_sos.cpp`). Over 15 programs
+and 4 initial stores each, both give the same final store, admissibility and number of
+inadmissible steps. They also execute the same number of blocks, once the `[while]` unfoldings
+and loop-exit `skip`s, which only the small-step semantics has, are discounted. The textbook
+factorial derivation is checked rule by rule.
+
+`small_step_to_lts(sem, start, label_str, node_str, max_nodes)` (`operational_semantics/to_lts.h`)
+does the same for any COtt semantics. `examples/finite_ccs.cpp` uses it to show that
+`a.b.0 + b.a.0` and `a.0 | b.0` satisfy the same HML formulas.
+
 ## Theory of Concurrent Systems (CCS and HML)
 
 * **CCS:** Regular CCS and its behavioural semantics (the generation of an LTS from a
@@ -229,6 +278,19 @@ Some examples given with this library include:
 
  * Implemeting [natural numbers arithmetics semantics](examples/uint_arithmetics.cpp) while directly evaluating to ```size_t```
  * Implementing [finite CCS small-step semantics](examples/finite_ccs.cpp) while generating the LTS.
+
+### Changes made when merging COtt
+
+* `small_step_semantics::visit(start, max_nodes)` takes an optional bound (default: none, as
+  before) and returns whether the exploration was complete. Without it, a program whose state
+  keeps changing would be explored forever.
+* `CHECK::EqualExists` is now a requires-expression, with the same answers and no null-pointer
+  dereference.
+* In `uint_arithmetics`, division was labelled `MINUS`. `num_op::operator==` mixed `?:` and
+  `&&`, so identical expressions compared unequal. It also read an uninitialised field. All three
+  are fixed, and the example is now a test.
+* COtt is compiled as C++20 with the rest of the project (it asked for C++23 but needs
+  only C++20).
 
 ## Matita Dataflow Library (C++ port)
 
@@ -465,6 +527,8 @@ out in `dataflow.ma`, `AEan.ma`, `RDan.ma`, `VBEan.ma`, `LVan.ma` and `all_lib.m
 
 GNU General Public License v3 or later (`COPYING`). The CCS and HML files
 (`include/ccs`, `include/hml`, `src/ccs`, `src/hml`, `examples/main_*.cpp`, `antlr4/`)
-came from `theory_of_concurrent_systems` under "GPL version 2 or (at your option) any later
-version" (`LICENSE`), which allows distributing them as part of this GPLv3 project.
+came from `theory_of_concurrent_systems`, and the COtt files (`include/operational_semantics*`,
+`examples/finite_ccs.cpp`, `examples/uint_arithmetics.cpp`, `main.cpp`, `COtt.png`) from
+`LogDS/COtt`. Both are licensed "GPL version 2 or (at your option) any later version"
+(`LICENSE`), which allows distributing them as part of this GPLv3 project.
 Original Matita code and CCS/HML code © Giacomo Bergami.

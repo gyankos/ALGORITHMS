@@ -23,6 +23,8 @@
 //
 
 #include <operational_semantics/small_step_semantics.h>
+#include <operational_semantics/to_lts.h>
+#include <hml/hml.h>
 #include <string>
 
 /**
@@ -261,5 +263,51 @@ int main() {
     // Generating the graph for one of the two configurations
     finiteCCS_graph_Semantics.visit(abnil_banil);
 
-    return 0;
+    // The transition graphs as LTSs of the HML library, and some HML properties of them.
+    // a.b.0 + b.a.0 and a.0 | b.0 satisfy the same formulas (expansion law).
+    auto label_str = [&tau](const std::pair<bool, std::string>& l) {
+        return l.second == tau ? std::string("tau") : (l.first ? "~" : "") + l.second;
+    };
+    std::function<std::string(const finite_ccs&)> term_str = [&](const finite_ccs& p) -> std::string {
+        switch (p.casus) {
+            case NIL: return "0";
+            case MultiPrefix: {
+                std::string s;
+                for (const auto& [l, next] : p.multi_prefix)
+                    s += (s.empty() ? "" : " + ") + label_str(l) + "." + term_str(*next);
+                return p.multi_prefix.size() > 1 ? "(" + s + ")" : s;
+            }
+            case ParallelComposition: {
+                std::string s;
+                for (const auto& q : p.parallel_compose) s += (s.empty() ? "" : " | ") + term_str(*q);
+                return "(" + s + ")";
+            }
+            case Restriction: {
+                std::string s;
+                for (const auto& a : p.restr_label) s += (s.empty() ? "" : ",") + a;
+                return term_str(*p.parallel_compose[0]) + "\\{" + s + "}";
+            }
+        }
+        return "?";
+    };
+    using F = hml_formula;
+    const F ab_and_ba = F::AND(F::DIAM("a", F::DIAM("b", F{})), F::DIAM("b", F::DIAM("a", F{})));
+    const F no_aa = F::BOX("a", F::BOX("a", F::FALSEHOOD()));
+    bool same = true;
+    for (const auto& term : {abnil_banil, anil_parall_bnil}) {
+        auto g = small_step_to_lts(finiteCCS_graph_Semantics, term, label_str, term_str);
+        std::cout << "LTS of " << g.names[0] << ":" << std::endl;
+        std::vector<Rel> rels(g.lts.R.begin(), g.lts.R.end());
+        std::sort(rels.begin(), rels.end(), [](const Rel& x, const Rel& y) {
+            return std::tie(x.src, x.label, x.dst) < std::tie(y.src, y.label, y.dst);
+        });
+        for (const auto& r : rels)
+            std::cout << "  " << g.names[r.src] << " --" << r.label << "--> " << g.names[r.dst] << std::endl;
+        std::vector<ResultSet> repo;
+        const bool p1 = semantics(ab_and_ba, g.lts, repo, 0, {}).count(g.initial);
+        const bool p2 = semantics(no_aa, g.lts, repo, 0, {}).count(g.initial);
+        std::cout << "  <a><b>tt and <b><a>tt: " << p1 << "    [a][a]ff: " << p2 << std::endl;
+        same = same && p1 && p2;
+    }
+    return same ? 0 : 1;
 }
