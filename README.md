@@ -1,23 +1,31 @@
-# formallogic
+# ALGORITHMS
 
-Formal methods in C++20, in one CMake project:
+This acronym stands for:
 
-* **Theory of Concurrent Systems** (`include/ccs`, `include/hml`): Regular CCS with the
+• ☐ Alignment of Ontologies
+• ☐ Labelled Transition Systems with \(\pi \)-calculus, Free-Registry Automata, and Multi-CCS Concurrency. (`include/ccs`, `include/hml`): Regular CCS with the
   generation of its LTS, and Hennessy–Milner Logic with recursion on finite LTSs.
-* **Matita Dataflow Library, C++ port** (`include/mdf`): the monotone dataflow frameworks
-  (AE, RD, VB, LV) for the While language, both as a faithful port of the Matita
-  original and as corrected textbook analyses.
-* **Program graphs** (`include/mdf/program_graph.hpp`, `include/ccs/to_lts.h`): a While
-  program, annotated with the results of its dataflow analyses, and a CCS term become the
-  same `LTS` structure, so the same HML checker proves properties of both.
-* **Lattices and Galois connections** (`include/lattice`): a generic library of ordered sets,
+• ☑ Galois Connections (`include/lattice`): a generic library of ordered sets,
   lattices, closure operators, Galois connections and fixpoints. It is instantiated as the
   interval domain, which verifies **interval contracts** on While programs and guards their
   execution (`include/mdf/interval.hpp`, `contract.hpp`).
-* **COtt** (`include/operational_semantics`): language semantics and small-step semantics
+• ☐ Orchestration and Microservice Composition
+• ☐ Runtime (Time) Complexity Inference
+• ☑ Inference of Complexity / Small-Step Semantics (SOS)
+• ☑ Hennessy-Milner Logic
+• ☑ Monotone Frameworks: (`include/mdf`) the monotone dataflow frameworks
+  (AE, RD, VB, LV) for the While language, both as a faithful port of the Matita
+  original and as corrected textbook analyses.
+• ☑ Small-Step Operational Semantics through **COtt** (`include/operational_semantics`): language semantics and small-step semantics
   defined by prioritised rules, with the generation of the transition graph. The small-step
   semantics of the (extended) While language is written with it (`include/mdf/sos.hpp`), and
   any COtt transition graph, finite CCS included, becomes an HML `LTS`.
+
+This is only possible through the combined provision of:
+
+* **Program graphs** (`include/mdf/program_graph.hpp`, `include/ccs/to_lts.h`): a While
+  program, annotated with the results of its dataflow analyses, and a CCS term become the
+  same `LTS` structure, so the same HML checker proves properties of both.
 * **Numbers and safe mathematics** (`include/mdf/numeric.hpp`, `safe_math.hpp`, `eval.hpp`):
   the While language extended from ℕ to ℤ, ℚ (exact, arbitrary precision) and ℝ, with
   mathematical functions that never return NaN or ±inf. Each one returns a safe value plus
