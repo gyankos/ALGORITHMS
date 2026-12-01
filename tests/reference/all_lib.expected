@@ -1,0 +1,560 @@
+== [dataflow.ma] ex: stmc ex
+((⌊5 <- Nat 2⌋^0 ;; ⌊6 <- Nat 3⌋^1) ;; (While ⌊⊤⌋^2 do ⌊6 <- Nat 3⌋^3 done))
+
+== [AEan.ma] blocks_Test: blocks software
+[⌈1 <- (Var 1 + Var 4)⌉^0; ⌈((Var 1 + Var 4) ≥ (Nat 2 * Var 4))⌉^1; ⌈4 <- (Var 4 + Nat 1)⌉^2; ⌈1 <- (Var 1 + Var 4)⌉^3; ⌈5 <- (Nat 2 * Var 4)⌉^4]
+
+== [AEan.ma] labels_Test: stmc software
+(⌊1 <- (Var 1 + Var 4)⌋^0 ;; (While ⌊((Var 1 + Var 4) ≥ (Nat 2 * Var 4))⌋^1 do (⌊4 <- (Var 4 + Nat 1)⌋^2 ;; (⌊1 <- (Var 1 + Var 4)⌋^3 ;; ⌊5 <- (Nat 2 * Var 4)⌋^4)) done))
+
+== [AEan.ma] flow_Test: flow software
+[〈3,4〉; 〈2,3〉; 〈1,2〉; 〈4,1〉; 〈0,1〉]
+
+== [AEan.ma, extra] approx_AE 4 software
+iteration 0:
+  0: entry=[(Nat 2 * Var 4); (Var 4 + Nat 1); (Var 1 + Var 4); (Nat 2 * Var 4)] exit=[(Nat 2 * Var 4); (Var 4 + Nat 1); (Var 1 + Var 4); (Nat 2 * Var 4)]
+  1: entry=[(Nat 2 * Var 4); (Var 4 + Nat 1); (Var 1 + Var 4); (Nat 2 * Var 4)] exit=[(Nat 2 * Var 4); (Var 4 + Nat 1); (Var 1 + Var 4); (Nat 2 * Var 4)]
+  2: entry=[(Nat 2 * Var 4); (Var 4 + Nat 1); (Var 1 + Var 4); (Nat 2 * Var 4)] exit=[(Nat 2 * Var 4); (Var 4 + Nat 1); (Var 1 + Var 4); (Nat 2 * Var 4)]
+  3: entry=[(Nat 2 * Var 4); (Var 4 + Nat 1); (Var 1 + Var 4); (Nat 2 * Var 4)] exit=[(Nat 2 * Var 4); (Var 4 + Nat 1); (Var 1 + Var 4); (Nat 2 * Var 4)]
+iteration 1:
+  0: entry=[] exit=[]
+  1: entry=[] exit=[(Var 1 + Var 4); (Nat 2 * Var 4)]
+  2: entry=[(Nat 2 * Var 4); (Var 4 + Nat 1); (Var 1 + Var 4); (Nat 2 * Var 4)] exit=[(Nat 2 * Var 4); (Var 4 + Nat 1); (Nat 2 * Var 4)]
+  3: entry=[(Nat 2 * Var 4); (Var 4 + Nat 1); (Var 1 + Var 4); (Nat 2 * Var 4)] exit=[(Nat 2 * Var 4); (Var 4 + Nat 1); (Nat 2 * Var 4)]
+  4: entry=[(Nat 2 * Var 4); (Var 4 + Nat 1); (Var 1 + Var 4); (Nat 2 * Var 4)] exit=[(Nat 2 * Var 4); (Var 4 + Nat 1); (Var 1 + Var 4); (Nat 2 * Var 4); (Nat 2 * Var 4)]
+iteration 2:
+  0: entry=[] exit=[]
+  1: entry=[] exit=[(Var 1 + Var 4); (Nat 2 * Var 4)]
+  2: entry=[(Var 1 + Var 4); (Nat 2 * Var 4)] exit=[(Nat 2 * Var 4)]
+  3: entry=[(Nat 2 * Var 4); (Var 4 + Nat 1); (Nat 2 * Var 4)] exit=[(Nat 2 * Var 4); (Var 4 + Nat 1); (Nat 2 * Var 4)]
+  4: entry=[(Nat 2 * Var 4); (Var 4 + Nat 1); (Nat 2 * Var 4)] exit=[(Nat 2 * Var 4); (Var 4 + Nat 1); (Nat 2 * Var 4); (Nat 2 * Var 4)]
+iteration 3:
+  0: entry=[] exit=[]
+  1: entry=[] exit=[(Var 1 + Var 4); (Nat 2 * Var 4)]
+  2: entry=[(Var 1 + Var 4); (Nat 2 * Var 4)] exit=[(Nat 2 * Var 4)]
+  3: entry=[(Nat 2 * Var 4)] exit=[(Nat 2 * Var 4)]
+  4: entry=[(Nat 2 * Var 4); (Var 4 + Nat 1); (Nat 2 * Var 4)] exit=[(Nat 2 * Var 4); (Var 4 + Nat 1); (Nat 2 * Var 4); (Nat 2 * Var 4)]
+iteration 4:
+  0: entry=[] exit=[]
+  1: entry=[] exit=[(Var 1 + Var 4); (Nat 2 * Var 4)]
+  2: entry=[(Var 1 + Var 4); (Nat 2 * Var 4)] exit=[(Nat 2 * Var 4)]
+  3: entry=[(Nat 2 * Var 4)] exit=[(Nat 2 * Var 4)]
+  4: entry=[(Nat 2 * Var 4)] exit=[(Nat 2 * Var 4); (Nat 2 * Var 4)]
+
+== [AEan.ma, extra] approx_AE 4 software2
+iteration 0:
+  0: entry=[(Nat 2 * Var 4); (Var 1 - Nat 1); (Var 1 + Var 4); (Nat 2 * Var 4)] exit=[(Nat 2 * Var 4); (Var 1 - Nat 1); (Var 1 + Var 4); (Nat 2 * Var 4)]
+  1: entry=[(Nat 2 * Var 4); (Var 1 - Nat 1); (Var 1 + Var 4); (Nat 2 * Var 4)] exit=[(Nat 2 * Var 4); (Var 1 - Nat 1); (Var 1 + Var 4); (Nat 2 * Var 4)]
+  2: entry=[(Nat 2 * Var 4); (Var 1 - Nat 1); (Var 1 + Var 4); (Nat 2 * Var 4)] exit=[(Nat 2 * Var 4); (Var 1 - Nat 1); (Var 1 + Var 4); (Nat 2 * Var 4)]
+  3: entry=[(Nat 2 * Var 4); (Var 1 - Nat 1); (Var 1 + Var 4); (Nat 2 * Var 4)] exit=[(Nat 2 * Var 4); (Var 1 - Nat 1); (Var 1 + Var 4); (Nat 2 * Var 4)]
+iteration 1:
+  0: entry=[] exit=[]
+  1: entry=[] exit=[(Var 1 + Var 4); (Nat 2 * Var 4)]
+  2: entry=[(Nat 2 * Var 4); (Var 1 - Nat 1); (Var 1 + Var 4); (Nat 2 * Var 4)] exit=[(Nat 2 * Var 4); (Var 1 - Nat 1); (Nat 2 * Var 4); (Var 1 - Nat 1)]
+  3: entry=[(Nat 2 * Var 4); (Var 1 - Nat 1); (Var 1 + Var 4); (Nat 2 * Var 4)] exit=[(Nat 2 * Var 4); (Var 1 - Nat 1); (Nat 2 * Var 4)]
+  4: entry=[(Nat 2 * Var 4); (Var 1 - Nat 1); (Var 1 + Var 4); (Nat 2 * Var 4)] exit=[(Nat 2 * Var 4); (Var 1 - Nat 1); (Var 1 + Var 4); (Nat 2 * Var 4); (Nat 2 * Var 4)]
+iteration 2:
+  0: entry=[] exit=[]
+  1: entry=[] exit=[(Var 1 + Var 4); (Nat 2 * Var 4)]
+  2: entry=[(Var 1 + Var 4); (Nat 2 * Var 4)] exit=[(Nat 2 * Var 4); (Var 1 - Nat 1)]
+  3: entry=[(Nat 2 * Var 4); (Var 1 - Nat 1); (Nat 2 * Var 4); (Var 1 - Nat 1)] exit=[(Nat 2 * Var 4); (Var 1 - Nat 1); (Nat 2 * Var 4); (Var 1 - Nat 1)]
+  4: entry=[(Nat 2 * Var 4); (Var 1 - Nat 1); (Nat 2 * Var 4)] exit=[(Nat 2 * Var 4); (Var 1 - Nat 1); (Nat 2 * Var 4); (Nat 2 * Var 4)]
+iteration 3:
+  0: entry=[] exit=[]
+  1: entry=[] exit=[(Var 1 + Var 4); (Nat 2 * Var 4)]
+  2: entry=[(Var 1 + Var 4); (Nat 2 * Var 4)] exit=[(Nat 2 * Var 4); (Var 1 - Nat 1)]
+  3: entry=[(Nat 2 * Var 4); (Var 1 - Nat 1)] exit=[(Nat 2 * Var 4); (Var 1 - Nat 1)]
+  4: entry=[(Nat 2 * Var 4); (Var 1 - Nat 1); (Nat 2 * Var 4); (Var 1 - Nat 1)] exit=[(Nat 2 * Var 4); (Var 1 - Nat 1); (Nat 2 * Var 4); (Var 1 - Nat 1); (Nat 2 * Var 4)]
+iteration 4:
+  0: entry=[] exit=[]
+  1: entry=[] exit=[(Var 1 + Var 4); (Nat 2 * Var 4)]
+  2: entry=[(Var 1 + Var 4); (Nat 2 * Var 4)] exit=[(Nat 2 * Var 4); (Var 1 - Nat 1)]
+  3: entry=[(Nat 2 * Var 4); (Var 1 - Nat 1)] exit=[(Nat 2 * Var 4); (Var 1 - Nat 1)]
+  4: entry=[(Nat 2 * Var 4); (Var 1 - Nat 1)] exit=[(Nat 2 * Var 4); (Var 1 - Nat 1); (Nat 2 * Var 4)]
+
+== [RDan.ma] rt2: approx_RD 8 luglio1_2011
+iteration 0:
+  0: entry=[] exit=[]
+  1: entry=[] exit=[]
+  2: entry=[] exit=[]
+  3: entry=[] exit=[]
+  4: entry=[] exit=[]
+  5: entry=[] exit=[]
+  6: entry=[] exit=[]
+iteration 1:
+  0: entry=[〈4,?〉; 〈1,?〉; 〈2,?〉; 〈5,?〉] exit=[〈4,?〉; 〈2,?〉; 〈5,?〉; 〈1,0〉]
+  1: entry=[] exit=[〈2,1〉]
+  2: entry=[] exit=[〈4,2〉]
+  3: entry=[] exit=[]
+  4: entry=[] exit=[〈4,4〉]
+  5: entry=[] exit=[〈2,5〉]
+  6: entry=[] exit=[〈5,6〉]
+iteration 2:
+  0: entry=[〈4,?〉; 〈1,?〉; 〈2,?〉; 〈5,?〉] exit=[〈4,?〉; 〈2,?〉; 〈5,?〉; 〈1,0〉]
+  1: entry=[〈4,?〉; 〈2,?〉; 〈5,?〉; 〈1,0〉] exit=[〈4,?〉; 〈5,?〉; 〈1,0〉; 〈2,1〉]
+  2: entry=[〈2,1〉] exit=[〈2,1〉; 〈4,2〉]
+  3: entry=[〈5,6〉; 〈4,2〉] exit=[〈5,6〉; 〈4,2〉]
+  4: entry=[] exit=[〈4,4〉]
+  5: entry=[〈4,4〉] exit=[〈4,4〉; 〈2,5〉]
+  6: entry=[〈2,5〉] exit=[〈2,5〉; 〈5,6〉]
+iteration 3:
+  0: entry=[〈4,?〉; 〈1,?〉; 〈2,?〉; 〈5,?〉] exit=[〈4,?〉; 〈2,?〉; 〈5,?〉; 〈1,0〉]
+  1: entry=[〈4,?〉; 〈2,?〉; 〈5,?〉; 〈1,0〉] exit=[〈4,?〉; 〈5,?〉; 〈1,0〉; 〈2,1〉]
+  2: entry=[〈4,?〉; 〈5,?〉; 〈1,0〉; 〈2,1〉] exit=[〈5,?〉; 〈1,0〉; 〈2,1〉; 〈4,2〉]
+  3: entry=[〈2,5〉; 〈5,6〉; 〈2,1〉; 〈4,2〉] exit=[〈2,5〉; 〈5,6〉; 〈2,1〉; 〈4,2〉]
+  4: entry=[〈5,6〉; 〈4,2〉] exit=[〈5,6〉; 〈4,4〉]
+  5: entry=[〈4,4〉] exit=[〈4,4〉; 〈2,5〉]
+  6: entry=[〈4,4〉; 〈2,5〉] exit=[〈4,4〉; 〈2,5〉; 〈5,6〉]
+iteration 4:
+  0: entry=[〈4,?〉; 〈1,?〉; 〈2,?〉; 〈5,?〉] exit=[〈4,?〉; 〈2,?〉; 〈5,?〉; 〈1,0〉]
+  1: entry=[〈4,?〉; 〈2,?〉; 〈5,?〉; 〈1,0〉] exit=[〈4,?〉; 〈5,?〉; 〈1,0〉; 〈2,1〉]
+  2: entry=[〈4,?〉; 〈5,?〉; 〈1,0〉; 〈2,1〉] exit=[〈5,?〉; 〈1,0〉; 〈2,1〉; 〈4,2〉]
+  3: entry=[〈4,4〉; 〈2,5〉; 〈5,6〉; 〈5,?〉; 〈1,0〉; 〈2,1〉; 〈4,2〉] exit=[〈4,4〉; 〈2,5〉; 〈5,6〉; 〈5,?〉; 〈1,0〉; 〈2,1〉; 〈4,2〉]
+  4: entry=[〈2,5〉; 〈5,6〉; 〈2,1〉; 〈4,2〉] exit=[〈2,5〉; 〈5,6〉; 〈2,1〉; 〈4,4〉]
+  5: entry=[〈5,6〉; 〈4,4〉] exit=[〈5,6〉; 〈4,4〉; 〈2,5〉]
+  6: entry=[〈4,4〉; 〈2,5〉] exit=[〈4,4〉; 〈2,5〉; 〈5,6〉]
+iteration 5:
+  0: entry=[〈4,?〉; 〈1,?〉; 〈2,?〉; 〈5,?〉] exit=[〈4,?〉; 〈2,?〉; 〈5,?〉; 〈1,0〉]
+  1: entry=[〈4,?〉; 〈2,?〉; 〈5,?〉; 〈1,0〉] exit=[〈4,?〉; 〈5,?〉; 〈1,0〉; 〈2,1〉]
+  2: entry=[〈4,?〉; 〈5,?〉; 〈1,0〉; 〈2,1〉] exit=[〈5,?〉; 〈1,0〉; 〈2,1〉; 〈4,2〉]
+  3: entry=[〈4,4〉; 〈2,5〉; 〈5,6〉; 〈5,?〉; 〈1,0〉; 〈2,1〉; 〈4,2〉] exit=[〈4,4〉; 〈2,5〉; 〈5,6〉; 〈5,?〉; 〈1,0〉; 〈2,1〉; 〈4,2〉]
+  4: entry=[〈4,4〉; 〈2,5〉; 〈5,6〉; 〈5,?〉; 〈1,0〉; 〈2,1〉; 〈4,2〉] exit=[〈2,5〉; 〈5,6〉; 〈5,?〉; 〈1,0〉; 〈2,1〉; 〈4,4〉]
+  5: entry=[〈2,5〉; 〈5,6〉; 〈2,1〉; 〈4,4〉] exit=[〈5,6〉; 〈4,4〉; 〈2,5〉]
+  6: entry=[〈5,6〉; 〈4,4〉; 〈2,5〉] exit=[〈4,4〉; 〈2,5〉; 〈5,6〉]
+iteration 6:
+  0: entry=[〈4,?〉; 〈1,?〉; 〈2,?〉; 〈5,?〉] exit=[〈4,?〉; 〈2,?〉; 〈5,?〉; 〈1,0〉]
+  1: entry=[〈4,?〉; 〈2,?〉; 〈5,?〉; 〈1,0〉] exit=[〈4,?〉; 〈5,?〉; 〈1,0〉; 〈2,1〉]
+  2: entry=[〈4,?〉; 〈5,?〉; 〈1,0〉; 〈2,1〉] exit=[〈5,?〉; 〈1,0〉; 〈2,1〉; 〈4,2〉]
+  3: entry=[〈4,4〉; 〈2,5〉; 〈5,6〉; 〈5,?〉; 〈1,0〉; 〈2,1〉; 〈4,2〉] exit=[〈4,4〉; 〈2,5〉; 〈5,6〉; 〈5,?〉; 〈1,0〉; 〈2,1〉; 〈4,2〉]
+  4: entry=[〈4,4〉; 〈2,5〉; 〈5,6〉; 〈5,?〉; 〈1,0〉; 〈2,1〉; 〈4,2〉] exit=[〈2,5〉; 〈5,6〉; 〈5,?〉; 〈1,0〉; 〈2,1〉; 〈4,4〉]
+  5: entry=[〈2,5〉; 〈5,6〉; 〈5,?〉; 〈1,0〉; 〈2,1〉; 〈4,4〉] exit=[〈5,6〉; 〈5,?〉; 〈1,0〉; 〈4,4〉; 〈2,5〉]
+  6: entry=[〈5,6〉; 〈4,4〉; 〈2,5〉] exit=[〈4,4〉; 〈2,5〉; 〈5,6〉]
+iteration 7:
+  0: entry=[〈4,?〉; 〈1,?〉; 〈2,?〉; 〈5,?〉] exit=[〈4,?〉; 〈2,?〉; 〈5,?〉; 〈1,0〉]
+  1: entry=[〈4,?〉; 〈2,?〉; 〈5,?〉; 〈1,0〉] exit=[〈4,?〉; 〈5,?〉; 〈1,0〉; 〈2,1〉]
+  2: entry=[〈4,?〉; 〈5,?〉; 〈1,0〉; 〈2,1〉] exit=[〈5,?〉; 〈1,0〉; 〈2,1〉; 〈4,2〉]
+  3: entry=[〈4,4〉; 〈2,5〉; 〈5,6〉; 〈5,?〉; 〈1,0〉; 〈2,1〉; 〈4,2〉] exit=[〈4,4〉; 〈2,5〉; 〈5,6〉; 〈5,?〉; 〈1,0〉; 〈2,1〉; 〈4,2〉]
+  4: entry=[〈4,4〉; 〈2,5〉; 〈5,6〉; 〈5,?〉; 〈1,0〉; 〈2,1〉; 〈4,2〉] exit=[〈2,5〉; 〈5,6〉; 〈5,?〉; 〈1,0〉; 〈2,1〉; 〈4,4〉]
+  5: entry=[〈2,5〉; 〈5,6〉; 〈5,?〉; 〈1,0〉; 〈2,1〉; 〈4,4〉] exit=[〈5,6〉; 〈5,?〉; 〈1,0〉; 〈4,4〉; 〈2,5〉]
+  6: entry=[〈5,6〉; 〈5,?〉; 〈1,0〉; 〈4,4〉; 〈2,5〉] exit=[〈1,0〉; 〈4,4〉; 〈2,5〉; 〈5,6〉]
+iteration 8:
+  0: entry=[〈4,?〉; 〈1,?〉; 〈2,?〉; 〈5,?〉] exit=[〈4,?〉; 〈2,?〉; 〈5,?〉; 〈1,0〉]
+  1: entry=[〈4,?〉; 〈2,?〉; 〈5,?〉; 〈1,0〉] exit=[〈4,?〉; 〈5,?〉; 〈1,0〉; 〈2,1〉]
+  2: entry=[〈4,?〉; 〈5,?〉; 〈1,0〉; 〈2,1〉] exit=[〈5,?〉; 〈1,0〉; 〈2,1〉; 〈4,2〉]
+  3: entry=[〈4,4〉; 〈2,5〉; 〈5,6〉; 〈5,?〉; 〈1,0〉; 〈2,1〉; 〈4,2〉] exit=[〈4,4〉; 〈2,5〉; 〈5,6〉; 〈5,?〉; 〈1,0〉; 〈2,1〉; 〈4,2〉]
+  4: entry=[〈4,4〉; 〈2,5〉; 〈5,6〉; 〈5,?〉; 〈1,0〉; 〈2,1〉; 〈4,2〉] exit=[〈2,5〉; 〈5,6〉; 〈5,?〉; 〈1,0〉; 〈2,1〉; 〈4,4〉]
+  5: entry=[〈2,5〉; 〈5,6〉; 〈5,?〉; 〈1,0〉; 〈2,1〉; 〈4,4〉] exit=[〈5,6〉; 〈5,?〉; 〈1,0〉; 〈4,4〉; 〈2,5〉]
+  6: entry=[〈5,6〉; 〈5,?〉; 〈1,0〉; 〈4,4〉; 〈2,5〉] exit=[〈1,0〉; 〈4,4〉; 〈2,5〉; 〈5,6〉]
+
+== [VBEan.ma] vbt: approx_VB 4 profe_1
+iteration 0:
+  0: entry=[(Var 4 - Var 5); (Var 5 - Var 4)] exit=[(Var 4 - Var 5); (Var 5 - Var 4)]
+  1: entry=[(Var 4 - Var 5); (Var 5 - Var 4)] exit=[(Var 4 - Var 5); (Var 5 - Var 4)]
+  2: entry=[(Var 4 - Var 5); (Var 5 - Var 4)] exit=[(Var 4 - Var 5); (Var 5 - Var 4)]
+  3: entry=[(Var 4 - Var 5); (Var 5 - Var 4)] exit=[(Var 4 - Var 5); (Var 5 - Var 4)]
+iteration 1:
+  0: entry=[(Var 4 - Var 5); (Var 5 - Var 4)] exit=[(Var 4 - Var 5); (Var 5 - Var 4)]
+  1: entry=[(Var 4 - Var 5); (Var 5 - Var 4)] exit=[(Var 4 - Var 5); (Var 5 - Var 4)]
+  2: entry=[(Var 4 - Var 5)] exit=[]
+  3: entry=[(Var 4 - Var 5)] exit=[]
+  4: entry=[(Var 5 - Var 4)] exit=[]
+iteration 2:
+  0: entry=[(Var 4 - Var 5)] exit=[(Var 4 - Var 5)]
+  1: entry=[(Var 4 - Var 5); (Var 5 - Var 4)] exit=[(Var 4 - Var 5)]
+  2: entry=[(Var 4 - Var 5)] exit=[]
+  3: entry=[(Var 5 - Var 4); (Var 4 - Var 5)] exit=[(Var 5 - Var 4)]
+  4: entry=[(Var 5 - Var 4)] exit=[]
+iteration 3:
+  0: entry=[(Var 4 - Var 5); (Var 5 - Var 4)] exit=[(Var 4 - Var 5); (Var 5 - Var 4)]
+  1: entry=[(Var 4 - Var 5); (Var 5 - Var 4)] exit=[(Var 4 - Var 5)]
+  2: entry=[(Var 4 - Var 5)] exit=[]
+  3: entry=[(Var 5 - Var 4); (Var 4 - Var 5)] exit=[(Var 5 - Var 4)]
+  4: entry=[(Var 5 - Var 4)] exit=[]
+iteration 4:
+  0: entry=[(Var 4 - Var 5); (Var 5 - Var 4)] exit=[(Var 4 - Var 5); (Var 5 - Var 4)]
+  1: entry=[(Var 4 - Var 5); (Var 5 - Var 4)] exit=[(Var 4 - Var 5)]
+  2: entry=[(Var 4 - Var 5)] exit=[]
+  3: entry=[(Var 5 - Var 4); (Var 4 - Var 5)] exit=[(Var 5 - Var 4)]
+  4: entry=[(Var 5 - Var 4)] exit=[]
+
+== [LVan.ma] labels_TestLV: stmc profe_2
+(⌊1 <- Nat 2⌋^0 ;; (⌊2 <- Nat 4⌋^1 ;; (⌊1 <- Nat 1⌋^2 ;; ((se ⌊(Var 2 ≥ Var 1)⌋^3 allora ⌊3 <- Var 2⌋^4 altri ⌊3 <- (Var 2 * Var 2)⌋^5) ;; ⌊1 <- Var 3⌋^6))))
+
+== [LVan.ma] flow_TestLV: flow profe_2
+[〈3,4〉; 〈3,5〉; 〈4,6〉; 〈5,6〉; 〈2,3〉; 〈1,2〉; 〈0,1〉]
+
+== [LVan.ma] lvt: approx_LV 8 profe_2
+iteration 0:
+  0: entry=[] exit=[]
+  1: entry=[] exit=[]
+  2: entry=[] exit=[]
+  3: entry=[] exit=[]
+  4: entry=[] exit=[]
+  5: entry=[] exit=[]
+  6: entry=[] exit=[]
+iteration 1:
+  0: entry=[] exit=[]
+  1: entry=[] exit=[]
+  2: entry=[] exit=[]
+  3: entry=[2; 1] exit=[]
+  4: entry=[2] exit=[]
+  5: entry=[2] exit=[]
+  6: entry=[2; 3] exit=[2; 1; 3]
+iteration 2:
+  0: entry=[] exit=[]
+  1: entry=[] exit=[]
+  2: entry=[2] exit=[2; 1]
+  3: entry=[2; 1] exit=[2]
+  4: entry=[2] exit=[2; 3]
+  5: entry=[2] exit=[2; 3]
+  6: entry=[2; 3] exit=[2; 1; 3]
+iteration 3:
+  0: entry=[] exit=[]
+  1: entry=[] exit=[2]
+  2: entry=[2] exit=[2; 1]
+  3: entry=[2; 1] exit=[2]
+  4: entry=[2] exit=[2; 3]
+  5: entry=[2] exit=[2; 3]
+  6: entry=[2; 3] exit=[2; 1; 3]
+iteration 4:
+  0: entry=[] exit=[]
+  1: entry=[] exit=[2]
+  2: entry=[2] exit=[2; 1]
+  3: entry=[2; 1] exit=[2]
+  4: entry=[2] exit=[2; 3]
+  5: entry=[2] exit=[2; 3]
+  6: entry=[2; 3] exit=[2; 1; 3]
+iteration 5:
+  0: entry=[] exit=[]
+  1: entry=[] exit=[2]
+  2: entry=[2] exit=[2; 1]
+  3: entry=[2; 1] exit=[2]
+  4: entry=[2] exit=[2; 3]
+  5: entry=[2] exit=[2; 3]
+  6: entry=[2; 3] exit=[2; 1; 3]
+iteration 6:
+  0: entry=[] exit=[]
+  1: entry=[] exit=[2]
+  2: entry=[2] exit=[2; 1]
+  3: entry=[2; 1] exit=[2]
+  4: entry=[2] exit=[2; 3]
+  5: entry=[2] exit=[2; 3]
+  6: entry=[2; 3] exit=[2; 1; 3]
+iteration 7:
+  0: entry=[] exit=[]
+  1: entry=[] exit=[2]
+  2: entry=[2] exit=[2; 1]
+  3: entry=[2; 1] exit=[2]
+  4: entry=[2] exit=[2; 3]
+  5: entry=[2] exit=[2; 3]
+  6: entry=[2; 3] exit=[2; 1; 3]
+iteration 8:
+  0: entry=[] exit=[]
+  1: entry=[] exit=[2]
+  2: entry=[2] exit=[2; 1]
+  3: entry=[2; 1] exit=[2]
+  4: entry=[2] exit=[2; 3]
+  5: entry=[2] exit=[2; 3]
+  6: entry=[2; 3] exit=[2; 1; 3]
+
+== [all_lib.ma] blocks_Test: blocks maggio24_2012
+[⌈(Var 1 ≥ (Var 4 - Var 5))⌉^0; ⌈(Var 4 ≥ Var 5)⌉^1; ⌈1 <- ((Var 4 - Var 5) * Var 1)⌉^2; ⌈1 <- ((Var 4 - Var 5) * Var 1)⌉^3]
+
+== [all_lib.ma] labels_Test: stmc maggio24_2012
+(While ⌊(Var 1 ≥ (Var 4 - Var 5))⌋^0 do (se ⌊(Var 4 ≥ Var 5)⌋^1 allora ⌊1 <- ((Var 4 - Var 5) * Var 1)⌋^2 altri ⌊1 <- ((Var 4 - Var 5) * Var 1)⌋^3) done)
+
+== [all_lib.ma] flow_Test: flow maggio24_2012
+[〈1,2〉; 〈1,3〉; 〈0,1〉; 〈2,0〉; 〈3,0〉]
+
+== [all_lib.ma] at: approx_AE 4 maggio24_2012
+iteration 0:
+  0: entry=[((Var 4 - Var 5) * Var 1); (Var 4 - Var 5)] exit=[((Var 4 - Var 5) * Var 1); (Var 4 - Var 5)]
+  1: entry=[((Var 4 - Var 5) * Var 1); (Var 4 - Var 5)] exit=[((Var 4 - Var 5) * Var 1); (Var 4 - Var 5)]
+  2: entry=[((Var 4 - Var 5) * Var 1); (Var 4 - Var 5)] exit=[((Var 4 - Var 5) * Var 1); (Var 4 - Var 5)]
+iteration 1:
+  0: entry=[] exit=[(Var 4 - Var 5)]
+  1: entry=[((Var 4 - Var 5) * Var 1); (Var 4 - Var 5)] exit=[((Var 4 - Var 5) * Var 1); (Var 4 - Var 5)]
+  2: entry=[((Var 4 - Var 5) * Var 1); (Var 4 - Var 5)] exit=[(Var 4 - Var 5)]
+  3: entry=[((Var 4 - Var 5) * Var 1); (Var 4 - Var 5)] exit=[(Var 4 - Var 5)]
+iteration 2:
+  0: entry=[(Var 4 - Var 5)] exit=[(Var 4 - Var 5)]
+  1: entry=[(Var 4 - Var 5)] exit=[(Var 4 - Var 5)]
+  2: entry=[((Var 4 - Var 5) * Var 1); (Var 4 - Var 5)] exit=[(Var 4 - Var 5)]
+  3: entry=[((Var 4 - Var 5) * Var 1); (Var 4 - Var 5)] exit=[(Var 4 - Var 5)]
+iteration 3:
+  0: entry=[(Var 4 - Var 5)] exit=[(Var 4 - Var 5)]
+  1: entry=[(Var 4 - Var 5)] exit=[(Var 4 - Var 5)]
+  2: entry=[(Var 4 - Var 5)] exit=[(Var 4 - Var 5)]
+  3: entry=[(Var 4 - Var 5)] exit=[(Var 4 - Var 5)]
+iteration 4:
+  0: entry=[(Var 4 - Var 5)] exit=[(Var 4 - Var 5)]
+  1: entry=[(Var 4 - Var 5)] exit=[(Var 4 - Var 5)]
+  2: entry=[(Var 4 - Var 5)] exit=[(Var 4 - Var 5)]
+  3: entry=[(Var 4 - Var 5)] exit=[(Var 4 - Var 5)]
+
+== [all_lib.ma] teste15L: stmc e15_giugno_2012
+(⌊9 <- Nat 1⌋^0 ;; (While ⌊(Var 6 ≥ Nat 0)⌋^1 do (se ⌊(Var 6 ≥ Nat 0)⌋^2 allora (⌊8 <- (Var 9 + Nat 1)⌋^3 ;; ⌊6 <- (Var 6 - Nat 1)⌋^4) altri (⌊8 <- (Var 9 + Nat 1)⌋^5 ;; ⌊9 <- (Var 8 - Nat 1)⌋^6)) done))
+
+== [all_lib.ma] flow15L: flow e15_giugno_2012
+[〈3,4〉; 〈5,6〉; 〈2,3〉; 〈2,5〉; 〈1,2〉; 〈4,1〉; 〈6,1〉; 〈0,1〉]
+
+== [all_lib.ma] teste15: approx_LV 5 e15_giugno_2012
+iteration 0:
+  0: entry=[] exit=[]
+  1: entry=[] exit=[]
+  2: entry=[] exit=[]
+  3: entry=[] exit=[]
+  4: entry=[] exit=[]
+  5: entry=[] exit=[]
+  6: entry=[] exit=[]
+iteration 1:
+  0: entry=[] exit=[]
+  1: entry=[9; 8; 6] exit=[6; 9; 8]
+  2: entry=[6] exit=[]
+  3: entry=[9] exit=[]
+  4: entry=[6] exit=[]
+  5: entry=[9] exit=[]
+  6: entry=[8] exit=[]
+iteration 2:
+  0: entry=[8; 6] exit=[9; 8; 6]
+  1: entry=[9; 8; 6] exit=[9; 8; 6]
+  2: entry=[9; 6] exit=[9]
+  3: entry=[6; 9] exit=[6]
+  4: entry=[9; 8; 6] exit=[9; 8; 6]
+  5: entry=[9] exit=[8]
+  6: entry=[6; 8] exit=[9; 8; 6]
+iteration 3:
+  0: entry=[8; 6] exit=[9; 8; 6]
+  1: entry=[8; 9; 6] exit=[8; 9; 6]
+  2: entry=[9; 6] exit=[6; 9]
+  3: entry=[6; 9] exit=[9; 8; 6]
+  4: entry=[9; 8; 6] exit=[9; 8; 6]
+  5: entry=[6; 9] exit=[6; 8]
+  6: entry=[6; 8] exit=[9; 8; 6]
+iteration 4:
+  0: entry=[8; 6] exit=[8; 9; 6]
+  1: entry=[8; 9; 6] exit=[8; 9; 6]
+  2: entry=[9; 6] exit=[6; 9]
+  3: entry=[6; 9] exit=[9; 8; 6]
+  4: entry=[8; 9; 6] exit=[8; 9; 6]
+  5: entry=[6; 9] exit=[6; 8]
+  6: entry=[6; 8] exit=[8; 9; 6]
+iteration 5:
+  0: entry=[8; 6] exit=[8; 9; 6]
+  1: entry=[8; 9; 6] exit=[8; 9; 6]
+  2: entry=[9; 6] exit=[6; 9]
+  3: entry=[6; 9] exit=[8; 9; 6]
+  4: entry=[8; 9; 6] exit=[8; 9; 6]
+  5: entry=[6; 9] exit=[6; 8]
+  6: entry=[6; 8] exit=[8; 9; 6]
+
+== [all_lib.ma] t_66: approx_VB 4 ex_test
+iteration 0:
+  0: entry=[((Var 1 + Var 2) * (Var 2 - Var 1)); (Var 1 + Var 2); (Var 2 - Var 1)] exit=[((Var 1 + Var 2) * (Var 2 - Var 1)); (Var 1 + Var 2); (Var 2 - Var 1)]
+  1: entry=[((Var 1 + Var 2) * (Var 2 - Var 1)); (Var 1 + Var 2); (Var 2 - Var 1)] exit=[((Var 1 + Var 2) * (Var 2 - Var 1)); (Var 1 + Var 2); (Var 2 - Var 1)]
+iteration 1:
+  0: entry=[((Var 1 + Var 2) * (Var 2 - Var 1)); (Var 1 + Var 2); (Var 2 - Var 1)] exit=[((Var 1 + Var 2) * (Var 2 - Var 1)); (Var 1 + Var 2); (Var 2 - Var 1)]
+  1: entry=[(Var 1 + Var 2)] exit=[]
+  2: entry=[((Var 1 + Var 2) * (Var 2 - Var 1)); (Var 1 + Var 2); (Var 2 - Var 1)] exit=[]
+iteration 2:
+  0: entry=[(Var 1 + Var 2); (Var 2 - Var 1)] exit=[(Var 1 + Var 2)]
+  1: entry=[((Var 1 + Var 2) * (Var 2 - Var 1)); (Var 2 - Var 1); (Var 1 + Var 2)] exit=[((Var 1 + Var 2) * (Var 2 - Var 1)); (Var 1 + Var 2); (Var 2 - Var 1)]
+  2: entry=[((Var 1 + Var 2) * (Var 2 - Var 1)); (Var 1 + Var 2); (Var 2 - Var 1)] exit=[]
+iteration 3:
+  0: entry=[((Var 1 + Var 2) * (Var 2 - Var 1)); (Var 1 + Var 2); (Var 2 - Var 1)] exit=[((Var 1 + Var 2) * (Var 2 - Var 1)); (Var 2 - Var 1); (Var 1 + Var 2)]
+  1: entry=[((Var 1 + Var 2) * (Var 2 - Var 1)); (Var 2 - Var 1); (Var 1 + Var 2)] exit=[((Var 1 + Var 2) * (Var 2 - Var 1)); (Var 1 + Var 2); (Var 2 - Var 1)]
+  2: entry=[((Var 1 + Var 2) * (Var 2 - Var 1)); (Var 1 + Var 2); (Var 2 - Var 1)] exit=[]
+iteration 4:
+  0: entry=[((Var 1 + Var 2) * (Var 2 - Var 1)); (Var 1 + Var 2); (Var 2 - Var 1)] exit=[((Var 1 + Var 2) * (Var 2 - Var 1)); (Var 2 - Var 1); (Var 1 + Var 2)]
+  1: entry=[((Var 1 + Var 2) * (Var 2 - Var 1)); (Var 2 - Var 1); (Var 1 + Var 2)] exit=[((Var 1 + Var 2) * (Var 2 - Var 1)); (Var 1 + Var 2); (Var 2 - Var 1)]
+  2: entry=[((Var 1 + Var 2) * (Var 2 - Var 1)); (Var 1 + Var 2); (Var 2 - Var 1)] exit=[]
+
+== [all_lib.ma] t_66: approx_VB 8 ex_6giu11
+iteration 0:
+  0: entry=[(Var 1 - Var 2); ((Var 1 + Var 2) * (Var 2 - Var 1)); (Var 1 + Var 2); (Var 2 - Var 1)] exit=[(Var 1 - Var 2); ((Var 1 + Var 2) * (Var 2 - Var 1)); (Var 1 + Var 2); (Var 2 - Var 1)]
+  1: entry=[(Var 1 - Var 2); ((Var 1 + Var 2) * (Var 2 - Var 1)); (Var 1 + Var 2); (Var 2 - Var 1)] exit=[(Var 1 - Var 2); ((Var 1 + Var 2) * (Var 2 - Var 1)); (Var 1 + Var 2); (Var 2 - Var 1)]
+  2: entry=[(Var 1 - Var 2); ((Var 1 + Var 2) * (Var 2 - Var 1)); (Var 1 + Var 2); (Var 2 - Var 1)] exit=[(Var 1 - Var 2); ((Var 1 + Var 2) * (Var 2 - Var 1)); (Var 1 + Var 2); (Var 2 - Var 1)]
+  3: entry=[(Var 1 - Var 2); ((Var 1 + Var 2) * (Var 2 - Var 1)); (Var 1 + Var 2); (Var 2 - Var 1)] exit=[(Var 1 - Var 2); ((Var 1 + Var 2) * (Var 2 - Var 1)); (Var 1 + Var 2); (Var 2 - Var 1)]
+  4: entry=[(Var 1 - Var 2); ((Var 1 + Var 2) * (Var 2 - Var 1)); (Var 1 + Var 2); (Var 2 - Var 1)] exit=[(Var 1 - Var 2); ((Var 1 + Var 2) * (Var 2 - Var 1)); (Var 1 + Var 2); (Var 2 - Var 1)]
+iteration 1:
+  0: entry=[(Var 1 - Var 2); ((Var 1 + Var 2) * (Var 2 - Var 1)); (Var 1 + Var 2); (Var 2 - Var 1)] exit=[(Var 1 - Var 2); ((Var 1 + Var 2) * (Var 2 - Var 1)); (Var 1 + Var 2); (Var 2 - Var 1)]
+  1: entry=[(Var 1 - Var 2); ((Var 1 + Var 2) * (Var 2 - Var 1)); (Var 2 - Var 1); (Var 1 + Var 2)] exit=[(Var 1 - Var 2); ((Var 1 + Var 2) * (Var 2 - Var 1)); (Var 1 + Var 2); (Var 2 - Var 1)]
+  2: entry=[(Var 1 - Var 2)] exit=[]
+  3: entry=[(Var 1 - Var 2); ((Var 1 + Var 2) * (Var 2 - Var 1)); (Var 1 + Var 2); (Var 2 - Var 1)] exit=[(Var 1 - Var 2); ((Var 1 + Var 2) * (Var 2 - Var 1)); (Var 1 + Var 2); (Var 2 - Var 1)]
+  4: entry=[(Var 1 + Var 2)] exit=[]
+  5: entry=[((Var 1 + Var 2) * (Var 2 - Var 1)); (Var 1 + Var 2); (Var 2 - Var 1)] exit=[]
+iteration 2:
+  0: entry=[(Var 1 - Var 2); ((Var 1 + Var 2) * (Var 2 - Var 1)); (Var 2 - Var 1); (Var 1 + Var 2)] exit=[(Var 1 - Var 2); ((Var 1 + Var 2) * (Var 2 - Var 1)); (Var 2 - Var 1); (Var 1 + Var 2)]
+  1: entry=[(Var 1 - Var 2); (Var 1 + Var 2)] exit=[(Var 1 - Var 2)]
+  2: entry=[((Var 1 + Var 2) * (Var 2 - Var 1)); (Var 1 + Var 2); (Var 2 - Var 1); (Var 1 - Var 2)] exit=[((Var 1 + Var 2) * (Var 2 - Var 1)); (Var 1 + Var 2); (Var 2 - Var 1)]
+  3: entry=[(Var 1 + Var 2); (Var 2 - Var 1)] exit=[(Var 1 + Var 2)]
+  4: entry=[((Var 1 + Var 2) * (Var 2 - Var 1)); (Var 2 - Var 1); (Var 1 + Var 2)] exit=[((Var 1 + Var 2) * (Var 2 - Var 1)); (Var 1 + Var 2); (Var 2 - Var 1)]
+  5: entry=[((Var 1 + Var 2) * (Var 2 - Var 1)); (Var 1 + Var 2); (Var 2 - Var 1)] exit=[]
+iteration 3:
+  0: entry=[(Var 1 + Var 2)] exit=[(Var 1 + Var 2)]
+  1: entry=[((Var 1 + Var 2) * (Var 2 - Var 1)); (Var 2 - Var 1); (Var 1 - Var 2); (Var 1 + Var 2)] exit=[((Var 1 + Var 2) * (Var 2 - Var 1)); (Var 1 + Var 2); (Var 2 - Var 1); (Var 1 - Var 2)]
+  2: entry=[((Var 1 + Var 2) * (Var 2 - Var 1)); (Var 1 + Var 2); (Var 2 - Var 1); (Var 1 - Var 2)] exit=[((Var 1 + Var 2) * (Var 2 - Var 1)); (Var 1 + Var 2); (Var 2 - Var 1)]
+  3: entry=[((Var 1 + Var 2) * (Var 2 - Var 1)); (Var 1 + Var 2); (Var 2 - Var 1)] exit=[((Var 1 + Var 2) * (Var 2 - Var 1)); (Var 2 - Var 1); (Var 1 + Var 2)]
+  4: entry=[((Var 1 + Var 2) * (Var 2 - Var 1)); (Var 2 - Var 1); (Var 1 + Var 2)] exit=[((Var 1 + Var 2) * (Var 2 - Var 1)); (Var 1 + Var 2); (Var 2 - Var 1)]
+  5: entry=[((Var 1 + Var 2) * (Var 2 - Var 1)); (Var 1 + Var 2); (Var 2 - Var 1)] exit=[]
+iteration 4:
+  0: entry=[((Var 1 + Var 2) * (Var 2 - Var 1)); (Var 2 - Var 1); (Var 1 + Var 2)] exit=[((Var 1 + Var 2) * (Var 2 - Var 1)); (Var 2 - Var 1); (Var 1 + Var 2)]
+  1: entry=[((Var 1 + Var 2) * (Var 2 - Var 1)); (Var 2 - Var 1); (Var 1 - Var 2); (Var 1 + Var 2)] exit=[((Var 1 + Var 2) * (Var 2 - Var 1)); (Var 1 + Var 2); (Var 2 - Var 1); (Var 1 - Var 2)]
+  2: entry=[((Var 1 + Var 2) * (Var 2 - Var 1)); (Var 1 + Var 2); (Var 2 - Var 1); (Var 1 - Var 2)] exit=[((Var 1 + Var 2) * (Var 2 - Var 1)); (Var 1 + Var 2); (Var 2 - Var 1)]
+  3: entry=[((Var 1 + Var 2) * (Var 2 - Var 1)); (Var 1 + Var 2); (Var 2 - Var 1)] exit=[((Var 1 + Var 2) * (Var 2 - Var 1)); (Var 2 - Var 1); (Var 1 + Var 2)]
+  4: entry=[((Var 1 + Var 2) * (Var 2 - Var 1)); (Var 2 - Var 1); (Var 1 + Var 2)] exit=[((Var 1 + Var 2) * (Var 2 - Var 1)); (Var 1 + Var 2); (Var 2 - Var 1)]
+  5: entry=[((Var 1 + Var 2) * (Var 2 - Var 1)); (Var 1 + Var 2); (Var 2 - Var 1)] exit=[]
+iteration 5:
+  0: entry=[((Var 1 + Var 2) * (Var 2 - Var 1)); (Var 2 - Var 1); (Var 1 + Var 2)] exit=[((Var 1 + Var 2) * (Var 2 - Var 1)); (Var 2 - Var 1); (Var 1 + Var 2)]
+  1: entry=[((Var 1 + Var 2) * (Var 2 - Var 1)); (Var 2 - Var 1); (Var 1 - Var 2); (Var 1 + Var 2)] exit=[((Var 1 + Var 2) * (Var 2 - Var 1)); (Var 1 + Var 2); (Var 2 - Var 1); (Var 1 - Var 2)]
+  2: entry=[((Var 1 + Var 2) * (Var 2 - Var 1)); (Var 1 + Var 2); (Var 2 - Var 1); (Var 1 - Var 2)] exit=[((Var 1 + Var 2) * (Var 2 - Var 1)); (Var 1 + Var 2); (Var 2 - Var 1)]
+  3: entry=[((Var 1 + Var 2) * (Var 2 - Var 1)); (Var 1 + Var 2); (Var 2 - Var 1)] exit=[((Var 1 + Var 2) * (Var 2 - Var 1)); (Var 2 - Var 1); (Var 1 + Var 2)]
+  4: entry=[((Var 1 + Var 2) * (Var 2 - Var 1)); (Var 2 - Var 1); (Var 1 + Var 2)] exit=[((Var 1 + Var 2) * (Var 2 - Var 1)); (Var 1 + Var 2); (Var 2 - Var 1)]
+  5: entry=[((Var 1 + Var 2) * (Var 2 - Var 1)); (Var 1 + Var 2); (Var 2 - Var 1)] exit=[]
+iteration 6:
+  0: entry=[((Var 1 + Var 2) * (Var 2 - Var 1)); (Var 2 - Var 1); (Var 1 + Var 2)] exit=[((Var 1 + Var 2) * (Var 2 - Var 1)); (Var 2 - Var 1); (Var 1 + Var 2)]
+  1: entry=[((Var 1 + Var 2) * (Var 2 - Var 1)); (Var 2 - Var 1); (Var 1 - Var 2); (Var 1 + Var 2)] exit=[((Var 1 + Var 2) * (Var 2 - Var 1)); (Var 1 + Var 2); (Var 2 - Var 1); (Var 1 - Var 2)]
+  2: entry=[((Var 1 + Var 2) * (Var 2 - Var 1)); (Var 1 + Var 2); (Var 2 - Var 1); (Var 1 - Var 2)] exit=[((Var 1 + Var 2) * (Var 2 - Var 1)); (Var 1 + Var 2); (Var 2 - Var 1)]
+  3: entry=[((Var 1 + Var 2) * (Var 2 - Var 1)); (Var 1 + Var 2); (Var 2 - Var 1)] exit=[((Var 1 + Var 2) * (Var 2 - Var 1)); (Var 2 - Var 1); (Var 1 + Var 2)]
+  4: entry=[((Var 1 + Var 2) * (Var 2 - Var 1)); (Var 2 - Var 1); (Var 1 + Var 2)] exit=[((Var 1 + Var 2) * (Var 2 - Var 1)); (Var 1 + Var 2); (Var 2 - Var 1)]
+  5: entry=[((Var 1 + Var 2) * (Var 2 - Var 1)); (Var 1 + Var 2); (Var 2 - Var 1)] exit=[]
+iteration 7:
+  0: entry=[((Var 1 + Var 2) * (Var 2 - Var 1)); (Var 2 - Var 1); (Var 1 + Var 2)] exit=[((Var 1 + Var 2) * (Var 2 - Var 1)); (Var 2 - Var 1); (Var 1 + Var 2)]
+  1: entry=[((Var 1 + Var 2) * (Var 2 - Var 1)); (Var 2 - Var 1); (Var 1 - Var 2); (Var 1 + Var 2)] exit=[((Var 1 + Var 2) * (Var 2 - Var 1)); (Var 1 + Var 2); (Var 2 - Var 1); (Var 1 - Var 2)]
+  2: entry=[((Var 1 + Var 2) * (Var 2 - Var 1)); (Var 1 + Var 2); (Var 2 - Var 1); (Var 1 - Var 2)] exit=[((Var 1 + Var 2) * (Var 2 - Var 1)); (Var 1 + Var 2); (Var 2 - Var 1)]
+  3: entry=[((Var 1 + Var 2) * (Var 2 - Var 1)); (Var 1 + Var 2); (Var 2 - Var 1)] exit=[((Var 1 + Var 2) * (Var 2 - Var 1)); (Var 2 - Var 1); (Var 1 + Var 2)]
+  4: entry=[((Var 1 + Var 2) * (Var 2 - Var 1)); (Var 2 - Var 1); (Var 1 + Var 2)] exit=[((Var 1 + Var 2) * (Var 2 - Var 1)); (Var 1 + Var 2); (Var 2 - Var 1)]
+  5: entry=[((Var 1 + Var 2) * (Var 2 - Var 1)); (Var 1 + Var 2); (Var 2 - Var 1)] exit=[]
+iteration 8:
+  0: entry=[((Var 1 + Var 2) * (Var 2 - Var 1)); (Var 2 - Var 1); (Var 1 + Var 2)] exit=[((Var 1 + Var 2) * (Var 2 - Var 1)); (Var 2 - Var 1); (Var 1 + Var 2)]
+  1: entry=[((Var 1 + Var 2) * (Var 2 - Var 1)); (Var 2 - Var 1); (Var 1 - Var 2); (Var 1 + Var 2)] exit=[((Var 1 + Var 2) * (Var 2 - Var 1)); (Var 1 + Var 2); (Var 2 - Var 1); (Var 1 - Var 2)]
+  2: entry=[((Var 1 + Var 2) * (Var 2 - Var 1)); (Var 1 + Var 2); (Var 2 - Var 1); (Var 1 - Var 2)] exit=[((Var 1 + Var 2) * (Var 2 - Var 1)); (Var 1 + Var 2); (Var 2 - Var 1)]
+  3: entry=[((Var 1 + Var 2) * (Var 2 - Var 1)); (Var 1 + Var 2); (Var 2 - Var 1)] exit=[((Var 1 + Var 2) * (Var 2 - Var 1)); (Var 2 - Var 1); (Var 1 + Var 2)]
+  4: entry=[((Var 1 + Var 2) * (Var 2 - Var 1)); (Var 2 - Var 1); (Var 1 + Var 2)] exit=[((Var 1 + Var 2) * (Var 2 - Var 1)); (Var 1 + Var 2); (Var 2 - Var 1)]
+  5: entry=[((Var 1 + Var 2) * (Var 2 - Var 1)); (Var 1 + Var 2); (Var 2 - Var 1)] exit=[]
+
+== [all_lib.ma] t_5lu: stmc e5_luglio_2012
+(⌊3 <- (Var 1 - Var 2)⌋^0 ;; (While ⌊(Var 1 ≥ Var 2)⌋^1 do ((se ⌊((Var 1 - Var 2) ≥ Var 11)⌋^2 allora ⌊1 <- (Var 1 - Var 11)⌋^3 altri ⌊2 <- (Var 2 - Var 11)⌋^4) ;; ⌊3 <- (Var 1 - Var 2)⌋^5) done))
+
+== [all_lib.ma] f_5lu: flow e5_luglio_2012
+[〈2,3〉; 〈2,4〉; 〈3,5〉; 〈4,5〉; 〈1,2〉; 〈5,1〉; 〈0,1〉]
+
+== [all_lib.ma] c_5lu: approx_VB 8 e5_luglio_2012
+iteration 0:
+  0: entry=[(Var 1 - Var 11); (Var 2 - Var 11); (Var 1 - Var 2)] exit=[(Var 1 - Var 11); (Var 2 - Var 11); (Var 1 - Var 2)]
+  1: entry=[(Var 1 - Var 11); (Var 2 - Var 11); (Var 1 - Var 2)] exit=[(Var 1 - Var 11); (Var 2 - Var 11); (Var 1 - Var 2)]
+  2: entry=[(Var 1 - Var 11); (Var 2 - Var 11); (Var 1 - Var 2)] exit=[(Var 1 - Var 11); (Var 2 - Var 11); (Var 1 - Var 2)]
+  3: entry=[(Var 1 - Var 11); (Var 2 - Var 11); (Var 1 - Var 2)] exit=[(Var 1 - Var 11); (Var 2 - Var 11); (Var 1 - Var 2)]
+  4: entry=[(Var 1 - Var 11); (Var 2 - Var 11); (Var 1 - Var 2)] exit=[(Var 1 - Var 11); (Var 2 - Var 11); (Var 1 - Var 2)]
+iteration 1:
+  0: entry=[(Var 1 - Var 11); (Var 2 - Var 11); (Var 1 - Var 2)] exit=[(Var 1 - Var 11); (Var 2 - Var 11); (Var 1 - Var 2)]
+  1: entry=[(Var 1 - Var 11); (Var 2 - Var 11); (Var 1 - Var 2)] exit=[(Var 1 - Var 11); (Var 2 - Var 11); (Var 1 - Var 2)]
+  2: entry=[(Var 1 - Var 11); (Var 2 - Var 11); (Var 1 - Var 2)] exit=[(Var 1 - Var 11); (Var 2 - Var 11); (Var 1 - Var 2)]
+  3: entry=[(Var 1 - Var 11)] exit=[]
+  4: entry=[(Var 2 - Var 11)] exit=[]
+  5: entry=[(Var 1 - Var 11); (Var 2 - Var 11); (Var 1 - Var 2)] exit=[(Var 1 - Var 11); (Var 2 - Var 11); (Var 1 - Var 2)]
+iteration 2:
+  0: entry=[(Var 1 - Var 11); (Var 2 - Var 11); (Var 1 - Var 2)] exit=[(Var 1 - Var 11); (Var 2 - Var 11); (Var 1 - Var 2)]
+  1: entry=[(Var 1 - Var 11); (Var 2 - Var 11); (Var 1 - Var 2)] exit=[(Var 1 - Var 11); (Var 2 - Var 11); (Var 1 - Var 2)]
+  2: entry=[(Var 1 - Var 2)] exit=[]
+  3: entry=[(Var 2 - Var 11); (Var 1 - Var 11)] exit=[(Var 1 - Var 11); (Var 2 - Var 11); (Var 1 - Var 2)]
+  4: entry=[(Var 1 - Var 11); (Var 2 - Var 11)] exit=[(Var 1 - Var 11); (Var 2 - Var 11); (Var 1 - Var 2)]
+  5: entry=[(Var 1 - Var 11); (Var 2 - Var 11); (Var 1 - Var 2)] exit=[(Var 1 - Var 11); (Var 2 - Var 11); (Var 1 - Var 2)]
+iteration 3:
+  0: entry=[(Var 1 - Var 11); (Var 2 - Var 11); (Var 1 - Var 2)] exit=[(Var 1 - Var 11); (Var 2 - Var 11); (Var 1 - Var 2)]
+  1: entry=[(Var 1 - Var 2)] exit=[(Var 1 - Var 2)]
+  2: entry=[(Var 2 - Var 11); (Var 1 - Var 11); (Var 1 - Var 2)] exit=[(Var 2 - Var 11); (Var 1 - Var 11)]
+  3: entry=[(Var 2 - Var 11); (Var 1 - Var 11)] exit=[(Var 1 - Var 11); (Var 2 - Var 11); (Var 1 - Var 2)]
+  4: entry=[(Var 1 - Var 11); (Var 2 - Var 11)] exit=[(Var 1 - Var 11); (Var 2 - Var 11); (Var 1 - Var 2)]
+  5: entry=[(Var 1 - Var 11); (Var 2 - Var 11); (Var 1 - Var 2)] exit=[(Var 1 - Var 11); (Var 2 - Var 11); (Var 1 - Var 2)]
+iteration 4:
+  0: entry=[(Var 1 - Var 2)] exit=[(Var 1 - Var 2)]
+  1: entry=[(Var 2 - Var 11); (Var 1 - Var 11); (Var 1 - Var 2)] exit=[(Var 2 - Var 11); (Var 1 - Var 11); (Var 1 - Var 2)]
+  2: entry=[(Var 2 - Var 11); (Var 1 - Var 11); (Var 1 - Var 2)] exit=[(Var 2 - Var 11); (Var 1 - Var 11)]
+  3: entry=[(Var 2 - Var 11); (Var 1 - Var 11)] exit=[(Var 1 - Var 11); (Var 2 - Var 11); (Var 1 - Var 2)]
+  4: entry=[(Var 1 - Var 11); (Var 2 - Var 11)] exit=[(Var 1 - Var 11); (Var 2 - Var 11); (Var 1 - Var 2)]
+  5: entry=[(Var 1 - Var 2)] exit=[(Var 1 - Var 2)]
+iteration 5:
+  0: entry=[(Var 2 - Var 11); (Var 1 - Var 11); (Var 1 - Var 2)] exit=[(Var 2 - Var 11); (Var 1 - Var 11); (Var 1 - Var 2)]
+  1: entry=[(Var 2 - Var 11); (Var 1 - Var 11); (Var 1 - Var 2)] exit=[(Var 2 - Var 11); (Var 1 - Var 11); (Var 1 - Var 2)]
+  2: entry=[(Var 2 - Var 11); (Var 1 - Var 11); (Var 1 - Var 2)] exit=[(Var 2 - Var 11); (Var 1 - Var 11)]
+  3: entry=[(Var 1 - Var 11)] exit=[(Var 1 - Var 2)]
+  4: entry=[(Var 2 - Var 11)] exit=[(Var 1 - Var 2)]
+  5: entry=[(Var 2 - Var 11); (Var 1 - Var 11); (Var 1 - Var 2)] exit=[(Var 2 - Var 11); (Var 1 - Var 11); (Var 1 - Var 2)]
+iteration 6:
+  0: entry=[(Var 2 - Var 11); (Var 1 - Var 11); (Var 1 - Var 2)] exit=[(Var 2 - Var 11); (Var 1 - Var 11); (Var 1 - Var 2)]
+  1: entry=[(Var 2 - Var 11); (Var 1 - Var 11); (Var 1 - Var 2)] exit=[(Var 2 - Var 11); (Var 1 - Var 11); (Var 1 - Var 2)]
+  2: entry=[(Var 1 - Var 2)] exit=[]
+  3: entry=[(Var 2 - Var 11); (Var 1 - Var 11)] exit=[(Var 2 - Var 11); (Var 1 - Var 11); (Var 1 - Var 2)]
+  4: entry=[(Var 1 - Var 11); (Var 2 - Var 11)] exit=[(Var 2 - Var 11); (Var 1 - Var 11); (Var 1 - Var 2)]
+  5: entry=[(Var 2 - Var 11); (Var 1 - Var 11); (Var 1 - Var 2)] exit=[(Var 2 - Var 11); (Var 1 - Var 11); (Var 1 - Var 2)]
+iteration 7:
+  0: entry=[(Var 2 - Var 11); (Var 1 - Var 11); (Var 1 - Var 2)] exit=[(Var 2 - Var 11); (Var 1 - Var 11); (Var 1 - Var 2)]
+  1: entry=[(Var 1 - Var 2)] exit=[(Var 1 - Var 2)]
+  2: entry=[(Var 2 - Var 11); (Var 1 - Var 11); (Var 1 - Var 2)] exit=[(Var 2 - Var 11); (Var 1 - Var 11)]
+  3: entry=[(Var 2 - Var 11); (Var 1 - Var 11)] exit=[(Var 2 - Var 11); (Var 1 - Var 11); (Var 1 - Var 2)]
+  4: entry=[(Var 1 - Var 11); (Var 2 - Var 11)] exit=[(Var 2 - Var 11); (Var 1 - Var 11); (Var 1 - Var 2)]
+  5: entry=[(Var 2 - Var 11); (Var 1 - Var 11); (Var 1 - Var 2)] exit=[(Var 2 - Var 11); (Var 1 - Var 11); (Var 1 - Var 2)]
+iteration 8:
+  0: entry=[(Var 1 - Var 2)] exit=[(Var 1 - Var 2)]
+  1: entry=[(Var 2 - Var 11); (Var 1 - Var 11); (Var 1 - Var 2)] exit=[(Var 2 - Var 11); (Var 1 - Var 11); (Var 1 - Var 2)]
+  2: entry=[(Var 2 - Var 11); (Var 1 - Var 11); (Var 1 - Var 2)] exit=[(Var 2 - Var 11); (Var 1 - Var 11)]
+  3: entry=[(Var 2 - Var 11); (Var 1 - Var 11)] exit=[(Var 2 - Var 11); (Var 1 - Var 11); (Var 1 - Var 2)]
+  4: entry=[(Var 1 - Var 11); (Var 2 - Var 11)] exit=[(Var 2 - Var 11); (Var 1 - Var 11); (Var 1 - Var 2)]
+  5: entry=[(Var 1 - Var 2)] exit=[(Var 1 - Var 2)]
+
+== [fixpoint] solve_AE software: converged after 4 steps
+  0: entry=[] exit=[]
+  1: entry=[] exit=[(Var 1 + Var 4); (Nat 2 * Var 4)]
+  2: entry=[(Var 1 + Var 4); (Nat 2 * Var 4)] exit=[(Nat 2 * Var 4)]
+  3: entry=[(Nat 2 * Var 4)] exit=[(Nat 2 * Var 4)]
+  4: entry=[(Nat 2 * Var 4)] exit=[(Nat 2 * Var 4); (Nat 2 * Var 4)]
+
+== [fixpoint] solve_AE maggio24_2012: converged after 3 steps
+  0: entry=[(Var 4 - Var 5)] exit=[(Var 4 - Var 5)]
+  1: entry=[(Var 4 - Var 5)] exit=[(Var 4 - Var 5)]
+  2: entry=[(Var 4 - Var 5)] exit=[(Var 4 - Var 5)]
+  3: entry=[(Var 4 - Var 5)] exit=[(Var 4 - Var 5)]
+
+== [fixpoint] solve_RD luglio1_2011: converged after 7 steps
+  0: entry=[〈4,?〉; 〈1,?〉; 〈2,?〉; 〈5,?〉] exit=[〈4,?〉; 〈2,?〉; 〈5,?〉; 〈1,0〉]
+  1: entry=[〈4,?〉; 〈2,?〉; 〈5,?〉; 〈1,0〉] exit=[〈4,?〉; 〈5,?〉; 〈1,0〉; 〈2,1〉]
+  2: entry=[〈4,?〉; 〈5,?〉; 〈1,0〉; 〈2,1〉] exit=[〈5,?〉; 〈1,0〉; 〈2,1〉; 〈4,2〉]
+  3: entry=[〈4,4〉; 〈2,5〉; 〈5,6〉; 〈5,?〉; 〈1,0〉; 〈2,1〉; 〈4,2〉] exit=[〈4,4〉; 〈2,5〉; 〈5,6〉; 〈5,?〉; 〈1,0〉; 〈2,1〉; 〈4,2〉]
+  4: entry=[〈4,4〉; 〈2,5〉; 〈5,6〉; 〈5,?〉; 〈1,0〉; 〈2,1〉; 〈4,2〉] exit=[〈2,5〉; 〈5,6〉; 〈5,?〉; 〈1,0〉; 〈2,1〉; 〈4,4〉]
+  5: entry=[〈2,5〉; 〈5,6〉; 〈5,?〉; 〈1,0〉; 〈2,1〉; 〈4,4〉] exit=[〈5,6〉; 〈5,?〉; 〈1,0〉; 〈4,4〉; 〈2,5〉]
+  6: entry=[〈5,6〉; 〈5,?〉; 〈1,0〉; 〈4,4〉; 〈2,5〉] exit=[〈1,0〉; 〈4,4〉; 〈2,5〉; 〈5,6〉]
+
+== [fixpoint] solve_VB profe_1: converged after 3 steps
+  0: entry=[(Var 4 - Var 5); (Var 5 - Var 4)] exit=[(Var 4 - Var 5); (Var 5 - Var 4)]
+  1: entry=[(Var 4 - Var 5); (Var 5 - Var 4)] exit=[(Var 4 - Var 5)]
+  2: entry=[(Var 4 - Var 5)] exit=[]
+  3: entry=[(Var 5 - Var 4); (Var 4 - Var 5)] exit=[(Var 5 - Var 4)]
+  4: entry=[(Var 5 - Var 4)] exit=[]
+
+== [fixpoint] solve_VB e5_luglio_2012: NOT converged after 10000 steps
+  0: entry=[(Var 1 - Var 2)] exit=[(Var 1 - Var 2)]
+  1: entry=[(Var 2 - Var 11); (Var 1 - Var 11); (Var 1 - Var 2)] exit=[(Var 2 - Var 11); (Var 1 - Var 11); (Var 1 - Var 2)]
+  2: entry=[(Var 2 - Var 11); (Var 1 - Var 11); (Var 1 - Var 2)] exit=[(Var 2 - Var 11); (Var 1 - Var 11)]
+  3: entry=[(Var 2 - Var 11); (Var 1 - Var 11)] exit=[(Var 2 - Var 11); (Var 1 - Var 11); (Var 1 - Var 2)]
+  4: entry=[(Var 1 - Var 11); (Var 2 - Var 11)] exit=[(Var 2 - Var 11); (Var 1 - Var 11); (Var 1 - Var 2)]
+  5: entry=[(Var 1 - Var 2)] exit=[(Var 1 - Var 2)]
+
+== [fixpoint] solve_LV profe_2: converged after 3 steps
+  0: entry=[] exit=[]
+  1: entry=[] exit=[2]
+  2: entry=[2] exit=[2; 1]
+  3: entry=[2; 1] exit=[2]
+  4: entry=[2] exit=[2; 3]
+  5: entry=[2] exit=[2; 3]
+  6: entry=[2; 3] exit=[2; 1; 3]
+
+== [fixpoint] solve_LV e15_giugno_2012: converged after 5 steps
+  0: entry=[8; 6] exit=[8; 9; 6]
+  1: entry=[8; 9; 6] exit=[8; 9; 6]
+  2: entry=[9; 6] exit=[6; 9]
+  3: entry=[6; 9] exit=[8; 9; 6]
+  4: entry=[8; 9; 6] exit=[8; 9; 6]
+  5: entry=[6; 9] exit=[6; 8]
+  6: entry=[6; 8] exit=[8; 9; 6]
+
