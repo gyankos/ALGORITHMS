@@ -67,6 +67,7 @@ struct KeyEqualizer
 
 #include <unordered_map>
 #include <unordered_set>
+#include <limits>
 #include <stack>
 
 template <typename TransitionNode>
@@ -103,7 +104,15 @@ struct small_step_semantics : public language_semantics<TransitionNode,Transitio
     transition_node_set<TransitionNode> visited_nodes;
 
 
-    void visit(const std::shared_ptr<TransitionNode>& start) {
+    /**
+     * Explores the configurations reachable from start, filling forward_transition_graph.
+     * @param max_nodes     Stop after visiting this many configurations (default: no bound). A
+     *                      program whose state keeps changing (e.g. a counter in a loop) has
+     *                      infinitely many configurations.
+     * @return              true if every reachable configuration was visited
+     */
+    bool visit(const std::shared_ptr<TransitionNode>& start,
+               std::size_t max_nodes = std::numeric_limits<std::size_t>::max()) {
         // Clearing from previous computations
         visited_nodes.clear();
         forward_transition_graph.clear();
@@ -114,6 +123,7 @@ struct small_step_semantics : public language_semantics<TransitionNode,Transitio
             auto top = S.top();
             S.pop();
             if (visited_nodes.contains(top)) continue; // Visiting the expression only if we haven't done it yet
+            if (visited_nodes.size() >= max_nodes) return false; // bound reached, `top` left unexplored
             visited_nodes.emplace(top); // Adding this to the visited nodesz
             // Using the parent's associated expression for evaluating the next steps to be computed
             // This is why the returned type has to be the same of the input type, otherwise we cannot
@@ -126,6 +136,7 @@ struct small_step_semantics : public language_semantics<TransitionNode,Transitio
                 S.emplace(dst); // Adding this to the recursive view, only if we haven't visited it yet!
             }
         }
+        return true;
     }
 
 };

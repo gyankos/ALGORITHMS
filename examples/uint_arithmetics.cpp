@@ -77,7 +77,7 @@ struct num_op {
      * Mimicking the (...) for an expression
      * @param arg   Expression
      */
-    num_op(std::shared_ptr<num_op> arg) : left{std::move(arg)},
+    num_op(std::shared_ptr<num_op> arg) : val{0}, left{std::move(arg)},
                                           right{nullptr},
                                           casus{EXPR} {}
 
@@ -89,7 +89,7 @@ struct num_op {
      */
     num_op(std::shared_ptr<num_op> left,
            op_type op,
-           std::shared_ptr<num_op> right) : left{std::move(left)},
+           std::shared_ptr<num_op> right) : val{0}, left{std::move(left)},
                                             right{std::move(right)},
                                             casus{op} {}
 
@@ -99,10 +99,10 @@ struct num_op {
      * @return
      */
     bool operator==(const num_op &rhs) const {
-        return val == rhs.val &&
-               ((((bool)left) == ((bool)rhs.left)) && ((bool)left)) ? (*left == *rhs.left) : false &&
-                                                                                             ((((bool)right) == ((bool)rhs.right)) && ((bool)right)) ? (*right == *rhs.right) : false&&
-                                                                                                                                                                                casus == rhs.casus;
+        auto same = [](const std::shared_ptr<num_op>& a, const std::shared_ptr<num_op>& b) {
+            return (bool)a == (bool)b && (!a || *a == *b);
+        };
+        return casus == rhs.casus && val == rhs.val && same(left, rhs.left) && same(right, rhs.right);
     }
 
     /**
@@ -209,7 +209,7 @@ int main() {
         std::vector<std::pair<std::string,std::shared_ptr<size_t>>> result;
         if ((!L.empty()) && (!R.empty()) && (*R[0].second > 0)) {
             size_t op_result = *L[0].second / *R[0].second ;
-            result.emplace_back("MINUS", std::make_shared<size_t>(op_result));
+            result.emplace_back("DIV", std::make_shared<size_t>(op_result));
         }
         return result;
     });
@@ -259,5 +259,10 @@ int main() {
     }
 
 
-    return 0;
+    // Structural equality (regression checks for operator==)
+    auto op2_copy = std::make_shared<num_op>(std::make_shared<num_op>(one, PLUS, two), DIV, three);
+    const bool equality_ok = (*op2 == *op2_copy) && !(*op2 == *op3) && !(*op3 == *op4) && !(*op1 == *op2);
+    std::cout << "equality checks: " << (equality_ok ? "ok" : "FAILED") << std::endl;
+    return equality_ok ? 0 : 1;
+
 }

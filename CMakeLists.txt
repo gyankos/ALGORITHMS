@@ -97,6 +97,12 @@ if(MDF_BUILD_TESTS)
   target_link_libraries(eval_tests PRIVATE matita_dataflow)
   add_test(NAME eval_tests COMMAND eval_tests)
 
+  add_executable(cott_tests tests/test_cott.cpp)
+  target_link_libraries(cott_tests PRIVATE operational_semantics_lib)
+  add_test(NAME cott_tests COMMAND cott_tests)
+  add_test(NAME uint_arithmetics_example COMMAND uint_arithmetics)
+  set_tests_properties(uint_arithmetics_example PROPERTIES PASS_REGULAR_EXPRESSION "DIV: 1.*equality checks: ok")
+
   add_executable(hml_tests tests/test_hml.cpp)
   target_link_libraries(hml_tests PRIVATE hmllib)
   add_test(NAME hml_tests COMMAND hml_tests)

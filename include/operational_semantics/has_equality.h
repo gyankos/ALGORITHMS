@@ -3,15 +3,15 @@
 
 #include<type_traits>
 
-namespace CHECK /// https://stackoverflow.com/a/6536204
+namespace CHECK
 {
-    struct No {};
-    template<typename T, typename Arg> No operator== (const T&, const Arg&);
-
+    /// Whether `a == b` is a valid expression for a const T& a and a const Arg& b.
+    /// (Originally https://stackoverflow.com/a/6536204, which dereferenced a null pointer
+    /// in an unevaluated context; the requires-expression states the same without it.)
     template<typename T, typename Arg = T>
     struct EqualExists
     {
-        enum { value = !std::is_same<decltype(*(T*)(0) == *(Arg*)(0)), No>::value };
+        enum { value = requires(const T& a, const Arg& b) { a == b; } };
     };
 }
 
