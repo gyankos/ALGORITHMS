@@ -82,6 +82,14 @@ std::string Discovery::to_string() const {
     return os.str();
 }
 
+double IdentifierEmbedding::normalised_distance(const std::string& l, const std::string& r) {
+    auto words = [](std::string s) {
+        std::replace(s.begin(), s.end(), '_', ' ');
+        return s;
+    };
+    return inner_->normalised_distance(words(l), words(r));
+}
+
 // =========================================================================== declarations
 
 nat ServiceArchitecture::variable(const std::string& location, const std::string& name, std::optional<mdf::Number> init,

@@ -144,9 +144,22 @@ struct RecordMapping {
     std::vector<std::pair<std::string, std::string>> fields;  ///< parameter field ↦ argument field
 };
 
+/// Identifiers as names: compares "mean_stars" as "mean stars" (function and
+/// variable names use underscores where ontology names use spaces).
+class IdentifierEmbedding : public Embedding {
+public:
+    explicit IdentifierEmbedding(Embedding& inner) : inner_(&inner) {}
+    double normalised_distance(const std::string& l, const std::string& r) override;
+
+private:
+    Embedding* inner_;
+};
+
 class ServiceArchitecture {
 public:
-    explicit ServiceArchitecture(Embedding& e) : embedding_(&e) {}
+    explicit ServiceArchitecture(Embedding& e) : ids_(e), embedding_(&ids_) {}
+    ServiceArchitecture(const ServiceArchitecture&) = delete;  // embedding_ points into this object
+    ServiceArchitecture& operator=(const ServiceArchitecture&) = delete;
 
     /// Refuse a discovered function whose alignment cost exceeds c (default: no limit).
     void max_cost(double c) { max_cost_ = c; }
@@ -215,6 +228,7 @@ private:
     /// Does the function `from` ("Svc.f") call `target`, transitively, by the calls known so far?
     bool reaches(const std::string& from, const std::string& target) const;
 
+    IdentifierEmbedding ids_;
     Embedding* embedding_;
     amb::arch::Architecture arch_;
     std::vector<Svc> services_;
