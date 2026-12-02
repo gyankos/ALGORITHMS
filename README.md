@@ -408,6 +408,13 @@ auto run = amb::concrete_lts(c.system, c.defs, c.regs, {Number(50)});  // one in
   deadlocked.
 * *Names.* The states of the symbolic and concrete LTSs are named with the registers'
   names.
+* *Interleavings are simulated, not executed.* The LTS holds every interleaving of the
+  clients' runs. Each client brings its own data (`Inputs::by_ambient`), so the outcomes
+  are those of all the possible concurrent runs. Concurrency shows where clients reach the
+  same information on other microservices.
+* *Confluence reduction.* The moves of the RPC messengers (`rq#`, `rt#`) are invisible
+  and confluent, so they are taken alone, without being interleaved with the other steps
+  (`Options::confluent_prefixes`). Every observable behaviour stays.
 
 `examples/ambients.cpp` shows a lost update that is reachable without synchronisation and
 gone with automatic locks. It also shows a contract that is proven only inside the atomic

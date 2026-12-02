@@ -320,11 +320,32 @@ Raw reduce(const std::vector<P>& level, const std::string& path, const Defs& def
 
 }  // namespace
 
+namespace {
+
+/// The ambient that moves, or is opened, in a mobility step.
+std::string mover(const Step& s) {
+    if (s.rule == "Open") return s.text.substr(5);  // "open n"
+    if (s.rule == "In" || s.rule == "Out") return s.text.substr(0, s.text.find(' '));
+    return {};
+}
+
+}  // namespace
+
 std::vector<std::pair<Step, Term>> reductions(const Term& t, const Defs& defs, Options opt) {
     std::vector<std::pair<Step, Term>> out;
     const std::set<std::string> restricted(t.nus.begin(), t.nus.end());
-    for (auto& [s, level] : reduce(t.level, "", defs, !opt.closed, restricted))
-        out.emplace_back(std::move(s), normalize(t.nus, level, defs));
+    auto raw = reduce(t.level, "", defs, !opt.closed, restricted);
+    if (!opt.confluent_prefixes.empty())
+        for (auto& [s, level] : raw) {
+            const std::string m = mover(s);
+            if (m.empty()) continue;
+            for (const auto& p : opt.confluent_prefixes)
+                if (m.rfind(p, 0) == 0) {
+                    out.emplace_back(s, normalize(t.nus, level, defs));
+                    return out;  // a confluent, invisible move: the only step taken
+                }
+        }
+    for (auto& [s, level] : raw) out.emplace_back(std::move(s), normalize(t.nus, level, defs));
     return out;
 }
 

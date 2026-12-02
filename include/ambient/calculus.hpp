@@ -71,6 +71,15 @@ struct Step {
 
 struct Options {
     bool closed = true;  ///< only reductions (no visible top-level moves)
+    /// Confluence reduction.  The moves (in, out, open) of the ambients whose
+    /// names start with one of these prefixes are invisible (no effect) and
+    /// confluent: only that ambient moves, and nothing else can interfere with
+    /// it.  So when such a move is enabled, it is the only step taken: the
+    /// interleavings of those moves with the other steps are dropped, every
+    /// observable behaviour stays (effects and their interleavings, aborts,
+    /// deadlocks, final configurations).  The compiler's messengers are named
+    /// rq#k and rt#k.  Empty: every interleaving.
+    std::vector<std::string> confluent_prefixes{"rq#", "rt#"};
 };
 
 /// The reductions of a term.

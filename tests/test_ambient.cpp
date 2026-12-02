@@ -569,8 +569,38 @@ static void test_abort_ends_computation() {
     CHECK(check_deadlocks(c, std::vector<Number>{}).deadlocks.empty());
 }
 
+/// Each client brings its own input word: the LTS holds all the interleavings
+/// of the clients' runs, each with its own data.
+static void test_inputs_per_client() {
+    Architecture a;
+    a.location("L");
+    a.component("Echo", "L");
+    const nat v = a.local("Echo", "v");
+    a.define("Echo", Function{"echo", {v}, skip(), Var(v) * mdf::Int(10), {}});
+    const nat r1 = *a.client("u1", "Echo", "echo").result;
+    const nat r2 = *a.client("u2", "Echo", "echo").result;
+    const auto c = a.compile();
+    auto outcomes = [&](const Inputs& in) {
+        auto g = concrete_lts(c.system, c.defs, c.regs, in);
+        CHECK(g.complete);
+        std::set<std::string> out;
+        std::set<size_t> has;
+        for (const auto& t : g.lts.R) has.insert(t.src);
+        for (size_t q = 0; q < g.states.size(); ++q)
+            if (!has.contains(q)) out.insert(g.states[q]->store.at(r1).to_string() + "," + g.states[q]->store.at(r2).to_string());
+        return out;
+    };
+    Inputs own;
+    own.by_ambient[client_ambient("u1")] = {Number(1)};
+    own.by_ambient[client_ambient("u2")] = {Number(2)};
+    CHECK(outcomes(own) == (std::set<std::string>{"10,20"}));          // whatever the interleaving
+    CHECK(outcomes({Number(1), Number(2)}) == (std::set<std::string>{"10,20", "20,10"}));  // a shared word: whoever reads first
+    CHECK(check_deadlocks(c, own).deadlocks.empty());
+}
+
 int main() {
     test_sync();
+    test_inputs_per_client();
     test_deadlock();
     test_reentry();
     test_abort_ends_computation();

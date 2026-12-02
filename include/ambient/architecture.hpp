@@ -276,7 +276,7 @@ StaticDeadlocks static_deadlocks(const Architecture& a);
 DeadlockReport check_deadlocks(const Compiled& c, std::size_t max_states = 200000);
 /// Deadlocks of a concrete run on an input word.  A client still waiting for
 /// an input when the word is exhausted is not deadlocked.
-DeadlockReport check_deadlocks(const Compiled& c, const std::vector<mdf::Number>& inputs, std::size_t max_states = 200000);
+DeadlockReport check_deadlocks(const Compiled& c, const Inputs& inputs, std::size_t max_states = 200000);
 
 /// "client_<name>": the ambient of a client.
 std::string client_ambient(const std::string& name);

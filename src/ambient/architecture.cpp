@@ -1080,16 +1080,20 @@ DeadlockReport check_deadlocks(const Compiled& c, std::size_t max_states) {
         max_states, [&](const Symbolic& s) { return show(s, c.regs); });
 }
 
-DeadlockReport check_deadlocks(const Compiled& c, const std::vector<mdf::Number>& inputs, std::size_t max_states) {
+DeadlockReport check_deadlocks(const Compiled& c, const Inputs& inputs, std::size_t max_states) {
     return explore<Concrete>(
         c, initial_concrete(c.system, c.defs, c.regs),
         [&](const Concrete& s) { return concrete_steps(s, c.defs, c.regs, inputs); },
         [&](const Concrete& s) {
-            // a client still to read its inputs, with the input word exhausted: no more requests
-            if (s.next_input < inputs.size()) return false;
+            // a client still to read its inputs, with its input word exhausted: no more requests
             const std::string named = show(s.term, c.regs.naming());
-            for (const auto& n : c.clients)
-                if (named.find("read " + client_ambient(n) + ".arg") != std::string::npos) return true;
+            for (const auto& n : c.clients) {
+                const std::string a = client_ambient(n);
+                if (named.find("read " + a + ".arg") == std::string::npos) continue;
+                const bool own = inputs.by_ambient.contains(a);
+                const std::size_t cur = own ? (s.cursors.contains(a) ? s.cursors.at(a) : 0) : s.next_input;
+                if (cur >= inputs.word(a).size()) return true;
+            }
             return false;
         },
         max_states, [&](const Concrete& s) { return show(s, c.regs); });

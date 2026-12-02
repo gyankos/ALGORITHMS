@@ -172,7 +172,7 @@ if(MDF_BUILD_TESTS)
   add_test(NAME fra_tests COMMAND fra_tests)
 
   if(MDF_BUILD_EXAMPLES)
-    add_test(NAME data_mesh_example COMMAND data_mesh)
+    add_test(NAME data_mesh_example COMMAND data_mesh --quick)
   endif()
   add_executable(onto_tests tests/test_onto.cpp)
   target_link_libraries(onto_tests PRIVATE services_lib)

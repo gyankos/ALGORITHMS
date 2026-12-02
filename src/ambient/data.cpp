@@ -104,6 +104,7 @@ void key_concrete(Concrete& c) {
     c.key = c.term.key + " " + store_text(c.store, nullptr) + " H{";
     for (const auto& v : c.history) c.key += v.to_string() + ",";
     c.key += "} k=" + std::to_string(c.next_input);
+    for (const auto& [a, k] : c.cursors) c.key += " " + a + "=" + std::to_string(k);
 }
 
 }  // namespace
@@ -113,20 +114,19 @@ std::string show(const Concrete& c, const RegisterTable& regs) {
 }
 
 Concrete initial_concrete(const P& p, const Defs& defs, const RegisterTable& regs) {
-    Concrete c{normalize(p, defs), regs.initial_store(), {}, 0, {}};
+    Concrete c{normalize(p, defs), regs.initial_store(), {}, 0, {}, {}};
     key_concrete(c);
     return c;
 }
 
 std::vector<std::pair<DataStep, Concrete>> concrete_steps(const Concrete& c, const Defs& defs, const RegisterTable& regs,
-                                                          const std::vector<mdf::Number>& inputs,
-                                                          const mdf::MathConfig& math) {
+                                                          const Inputs& inputs, const mdf::MathConfig& math) {
     std::vector<std::pair<DataStep, Concrete>> out;
     const Naming names = regs.naming();
     std::set<mdf::Number> initial_values;
     for (const auto& [x, v] : regs.initial_store()) initial_values.insert(v);
     for (auto& [step, term] : reductions(c.term, defs)) {
-        Concrete d{std::move(term), c.store, c.history, c.next_input, {}};
+        Concrete d{std::move(term), c.store, c.history, c.next_input, c.cursors, {}};
         DataStep ds{step, step_action(Step{step.rule, step.where, step.text, {}, step.seq, {}}, names), 1, {}};
         bool enabled = true;
         for (const Effect& e : step.effects) {
@@ -146,8 +146,12 @@ std::vector<std::pair<DataStep, Concrete>> concrete_steps(const Concrete& c, con
                     break;
                 }
                 case Effect::Kind::input: {
-                    if (d.next_input >= inputs.size()) { enabled = false; break; }
-                    const mdf::Number& v = inputs[d.next_input];
+                    const std::string& owner = regs[e.reg].owner;
+                    const bool own = inputs.by_ambient.contains(owner);
+                    const auto& word = inputs.word(owner);
+                    std::size_t& cursor = own ? d.cursors[owner] : d.next_input;
+                    if (cursor >= word.size()) { enabled = false; break; }
+                    const mdf::Number& v = word[cursor];
                     bool ok = true;
                     if (e.mode == InputMode::local_fresh)
                         for (const auto& [x, w] : d.store) ok = ok && !(w == v);
@@ -155,7 +159,7 @@ std::vector<std::pair<DataStep, Concrete>> concrete_steps(const Concrete& c, con
                     if (!ok) { enabled = false; break; }
                     d.store[e.reg] = v;
                     d.history.insert(v);
-                    ++d.next_input;
+                    ++cursor;
                     ds.action += " {read " + names(e.reg) + "=" + v.to_string() + "}";
                     break;
                 }
@@ -171,7 +175,7 @@ std::vector<std::pair<DataStep, Concrete>> concrete_steps(const Concrete& c, con
     return out;
 }
 
-ConcreteSemantics::ConcreteSemantics(Defs defs, RegisterTable regs, std::vector<mdf::Number> inputs, mdf::MathConfig math) {
+ConcreteSemantics::ConcreteSemantics(Defs defs, RegisterTable regs, Inputs inputs, mdf::MathConfig math) {
     using Rec = language_semantics<Concrete, DataStep, Concrete>;
     add_rule([](const std::shared_ptr<Concrete>&) { return true; },
              [defs, regs, inputs, math](Rec*, const std::shared_ptr<Concrete>& c) {
@@ -182,7 +186,7 @@ ConcreteSemantics::ConcreteSemantics(Defs defs, RegisterTable regs, std::vector<
              });
 }
 
-GraphLTS<Concrete> concrete_lts(const P& p, const Defs& defs, const RegisterTable& regs, std::vector<mdf::Number> inputs,
+GraphLTS<Concrete> concrete_lts(const P& p, const Defs& defs, const RegisterTable& regs, Inputs inputs,
                                 std::size_t max_states, mdf::MathConfig math) {
     ConcreteSemantics sem(defs, regs, std::move(inputs), math);
     auto start = std::make_shared<Concrete>(initial_concrete(p, defs, regs));
@@ -191,7 +195,9 @@ GraphLTS<Concrete> concrete_lts(const P& p, const Defs& defs, const RegisterTabl
                              [&regs](const Concrete& c) {
                                  std::string h;
                                  for (const auto& v : c.history) h += (h.empty() ? "" : ",") + v.to_string();
-                                 return show(c, regs) + " H{" + h + "} k=" + std::to_string(c.next_input);
+                                 std::string k = " k=" + std::to_string(c.next_input);
+                                 for (const auto& [a, n] : c.cursors) k += " " + a + "=" + std::to_string(n);
+                                 return show(c, regs) + " H{" + h + "}" + k;
                              },
                              max_states);
 }

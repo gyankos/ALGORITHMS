@@ -29,6 +29,7 @@
 // As in a data mesh, no two microservices share a container: no shared
 // memory, hence no race; they only exchange values by calls.
 #include <iostream>
+#include <map>
 #include <memory>
 #include <set>
 
@@ -170,43 +171,61 @@ static Mesh build(ServiceArchitecture& s, const std::set<std::string>& users) {
     return m;
 }
 
-static void run(const std::string& user, const std::vector<Number>& inputs) {
-    ServiceArchitecture s(*embedding);
-    const Mesh m = build(s, {user});
-    const A::Architecture arch = s.lower();
-    const A::Compiled c = arch.compile();
-    auto g = amb::concrete_lts(c.system, c.defs, c.regs, inputs, 2000000);
-    std::set<std::string> finals;
+/// All the users at once, each with their own data: the LTS holds every
+/// interleaving of their runs (a simulation, not an execution), and the
+/// outcomes are those of all the possible runs.
+static void run_all(const A::Architecture& arch, const A::Compiled& c, const Mesh& m,
+                    const std::map<std::string, std::vector<Number>>& data) {
+    amb::Inputs in;
+    for (const auto& [user, word] : data) in.by_ambient[A::client_ambient(user)] = word;
+    auto g = amb::concrete_lts(c.system, c.defs, c.regs, in, 3000000);
+    std::map<std::string, std::size_t> finals;
     std::set<size_t> has;
-    bool aborted = false;
+    std::size_t aborted = 0;
     for (const auto& t : g.lts.R) has.insert(t.src);
-    for (const auto& a : g.lts.A) aborted = aborted || a.find("@abort:") != std::string::npos;
-    for (size_t k = 0; k < g.states.size(); ++k)
-        if (!has.contains(k)) {
-            const auto& st = g.states[k]->store;
-            auto v = [&](amb::nat x) { return st.contains(x) ? st.at(x).to_string() : std::string("-"); };
-            finals.insert("answer=" + v(*arch.clients()[0].result) + "  stock=" + v(m.stock) + " revenue=" + v(m.revenue) +
-                          " stars=" + v(m.sum) + " reviews=" + v(m.count) + " model=" + v(m.model) +
-                          " report=(" + v(m.rep_revenue) + ", " + v(m.rep_rating) + ")");
+    for (size_t k = 0; k < g.states.size(); ++k) {
+        if (has.contains(k)) continue;
+        if (amb::is_aborted(g.states[k]->term)) {
+            ++aborted;
+            continue;
         }
-    std::cout << user << ": " << g.states.size() << " states, " << g.lts.R.size() << " transitions"
-              << (g.complete ? "" : " (bound reached)") << (aborted ? ", ABORTED (input outside the contract)" : "") << "\n";
-    for (const auto& f : finals) std::cout << "    final: " << f << "\n";
+        const auto& st = g.states[k]->store;
+        auto v = [&](amb::nat x) { return st.contains(x) ? st.at(x).to_string() : std::string("-"); };
+        std::string o;
+        for (const auto& cl : arch.clients()) o += cl.name + "=" + (cl.result ? v(*cl.result) : "-") + " ";
+        o += " stock=" + v(m.stock) + " revenue=" + v(m.revenue) + " reviews=" + v(m.count) + " model=" + v(m.model) +
+             " report=(" + v(m.rep_revenue) + ", " + v(m.rep_rating) + ")";
+        ++finals[o];
+    }
+    std::cout << "  all interleavings: " << g.states.size() << " states, " << g.lts.R.size() << " transitions"
+              << (g.complete ? "" : " (bound reached)") << "\n";
+    for (const auto& [o, n] : finals) std::cout << "    final (" << n << " state" << (n > 1 ? "s" : "") << "): " << o << "\n";
+    if (aborted) std::cout << "    " << aborted << " final state(s): the computation ABORTED (an input outside a contract)\n";
+    const auto dl = A::check_deadlocks(c, in, 3000000);
+    std::cout << "    deadlocks in these runs: " << dl.deadlocks.size() << "\n";
 }
 
 int main(int argc, char** argv) {
-    // usage: data_mesh [numberbatch-19.08.txt.gz | numberbatch-en-19.08.txt.gz] [--average]
+    std::cout << std::unitbuf;
+    // usage: data_mesh [numberbatch-19.08.txt.gz | numberbatch-en-19.08.txt.gz] [--average] [--quick]
+    std::string file;
+    bool avg = false, quick = false;
+    for (int i = 1; i < argc; ++i) {
+        const std::string a = argv[i];
+        if (a == "--average") avg = true;
+        else if (a == "--quick") quick = true;
+        else file = a;
+    }
     std::unique_ptr<onto::Embedding> owned;
-    if (argc > 1) {
-        const bool avg = argc > 2 && std::string(argv[2]) == "--average";
-        std::cout << "loading " << argv[1] << " (English entries" << (avg ? ", multi-word names averaged" : "") << ")...\n";
-        owned = std::make_unique<Numberbatch>(argv[1], "en", 0.8, avg ? Numberbatch::Phrases::average : Numberbatch::Phrases::lookup);
+    if (!file.empty()) {
+        std::cout << "loading " << file << " (English entries" << (avg ? ", multi-word names averaged" : "") << ")...\n";
+        owned = std::make_unique<Numberbatch>(file, "en", 0.8, avg ? Numberbatch::Phrases::average : Numberbatch::Phrases::lookup);
     } else {
         owned = std::make_unique<DiceDistance>();
     }
     embedding = owned.get();
     ServiceArchitecture s(*embedding);
-    build(s, {"purchaser", "ceo", "data_scientist"});
+    const Mesh mesh = build(s, {"purchaser", "ceo", "data_scientist"});
     const A::Architecture arch = s.lower();  // static: alignments and probes resolved before deployment
 
     std::cout << "== the microservices of Fig. 1, with their API ontologies (function headers are concepts)\n";
@@ -238,10 +257,38 @@ int main(int argc, char** argv) {
     std::cout << "\n== deployment: finite control " << (c.control.ok ? "yes" : "no") << " (at most "
               << c.control.ambient_bound << " active ambients)\n";
 
-    std::cout << "\n== each user's request, run on the deployed architecture\n";
-    run("purchaser", {Number(7), Number(2), Number(4)});  // item 7, 2 units, 4 stars
-    run("ceo", {Number(7)});
-    run("data_scientist", {Number(7), Number(5)});
-    run("purchaser", {Number(7), Number(9), Number(4)});   // 9 units: outside the contract
+    const Mesh m = mesh;
+    // concurrency matters where users reach the same information on the other
+    // microservices: here the ERP's stock and revenue, and the social network's ratings
+    const std::map<std::string, std::vector<Number>> data = {
+        {"purchaser", {Number(7), Number(2), Number(4)}}, {"ceo", {Number(7)}}, {"data_scientist", {Number(7), Number(5)}}};
+    std::cout << "\n== the users at once, each with their own data: every interleaving (simulated, not executed)\n";
+    std::cout << "purchaser: item 7, 2 units, 4 stars;  CEO: item 7;  data scientist: item 7, 5 stars\n";
+    if (quick) {
+        // the purchaser and the CEO share the ERP and the ratings
+        DiceDistance e2;
+        ServiceArchitecture s2(*embedding);
+        const Mesh m2 = build(s2, {"purchaser", "ceo"});
+        const A::Architecture a2 = s2.lower();
+        const A::Compiled c2 = a2.compile();
+        std::cout << "(--quick: the purchaser and the CEO)\n";
+        run_all(a2, c2, m2, {{"purchaser", data.at("purchaser")}, {"ceo", data.at("ceo")}});
+        return 0;
+    }
+    run_all(arch, c, m, data);
+    std::cout << "the purchaser asks for 9 units (outside the contract):\n";
+    auto bad = data;
+    bad["purchaser"] = {Number(7), Number(9), Number(4)};
+    run_all(arch, c, m, bad);
+
+    std::cout << "\n== the symbolic LTS of each user's request: all the runs, for any data\n";
+    for (const char* user : {"purchaser", "ceo", "data_scientist"}) {
+        ServiceArchitecture s1(*embedding);
+        build(s1, {user});
+        const A::Compiled c1 = s1.lower().compile();
+        auto sym = amb::symbolic_lts(c1.system, c1.defs, c1.regs, 200000);
+        std::cout << user << ": " << sym.states.size() << " states, " << sym.lts.R.size() << " transitions"
+                  << (sym.complete ? "" : " (bound reached)") << "\n";
+    }
     return 0;
 }

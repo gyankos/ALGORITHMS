@@ -31,6 +31,7 @@
 //             over-approximates every concrete run: `abstracts` relates the two.
 #pragma once
 
+#include <initializer_list>
 #include <map>
 #include <optional>
 #include <set>
@@ -80,11 +81,28 @@ std::set<nat> reads(const BExpr& b);
 
 // --------------------------------------------------------------------------- concrete
 
+/// The input words: an input of a register owned by ambient a reads the word
+/// of a, if given (each client brings its own data, so the LTS holds the
+/// interleavings of the clients' runs), else the shared word.
+struct Inputs {
+    std::vector<mdf::Number> shared;
+    std::map<std::string, std::vector<mdf::Number>> by_ambient;
+    Inputs() = default;
+    Inputs(std::vector<mdf::Number> w) : shared(std::move(w)) {}  // NOLINT: a word is shared inputs
+    Inputs(std::initializer_list<mdf::Number> w) : shared(w) {}
+    /// The word of ambient a (or the shared one) and its length.
+    const std::vector<mdf::Number>& word(const std::string& ambient) const {
+        auto it = by_ambient.find(ambient);
+        return it == by_ambient.end() ? shared : it->second;
+    }
+};
+
 struct Concrete {
     Term term;
     mdf::Store store;
     std::set<mdf::Number> history;
-    std::size_t next_input = 0;
+    std::size_t next_input = 0;                    ///< in the shared word
+    std::map<std::string, std::size_t> cursors;    ///< in the words of the ambients
     std::string key;
     friend bool operator==(const Concrete& a, const Concrete& b) noexcept { return a.key == b.key; }
 };
@@ -114,12 +132,11 @@ Concrete initial_concrete(const P& p, const Defs& defs, const RegisterTable& reg
 
 class ConcreteSemantics : public small_step_semantics<Concrete, DataStep> {
 public:
-    ConcreteSemantics(Defs defs, RegisterTable regs, std::vector<mdf::Number> inputs, mdf::MathConfig math = {});
+    ConcreteSemantics(Defs defs, RegisterTable regs, Inputs inputs, mdf::MathConfig math = {});
 };
 
-GraphLTS<Concrete> concrete_lts(const P& p, const Defs& defs, const RegisterTable& regs,
-                                std::vector<mdf::Number> inputs, std::size_t max_states = 100000,
-                                mdf::MathConfig math = {});
+GraphLTS<Concrete> concrete_lts(const P& p, const Defs& defs, const RegisterTable& regs, Inputs inputs,
+                                std::size_t max_states = 100000, mdf::MathConfig math = {});
 
 // --------------------------------------------------------------------------- symbolic
 
@@ -160,7 +177,6 @@ bool abstracts(const Symbolic& s, const Concrete& c);
 /// One successor of each kind: the symbolic successors of s (for checking simulations).
 std::vector<std::pair<DataStep, Symbolic>> symbolic_steps(const Symbolic& s, const Defs& defs, const RegisterTable& regs);
 std::vector<std::pair<DataStep, Concrete>> concrete_steps(const Concrete& c, const Defs& defs, const RegisterTable& regs,
-                                                          const std::vector<mdf::Number>& inputs,
-                                                          const mdf::MathConfig& math = {});
+                                                          const Inputs& inputs, const mdf::MathConfig& math = {});
 
 }  // namespace amb
