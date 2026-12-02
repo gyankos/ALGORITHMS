@@ -53,7 +53,7 @@ static void test_parser() {
     CHECK(mesh.services.size() == 6);
     CHECK(mesh.intents.size() == 3);
     CHECK(mesh.pathways.size() == 4);
-    CHECK(mesh.properties.size() == 5);
+    CHECK(mesh.properties.size() == 10);
     CHECK(mesh.tariff && *mesh.tariff == spec::Rational(mdf::BigInt(1), mdf::BigInt(100)));
     CHECK(mesh.locations[1].variables[0].exact);
     CHECK(mesh.ontologies[0].text.find("concept \"Sale\"") != std::string::npos);
@@ -74,6 +74,16 @@ static void test_parser() {
         CHECK(q.properties[0].formula.kind == spec::Hml::Kind::disjunction);
         CHECK(q.properties[0].formula.kids[0].kind == spec::Hml::Kind::always);
         CHECK(q.properties[0].to_string() == "(always ([link u -> S.f] eventually <return S> tt and possibly <-> tt) or ff)");
+    }
+    // data conditions: in a property, on the whole orchestration; `in` as in the contracts
+    {
+        const auto q = spec::parse("architecture Q; property p : always { L.x in [0, 5) && u.result != 1 } and [-] { S.f.p > 2 };");
+        const auto& f = q.properties[0].formula;
+        CHECK(f.kind == spec::Hml::Kind::conjunction && f.kids[0].kind == spec::Hml::Kind::always);
+        CHECK(f.kids[0].kids[0].kind == spec::Hml::Kind::data);
+        CHECK(f.kids[0].kids[0].data.kids[0].kind == spec::Cond::Kind::member);
+        CHECK(f.kids[0].kids[0].data.kids[0].sides[0].target.path == (std::vector<std::string>{"L", "x"}));
+        CHECK(q.properties[0].to_string() == "(always { (L.x in [0, 5) && u.result != 1) } and [-] { S.f.p > 2 })");
     }
     // the actions
     {
@@ -225,6 +235,53 @@ static void test_not_correct() {
 }
 
 /// Records across ontologies, and the HML operators.
+/// HML modulo the data, on the shop.
+static void test_data_conditions() {
+    const std::string shop = read("shop.orch");
+    const std::string props = R"(property stock_ok : always { Back.stock in [0, 100] };
+property balanced_at_the_end : eventually { Back.stock + Back.sold == 100 && Back.sold > 0 };
+property all_sold : eventually { Back.sold == 14 && alice.result == 8 && bob.result == 6 };
+property counted : always [call Warehouse.take] eventually { Till.i >= 1 };
+property data_of_users : eventually { alice.items == 4 && !(bob.items == 4) };
+)";
+    {
+        const auto r = spec::run(spec::parse(shop + props));
+        if (!r.certified) std::cerr << r.to_string();
+        CHECK(r.certified);
+    }
+    // failing: with a counterexample ending where the condition is false
+    {
+        const auto r = spec::run(spec::parse(shop + "property never_low : always { Back.stock > 90 };\n"));
+        CHECK(!r.certified && !r.properties.back().holds);
+        CHECK(r.properties.back().detail.find("Back.stock:=") != std::string::npos);
+    }
+    // the states between two updates are visible: stock + sold is not always 100
+    {
+        const auto r = spec::run(spec::parse(shop + "property balanced : always { Back.stock + Back.sold == 100 };\n"));
+        CHECK(!r.properties.back().holds && r.properties.back().detail.find("{Back.stock:=98}") != std::string::npos);
+    }
+    // an undefined variable: the condition does not hold (the answer comes at the end)
+    {
+        const auto r = spec::run(spec::parse(shop + "property early : always { alice.result >= 0 };\n"));
+        CHECK(!r.properties.back().holds);
+    }
+    // an unknown variable: the property fails, saying why
+    {
+        const auto r = spec::run(spec::parse(shop + "property bad : always { Back.nothing == 0 };\n"));
+        CHECK(!r.properties.back().holds && r.properties.back().detail.find("unknown variable Back.nothing") != std::string::npos);
+    }
+    // `in` in a function's body, as in the contracts
+    {
+        const auto r = spec::run(spec::parse(replace(shop, "if (stock >= amount) {", "if (stock - amount in [0, inf)) {")));
+        CHECK(r.composed && r.intents[0].outputs == std::vector<std::string>{"8"});
+    }
+    // qualified names stay out of the bodies
+    {
+        const auto r = spec::run(spec::parse(replace(shop, "total := total + got;", "total := total + Back.stock.x;")));
+        CHECK(!r.composed && r.errors[0].find("only for the data conditions") != std::string::npos);
+    }
+}
+
 static void test_records_and_hml() {
     const std::string text = read("records.orch");
     const auto r = spec::run(spec::parse(text));
@@ -239,6 +296,7 @@ int main() {
     test_refused();
     test_not_correct();
     test_records_and_hml();
+    test_data_conditions();
     if (failures) {
         std::cerr << failures << " failure(s)\n";
         return 1;

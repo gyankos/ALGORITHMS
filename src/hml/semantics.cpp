@@ -88,6 +88,12 @@ ResultSet semantics(const hml_formula& s,
         case hml_Rec: {
             return (s.i < i) ? repo.at(s.i) : qset;
         }
+        case hml_Atom: {
+            ResultSet out;
+            for (size_t q : qar.Q)
+                if (s.cond(q)) out.insert(q);
+            return out;
+        }
         default: // case hml_False
             return {};
     }
@@ -153,6 +159,7 @@ struct Local {
             case hml_And: return eval(s.args.at(0), q) && eval(s.args.at(1), q);
             case hml_Or: return eval(s.args.at(0), q) || eval(s.args.at(1), q);
             case hml_Rec: return s.i < i ? repo.at(s.i).contains(q) : static_cast<bool>(x[q]);
+            case hml_Atom: return qar.Q.contains(q) && s.cond(q);
             case hml_Diam:
             case hml_Box:
             case hml_LDiam:

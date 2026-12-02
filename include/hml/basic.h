@@ -62,6 +62,16 @@ struct Activity {
     static Activity named(const std::string& a);
 };
 
+/// A condition on the states: an atomic proposition of HML modulo a theory
+/// (e.g. a data condition on the variables of the configuration a state
+/// stands for).  Compared by name.
+struct Condition {
+    std::string name;
+    std::function<bool(size_t)> holds;
+    bool operator()(size_t q) const { return holds(q); }
+    bool operator==(const Condition& rhs) const { return name == rhs.name; }
+};
+
 /// The actions a modality ranges over: a set of names, all of them (Act), or
 /// an activity.
 using strings = std::variant<StringSet, Act, Activity>;

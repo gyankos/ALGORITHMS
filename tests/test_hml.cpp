@@ -135,6 +135,23 @@ void test_activities() {
     expect_true("activities compare by name", F::LDIAM(calls, tt) == F::LDIAM(Activity("any call", nullptr), tt));
 }
 
+// HML modulo a theory: conditions on the states.
+void test_conditions() {
+    // 0 --a--> 1 --a--> 2 --a--> 3, with x = 10 * state
+    const LTS lts({Rel(0, "a", 1), Rel(1, "a", 2), Rel(2, "a", 3)});
+    const Condition big{"x >= 20", [](size_t q) { return q * 10 >= 20; }};
+    const Condition small{"x < 10", [](size_t q) { return q * 10 < 10; }};
+    expect("{x >= 20}", sem(lts, F::ATOM(big)), {2, 3});
+    expect("<a>{x >= 20}", sem(lts, F::DIAM("a", F::ATOM(big))), {1, 2});
+    expect("{x < 10} or [a]{x >= 20}", sem(lts, F::OR(F::ATOM(small), F::BOX("a", F::ATOM(big)))), {0, 1, 2, 3});
+    const std::vector<System> ev{even(0, F::ATOM(big))}, al{inv(0, F::ATOM(small))};
+    expect("even({x >= 20})", solve_system(ev, lts)[0], {0, 1, 2, 3});
+    expect("inv({x < 10})", solve_system(al, lts)[0], {});
+    expect_true("local = Kleene with conditions", solve_system_local(ev, lts) == solve_system(ev, lts) &&
+                                                      solve_system_local(al, lts) == solve_system(al, lts));
+    expect_true("conditions compare by name", F::ATOM(big) == F::ATOM(Condition{"x >= 20", nullptr}) && F::ATOM(big) != F::ATOM(small));
+}
+
 // solve_system_local: the same solutions as solve_system, on the systems above
 // and on random LTSs and systems.
 void test_local_solver() {
@@ -150,7 +167,7 @@ void test_local_solver() {
     auto rnd = [&](unsigned m) { seed = seed * 1103515245u + 12345u; return (seed >> 8) % m; };
     const char* labels[] = {"a", "b", "c"};
     std::function<F(size_t, int)> formula = [&](size_t vars, int depth) -> F {
-        switch (depth <= 0 ? rnd(3) : rnd(11)) {
+        switch (depth <= 0 ? rnd(3) : rnd(12)) {
             case 0: return tt;
             case 1: return ff;
             case 2: return vars ? F::REC(rnd(static_cast<unsigned>(vars))) : tt;
@@ -160,6 +177,10 @@ void test_local_solver() {
             case 6: return F::BOX(labels[rnd(3)], formula(vars, depth - 1));
             case 7: return F::LDIAM(rnd(2) ? strings(Act(true)) : strings(StringSet{labels[rnd(3)], labels[rnd(3)]}), formula(vars, depth - 1));
             case 8: return F::LBOX(rnd(2) ? strings(Act(true)) : strings(StringSet{labels[rnd(3)]}), formula(vars, depth - 1));
+            case 10: {
+                const size_t m = 2 + rnd(3);
+                return F::ATOM(Condition{"q mod " + std::to_string(m), [m](size_t q) { return q % m == 0; }});
+            }
             case 9: {
                 const std::string x = labels[rnd(3)];
                 const strings not_x = Activity("not " + x, [x](const std::string& l) { return l != x; });
@@ -198,6 +219,7 @@ int main() {
     test_rel_printing();
     test_systems();
     test_activities();
+    test_conditions();
     test_local_solver();
     std::cout << checks - failures << '/' << checks << " HML checks passed\n";
     return failures == 0 ? 0 : 1;

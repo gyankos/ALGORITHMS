@@ -596,6 +596,38 @@ one:
 * `link A -> B`;
 * `action "text"`.
 
+**HML modulo the data.** A formula can also state a condition on the data: `{ c }` holds in
+a state when the condition `c` holds in the configuration that state stands for. In the
+library this is an atomic proposition, `hml_formula::ATOM(Condition)`, where a `Condition`
+is a named test on states, like an `Activity`. Both solvers support it.
+
+The conditions are those of the While bodies, comparisons with `&&`, `||` and `!`, plus
+the condition of the interval contracts: `e in I` means that `e` lies in γ(I), the
+concretisation of the interval in the Galois connection of the interval domain. The same
+`in` can also be written in a function's body.
+
+A contract constrains a single function, through its parameters and its location. A data
+condition instead ranges over the whole orchestration:
+
+* `Location.x` is a variable of a location;
+* `Service.x` is a local of a service;
+* `Service.f.p` is a parameter of a function;
+* `Service.record.Field` is a field of a record;
+* `user.result` and `user.p` are a user's answer and data.
+
+A variable that has no value yet makes the condition false. Some examples from the data
+mesh:
+
+```
+property stock_kept : always { EnterpriseData.stock in [0, inf) };
+property reports_consistent : always { InternalReports.revenue == 0 || InternalReports.revenue == EnterpriseData.revenue };
+property the_model_learns_a_review : always [link Social -> Learning] eventually { MachineLearning.model == Learning.learn.stars };
+```
+
+Every intermediate state is visible to these conditions. For example, in the shop,
+`always { Back.stock + Back.sold == 100 }` fails between the two updates of `take`, and the
+counterexample stops right after `{Back.stock:=98}`.
+
 A list `<a, b> φ` is `Activity::any_of`. So `<call Learning.learn> tt` is evaluated on the
 LTS as it is, with no list of labels to enumerate. An action
 set is `-` (any action) or a list of the following:

@@ -454,11 +454,13 @@ private:
         }
         return s;
     }
-    // target : ID ('.' (ID | STRING))? ;
+    // target : ID ('.' (ID | STRING | 'result'))* ;
     Target target() {
         Target t;
         t.name = id();
-        if (accept(".")) t.field = peek().kind == Token::Kind::string ? string() : id();
+        t.path.push_back(t.name);
+        while (accept(".")) t.path.push_back(peek().kind == Token::Kind::string ? string() : accept("result") ? std::string("result") : id());
+        if (t.path.size() > 1) t.field = t.path[1];
         return t;
     }
     // invocation : 'call' ID '.' ID '(' arguments? ')' | 'probe' STRING '(' namedArguments? ')' ;
@@ -499,7 +501,7 @@ private:
     Cond condition() {
         Cond c = conjunction();
         if (!is("||")) return c;
-        Cond d{Cond::Kind::disjunction, "", {}, {c}};
+        Cond d{Cond::Kind::disjunction, "", {}, {}, {c}};
         while (accept("||")) d.kids.push_back(conjunction());
         return d;
     }
@@ -507,35 +509,40 @@ private:
     Cond conjunction() {
         Cond c = negation();
         if (!is("&&")) return c;
-        Cond d{Cond::Kind::conjunction, "", {}, {c}};
+        Cond d{Cond::Kind::conjunction, "", {}, {}, {c}};
         while (accept("&&")) d.kids.push_back(negation());
         return d;
     }
     // negation : '!' negation | comparison ;
     Cond negation() {
-        if (accept("!")) return Cond{Cond::Kind::negation, "", {}, {negation()}};
+        if (accept("!")) return Cond{Cond::Kind::negation, "", {}, {}, {negation()}};
         return comparison();
     }
-    // comparison : 'true' | 'false' | expression relop expression | '(' condition ')' ;
+    // comparison : 'true' | 'false' | expression relop expression | expression 'in' interval | '(' condition ')' ;
     // The ambiguity of '(' (a parenthesised condition, or an expression):
     // ANTLR's adaptive prediction picks the alternative that parses; so do we,
     // by backtracking.
     Cond comparison() {
-        if (accept("true")) return Cond{Cond::Kind::tt, "", {}, {}};
-        if (accept("false")) return Cond{Cond::Kind::ff, "", {}, {}};
+        if (accept("true")) return Cond{Cond::Kind::tt, "", {}, {}, {}};
+        if (accept("false")) return Cond{Cond::Kind::ff, "", {}, {}, {}};
         if (is("(")) {
             const std::size_t save = p_;
             try {
                 ++p_;
                 Cond c = condition();
                 expect(")");
-                if (!is_relop() && !is_arith()) return c;
+                if (!is_relop() && !is_arith() && !is("in")) return c;
             } catch (const ParseError&) {
             }
             p_ = save;
         }
-        Cond c{Cond::Kind::compare, "", {expression()}, {}};
-        if (!is_relop()) fail("expected a comparison");
+        Cond c{Cond::Kind::compare, "", {expression()}, {}, {}};
+        if (accept("in")) {
+            c.kind = Cond::Kind::member;
+            c.range = interval();
+            return c;
+        }
+        if (!is_relop()) fail("expected a comparison or 'in'");
         c.op = toks_[p_++].text;
         c.sides.push_back(expression());
         return c;
@@ -671,9 +678,15 @@ private:
         return d;
     }
     // hmlAtom : 'tt' | 'ff' | '<' actions '>' hmlAtom | '<->' hmlAtom | '[' actions ']' hmlAtom
-    //         | ('always' | 'possibly' | 'eventually') hmlAtom | '(' hml ')' ;
+    //         | ('always' | 'possibly' | 'eventually') hmlAtom | '{' condition '}' | '(' hml ')' ;
     Hml hml_atom() {
         if (accept("tt")) return Hml{Hml::Kind::tt, false, {}, {}};
+        if (accept("{")) {
+            Hml h{Hml::Kind::data, false, {}, {}, {}};
+            h.data = condition();
+            expect("}");
+            return h;
+        }
         if (accept("always")) return Hml{Hml::Kind::always, false, {}, {hml_atom()}};
         if (accept("possibly")) return Hml{Hml::Kind::possibly, false, {}, {hml_atom()}};
         if (accept("eventually")) return Hml{Hml::Kind::eventually, false, {}, {hml_atom()}};

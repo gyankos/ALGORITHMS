@@ -169,3 +169,10 @@ property ceo_served : eventually <event "ceo.done"> tt;
 property never_aborts : always [action "abort:"] ff;
 // the pathways are HML formulas too: a review reaching the network feeds the model
 property reviews_feed_model : always [link Gateway -> Social] eventually <link Social -> Learning> tt;
+// HML modulo the data: conditions on the variables of the whole orchestration
+// (x in I as in the interval contracts: x lies in the concretisation of I)
+property stock_kept : always { EnterpriseData.stock in [0, inf) };
+property purchase_recorded : eventually { EnterpriseData.stock == 8 && EnterpriseData.revenue in [40, 40] };
+property reports_consistent : always { InternalReports.revenue == 0 || InternalReports.revenue == EnterpriseData.revenue };
+property purchaser_answer : eventually { purchaser.result == 8 };
+property the_model_learns_a_review : always [link Social -> Learning] eventually { MachineLearning.model == Learning.learn.stars };

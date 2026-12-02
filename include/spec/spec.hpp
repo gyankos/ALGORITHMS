@@ -34,11 +34,16 @@ struct ParseError : std::runtime_error {
 
 // ---------------------------------------------------------------- expressions and conditions
 
-/// target : ID ('.' (ID | STRING))?
+/// target : ID ('.' (ID | STRING))*
+/// In a function's body: a variable, or a field of a record (two parts).  In
+/// a data condition of a property, any variable of the orchestration, by its
+/// qualified name (Location.x, Service.x, Service.f.p, Service.r.Field) or
+/// as user.result / user.<parameter>.
 struct Target {
     std::string name;
-    std::optional<std::string> field;  ///< a field of a record
-    std::string to_string() const { return field ? name + "." + *field : name; }
+    std::optional<std::string> field;  ///< the second part: a field of a record
+    std::vector<std::string> path;     ///< every part (name, field, …)
+    std::string to_string() const;
 };
 
 struct Expr {
@@ -51,13 +56,21 @@ struct Expr {
     int line = 0;
 };
 
+std::string to_string(const Expr& e);
+
+/// A condition.  `e in I` is the condition of the interval contracts: e lies
+/// in the concretisation γ(I) of the interval I (the Galois connection of the
+/// interval domain), in a function's body as in a property.
 struct Cond {
-    enum class Kind { tt, ff, compare, negation, conjunction, disjunction };
+    enum class Kind { tt, ff, compare, member, negation, conjunction, disjunction };
     Kind kind = Kind::tt;
     std::string op;               ///< compare: < <= == != >= >
-    std::vector<Expr> sides;      ///< compare (2)
+    std::vector<Expr> sides;      ///< compare (2), member (1)
+    Interval range;               ///< member
     std::vector<Cond> kids;       ///< negation (1), conjunction / disjunction (≥ 2)
 };
+
+std::string to_string(const Cond& c);
 
 // ---------------------------------------------------------------- statements
 
@@ -150,16 +163,20 @@ struct ActionSpec {
     std::string to_string() const;
 };
 
-/// Hennessy-Milner logic, with the three modalities of the paths (HML with
+/// Hennessy-Milner logic modulo the data: `{ c }` is the condition c on the
+/// variables of the whole orchestration, in the configuration a state stands
+/// for (every location's variables, every service's registers, the users'
+/// data and results).  With the three modalities of the paths (HML with
 /// recursion: always φ = νX. φ ∧ [-]X, possibly φ = μX. φ ∨ <->X,
 /// eventually φ = μX. φ ∨ (<->tt ∧ [-]X)), so that the LTLf requirements of
 /// the pathways are formulas of the logic.
 struct Hml {
-    enum class Kind { tt, ff, diamond, box, conjunction, disjunction, always, possibly, eventually };
+    enum class Kind { tt, ff, data, diamond, box, conjunction, disjunction, always, possibly, eventually };
     Kind kind = Kind::tt;
     bool any = false;                 ///< diamond, box: '-' (every action)
     std::vector<ActionSpec> actions;  ///< diamond, box
     std::vector<Hml> kids;            ///< diamond, box, always, possibly, eventually (1); conjunction, disjunction (≥ 2)
+    Cond data;                        ///< data
     std::string to_string() const;
 };
 

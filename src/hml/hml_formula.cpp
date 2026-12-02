@@ -66,12 +66,19 @@ hml_formula hml_formula::REC(size_t i) {
     return {i};
 }
 
+hml_formula hml_formula::ATOM(const Condition& c) {
+    hml_formula f{hml_Atom};
+    f.cond = c;
+    return f;
+}
+
 bool hml_formula::operator==(const hml_formula &rhs) const {
     return casusu == rhs.casusu &&
            args == rhs.args &&
            args_l == rhs.args_l &&
            arg == rhs.arg &&
-           i == rhs.i;
+           i == rhs.i &&
+           cond == rhs.cond;
 }
 
 bool hml_formula::operator!=(const hml_formula &rhs) const {

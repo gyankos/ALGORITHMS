@@ -69,7 +69,7 @@ statement
     | 'atomic' block
     | 'return' expression ';'
     ;
-target     : ID ( '.' ( ID | STRING ) )? ;
+target     : ID ( '.' ( ID | STRING | 'result' ) )* ;   // more than two parts, and user.result: in data conditions only
 invocation
     : 'call' ID '.' ID '(' arguments? ')'          // a direct call
     | 'probe' STRING '(' namedArguments? ')'       // a call-like probe: discovered by alignment
@@ -81,7 +81,12 @@ namedArgument  : ID '=' expression ;
 condition   : conjunction ( '||' conjunction )* ;
 conjunction : negation ( '&&' negation )* ;
 negation    : '!' negation | comparison ;
-comparison  : 'true' | 'false' | expression ( '<' | '<=' | '==' | '!=' | '>=' | '>' ) expression | '(' condition ')' ;
+comparison
+    : 'true' | 'false'
+    | expression ( '<' | '<=' | '==' | '!=' | '>=' | '>' ) expression
+    | expression 'in' interval     // e in γ(I): the condition of the interval contracts (their Galois connection)
+    | '(' condition ')'
+    ;
 
 expression : term ( ( '+' | '-' ) term )* ;
 term       : factor ( ( '*' | '/' ) factor )* ;
@@ -111,7 +116,11 @@ endpoint : ID ( '.' ID )? ;     // a service, a function S.f, or (as a caller) a
 
 // ---------------------------------------------------------------- properties (Hennessy-Milner logic on the runs of the intents)
 
-// HML, with the modalities of the paths (HML with recursion):
+// HML modulo the data, with the modalities of the paths (HML with recursion).
+// { c }: the condition c holds in the configuration of the state, c on any
+// variable of the orchestration -- Location.x, Service.x, Service.f.p,
+// Service.record.Field, user.result, user.parameter (an undefined variable:
+// the condition does not hold);
 //   always φ = νX. φ ∧ [-]X,  possibly φ = μX. φ ∨ <->X,  eventually φ = μX. φ ∨ (<->tt ∧ [-]X)
 property : 'property' ID ':' ( 'deadlockfree' | hml ) ';' ;
 hml      : hmlAnd ( 'or' hmlAnd )* ;
@@ -122,6 +131,7 @@ hmlAtom
     | '<->' hmlAtom               // <-> as one token: the lexer reads "<->" so, not as '<' '->'
     | '[' actions ']' hmlAtom
     | ( 'always' | 'possibly' | 'eventually' ) hmlAtom
+    | '{' condition '}'           // HML modulo the data: a condition on the variables of the whole orchestration
     | '(' hml ')'
     ;
 actions : '-' | actionSpec ( ',' actionSpec )* ;

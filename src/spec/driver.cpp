@@ -58,6 +58,56 @@ std::string Pathway::to_string() const {
     return "";
 }
 
+std::string Target::to_string() const {
+    std::string out;
+    for (const auto& p : path.empty() ? std::vector<std::string>{name} : path) {
+        const bool plain = !p.empty() && std::all_of(p.begin(), p.end(), [](char c) { return std::isalnum(static_cast<unsigned char>(c)) || c == '_'; });
+        out += (out.empty() ? "" : ".") + (plain ? p : "\"" + p + "\"");
+    }
+    return out;
+}
+
+std::string to_string(const Expr& e) {
+    switch (e.kind) {
+        case Expr::Kind::number: {
+            const double d = e.value.to_double();
+            std::ostringstream o;
+            o << d;
+            return o.str();
+        }
+        case Expr::Kind::target: return e.target.to_string();
+        case Expr::Kind::neg: return "-" + to_string(e.kids[0]);
+        case Expr::Kind::binary: return "(" + to_string(e.kids[0]) + " " + e.op + " " + to_string(e.kids[1]) + ")";
+        case Expr::Kind::apply: {
+            std::string a;
+            for (const auto& k : e.kids) a += (a.empty() ? "" : ", ") + to_string(k);
+            return e.target.name + "(" + a + ")";
+        }
+    }
+    return "";
+}
+
+std::string to_string(const Cond& c) {
+    auto join = [&](const char* op) {
+        std::string s;
+        for (const auto& k : c.kids) s += (s.empty() ? "" : std::string(" ") + op + " ") + to_string(k);
+        return "(" + s + ")";
+    };
+    switch (c.kind) {
+        case Cond::Kind::tt: return "true";
+        case Cond::Kind::ff: return "false";
+        case Cond::Kind::compare: return to_string(c.sides[0]) + " " + c.op + " " + to_string(c.sides[1]);
+        case Cond::Kind::member: return to_string(c.sides[0]) + " in " + c.range.to_string();
+        case Cond::Kind::negation: {
+            const auto k = to_string(c.kids[0]);
+            return c.kids[0].kind == Cond::Kind::compare || c.kids[0].kind == Cond::Kind::member ? "!(" + k + ")" : "!" + k;
+        }
+        case Cond::Kind::conjunction: return join("&&");
+        case Cond::Kind::disjunction: return join("||");
+    }
+    return "";
+}
+
 namespace {
 Hml act(Hml::Kind k, ActionSpec a, Hml then) { return Hml{k, false, {std::move(a)}, {std::move(then)}}; }
 Hml unary(Hml::Kind k, Hml f) { return Hml{k, false, {}, {std::move(f)}}; }
@@ -151,6 +201,7 @@ std::string Hml::to_string() const {
     switch (kind) {
         case Kind::tt: return "tt";
         case Kind::ff: return "ff";
+        case Kind::data: return "{ " + spec::to_string(data) + " }";
         case Kind::diamond: return any ? "<-> " + kids[0].to_string() : "<" + acts() + "> " + kids[0].to_string();
         case Kind::box: return "[" + acts() + "] " + kids[0].to_string();
         case Kind::conjunction: return join("and");
@@ -190,8 +241,10 @@ struct Scope {
 
 struct Builder {
     const Specification& spec;
-    S::ServiceArchitecture& s;
+    S::ServiceArchitecture* s;
     Names names;
+    /// For the data conditions of the properties: the registers of the whole orchestration.
+    std::function<std::optional<nat>(const Target&)> global;
 
     [[noreturn]] static void error(int line, const std::string& what) {
         throw std::invalid_argument((line ? "line " + std::to_string(line) + ": " : std::string()) + what);
@@ -215,6 +268,12 @@ struct Builder {
     }
 
     nat reg(const Scope& sc, const Target& t, int line) const {
+        if (global) {
+            if (auto x = global(t)) return *x;
+            error(line, "unknown variable " + t.to_string() +
+                            " (write Location.x, Service.x, Service.f.parameter, Service.record.Field, user.result or user.parameter)");
+        }
+        if (t.path.size() > 2) error(line, t.to_string() + ": a qualified name is only for the data conditions of the properties");
         const auto v = lookup(sc, t.name, line);
         if (!t.field) {
             if (std::holds_alternative<nat>(v)) return std::get<nat>(v);
@@ -267,6 +326,7 @@ struct Builder {
                     b = c.kind == Cond::Kind::conjunction ? (b && cond(sc, c.kids[i])) : (b || cond(sc, c.kids[i]));
                 return b;
             }
+            case Cond::Kind::member: return A::in_interval(expr(sc, c.sides[0]), c.range);
             case Cond::Kind::compare: {
                 mdf::Expr a = expr(sc, c.sides[0]), b = expr(sc, c.sides[1]);
                 if (c.op == "<") return mdf::lt(a, b);
@@ -329,11 +389,11 @@ struct Builder {
             ontologies.emplace(o.name, onto::Ontology::parse(o.text));
         }
         for (const auto& l : spec.locations) {
-            s.location(l.name);
+            s->location(l.name);
             for (const auto& v : l.variables) {
                 std::optional<mdf::Number> init;
                 if (v.init) init = mdf::Number(*v.init);
-                names.variables[l.name][v.name] = s.variable(l.name, v.name, init, v.range, v.type, v.exact);
+                names.variables[l.name][v.name] = s->variable(l.name, v.name, init, v.range, v.type, v.exact);
             }
         }
         for (const auto& sv : spec.services) {
@@ -343,9 +403,9 @@ struct Builder {
                 if (it == ontologies.end()) error(0, "service " + sv.name + ": unknown ontology \"" + *sv.ontology + "\"");
                 o = it->second;
             }
-            s.service(sv.name, sv.location, o);
-            for (const auto& [n, t] : sv.locals) names.locals[sv.name][n] = s.local(sv.name, n, t);
-            for (const auto& [n, c] : sv.records) names.records[sv.name].emplace(n, s.record(sv.name, n, c));
+            s->service(sv.name, sv.location, o);
+            for (const auto& [n, t] : sv.locals) names.locals[sv.name][n] = s->local(sv.name, n, t);
+            for (const auto& [n, c] : sv.records) names.records[sv.name].emplace(n, s->record(sv.name, n, c));
         }
         // the functions, once every service is known
         for (const auto& sv : spec.services)
@@ -355,8 +415,8 @@ struct Builder {
                 fn.name = f.name;
                 for (const auto& p : f.params) {
                     if (sc.params.contains(p.name)) error(f.line, sv.name + "." + f.name + ": parameter " + p.name + " twice");
-                    S::Param param = p.concept_name ? S::Param(s.record(sv.name, f.name + "." + p.name, *p.concept_name))
-                                                    : S::Param(s.local(sv.name, f.name + "." + p.name, p.type));
+                    S::Param param = p.concept_name ? S::Param(s->record(sv.name, f.name + "." + p.name, *p.concept_name))
+                                                    : S::Param(s->local(sv.name, f.name + "." + p.name, p.type));
                     sc.params.emplace(p.name, param);
                     fn.params.emplace_back(p.name, param);
                 }
@@ -383,11 +443,11 @@ struct Builder {
                         case ContractItem::Kind::bounds: fn.api.bound(reg(sc, Target{c.name, {}}, f.line), c.range); break;
                     }
                 }
-                s.define(sv.name, std::move(fn));
+                s->define(sv.name, std::move(fn));
             }
         for (const auto& w : spec.pathways) {
-            if (w.kind == Pathway::Kind::forbid) s.forbid(w.from, w.to);
-            if (w.kind == Pathway::Kind::disable) s.disable(w.to);
+            if (w.kind == Pathway::Kind::forbid) s->forbid(w.from, w.to);
+            if (w.kind == Pathway::Kind::disable) s->disable(w.to);
         }
         for (const auto& i : spec.intents) {
             const FunctionDecl* f = nullptr;
@@ -400,7 +460,7 @@ struct Builder {
                              std::to_string(f->params.size()) + " parameter(s) of " + i.service + "." + i.function);
             for (const auto& p : f->params)
                 if (p.concept_name) error(0, "intent " + i.name + ": " + i.service + "." + i.function + " takes a record (" + p.name + ")");
-            if (std::find(intents.begin(), intents.end(), i.name) != intents.end()) s.client(i.name, i.service, i.function);
+            if (std::find(intents.begin(), intents.end(), i.name) != intents.end()) s->client(i.name, i.service, i.function);
         }
     }
 };
@@ -421,6 +481,9 @@ amb::Inputs inputs_of(const Specification& spec, const std::vector<std::string>&
 struct Graph {
     std::vector<std::vector<std::pair<std::string, std::size_t>>> succ;
     std::shared_ptr<LTS> lts;  ///< the same, for the hml library
+    std::vector<const mdf::Store*> stores;  ///< the data of each state
+    /// The data condition {c} as a condition on the states (set by the driver).
+    std::function<Condition(const Cond&)> atom;
     std::size_t initial = 0;
     std::vector<bool> aborted;
 };
@@ -434,6 +497,7 @@ Graph graph_of(const G& g) {
     for (auto& v : out.succ) std::sort(v.begin(), v.end());
     out.aborted.resize(g.states.size());
     for (std::size_t q = 0; q < g.states.size(); ++q) out.aborted[q] = amb::is_aborted(g.states[q]->term);
+    for (const auto& st : g.states) out.stores.push_back(&st->store);
     out.lts = std::make_shared<LTS>(g.lts.R);
     for (std::size_t q = 0; q < g.states.size(); ++q) out.lts->Q.insert(q);  // isolated states too
     return out;
@@ -466,28 +530,29 @@ Activity activity(const Hml& h) {
     return as.size() == 1 ? as[0] : Activity::any_of(as);
 }
 
-hml_formula translate(const Hml& h, std::vector<System>& eqs) {
+hml_formula translate(const Graph& g, const Hml& h, std::vector<System>& eqs) {
     switch (h.kind) {
         case Hml::Kind::tt: return hml_formula{};
         case Hml::Kind::ff: return hml_formula::FALSEHOOD();
+        case Hml::Kind::data: return hml_formula::ATOM(g.atom(h.data));
         case Hml::Kind::diamond:
         case Hml::Kind::box: {
             const strings acts = h.any ? strings(Act(true)) : strings(activity(h));
-            const hml_formula k = translate(h.kids[0], eqs);
+            const hml_formula k = translate(g, h.kids[0], eqs);
             return h.kind == Hml::Kind::diamond ? hml_formula::LDIAM(acts, k) : hml_formula::LBOX(acts, k);
         }
         case Hml::Kind::conjunction:
         case Hml::Kind::disjunction: {
-            hml_formula out = translate(h.kids[0], eqs);
+            hml_formula out = translate(g, h.kids[0], eqs);
             for (std::size_t i = 1; i < h.kids.size(); ++i)
-                out = h.kind == Hml::Kind::conjunction ? hml_formula::AND(out, translate(h.kids[i], eqs))
-                                                       : hml_formula::OR(out, translate(h.kids[i], eqs));
+                out = h.kind == Hml::Kind::conjunction ? hml_formula::AND(out, translate(g, h.kids[i], eqs))
+                                                       : hml_formula::OR(out, translate(g, h.kids[i], eqs));
             return out;
         }
         case Hml::Kind::always:
         case Hml::Kind::possibly:
         case Hml::Kind::eventually: {
-            const hml_formula k = translate(h.kids[0], eqs);
+            const hml_formula k = translate(g, h.kids[0], eqs);
             const std::size_t i = eqs.size();
             eqs.push_back(h.kind == Hml::Kind::always ? inv(i, k) : h.kind == Hml::Kind::possibly ? pos(i, k) : even(i, k));
             return hml_formula::REC(i);
@@ -499,7 +564,7 @@ hml_formula translate(const Hml& h, std::vector<System>& eqs) {
 /// The states satisfying h: the solution of its system of equations.
 std::vector<bool> sat(const Graph& g, const Hml& h) {
     std::vector<System> eqs;
-    const hml_formula top = translate(h, eqs);
+    const hml_formula top = translate(g, h, eqs);
     eqs.push_back({Sol_MIN, top});  // no variable of its own: the formula, over the solved equations
     const ResultSet holds = solve_system_local(eqs, *g.lts).back();
     std::vector<bool> out(g.succ.size(), false);
@@ -585,6 +650,15 @@ PropertyResult check(const Graph& g, const std::string& name, const Hml& f) {
     PropertyResult r{name, f.to_string(), sat(g, f)[g.initial], ""};
     if (!r.holds) r.detail = explain(g, f, g.initial);
     return r;
+}
+
+/// check, reporting a wrong data condition as the property's failure.
+PropertyResult checked(const Graph& g, const std::string& name, const Hml& f) {
+    try {
+        return check(g, name, f);
+    } catch (const std::exception& e) {
+        return PropertyResult{name, f.to_string(), false, e.what()};
+    }
 }
 
 /// Longest and shortest runs from the initial state to a final one (the LTS of one intent is acyclic).
@@ -703,7 +777,7 @@ Report run(const Specification& spec, const RunOptions& opt) {
     if (spec.threshold) s.max_cost(*spec.threshold);
     A::Architecture arch;
     try {
-        Builder b{spec, s, {}};
+        Builder b{spec, &s, {}, {}};
         b.build(all);
         arch = s.lower();
         rep.composed = true;
@@ -738,7 +812,37 @@ Report run(const Specification& spec, const RunOptions& opt) {
     const amb::Inputs in = inputs_of(spec, all);
     auto g = amb::concrete_lts(c.system, c.defs, c.regs, in, opt.max_states);
     if (!g.complete) rep.errors.push_back("the LTS of the intents exceeds " + std::to_string(opt.max_states) + " states: not checked");
-    const Graph gr = graph_of(g);
+    Graph gr = graph_of(g);
+    // the data conditions {c} of the properties: on the whole orchestration's registers
+    gr.atom = [&](const Cond& cond) {
+        auto used = std::make_shared<std::set<nat>>();
+        Builder b{spec, nullptr, {}, [&, used](const Target& t) -> std::optional<nat> {
+                      std::optional<nat> x;
+                      std::string joined;
+                      for (const auto& p : t.path) joined += (joined.empty() ? "" : ".") + p;
+                      x = c.regs.find(joined);
+                      if (!x && t.path.size() == 2)  // user.result, user.parameter
+                          for (const auto& cl : arch.clients())
+                              if (cl.name == t.path[0]) {
+                                  if (t.path[1] == "result") x = cl.result;
+                                  for (const auto& sv : spec.services)
+                                      for (const auto& f : sv.functions)
+                                          if (sv.name == cl.component && f.name == cl.function)
+                                              for (std::size_t k = 0; k < f.params.size() && k < cl.args.size(); ++k)
+                                                  if (f.params[k].name == t.path[1]) x = cl.args[k];
+                              }
+                      if (x) used->insert(*x);
+                      return x;
+                  }};
+        const mdf::BExpr be = b.cond(Scope{nullptr, {}}, cond);
+        const auto* stores = &gr.stores;
+        return Condition{to_string(cond), [be, used, stores](size_t q) {
+                             const mdf::Store& st = *(*stores)[q];
+                             for (nat x : *used)
+                                 if (!st.contains(x)) return false;  // a variable without a value: the condition does not hold
+                             return mdf::eval(be, st).value;
+                         }};
+    };
     rep.states = g.states.size();
     rep.transitions = g.lts.R.size();
     for (bool a : gr.aborted) rep.aborted += a;
@@ -775,7 +879,7 @@ Report run(const Specification& spec, const RunOptions& opt) {
     // pathways: HML formulas on the same runs
     for (const auto& w : spec.pathways) {
         const Hml f = w.formula();
-        const PropertyResult pr = check(gr, w.to_string(), f);
+        const PropertyResult pr = checked(gr, w.to_string(), f);
         rep.pathways.push_back(PathwayResult{w.to_string(), f.to_string(), pr.holds, pr.detail});
     }
 
@@ -784,7 +888,7 @@ Report run(const Specification& spec, const RunOptions& opt) {
     for (const auto& p : spec.properties) {
         const PropertyResult r = p.deadlockfree
             ? PropertyResult{p.name, "deadlockfree", rep.deadlock_free, rep.deadlock_free ? "" : "a deadlock is reachable"}
-            : check(gr, p.name, p.formula);
+            : checked(gr, p.name, p.formula);
         rep.properties_hold = rep.properties_hold && r.holds;
         rep.properties.push_back(r);
     }
@@ -836,7 +940,7 @@ Report run(const Specification& spec, const RunOptions& opt) {
         // measured: the run of this intent alone
         S::ServiceArchitecture s1(*emb);
         if (spec.threshold) s1.max_cost(*spec.threshold);
-        Builder b1{spec, s1, {}};
+        Builder b1{spec, &s1, {}, {}};
         b1.build({ic.intent});
         const A::Compiled c1 = s1.lower().compile(copt);
         auto g1 = amb::concrete_lts(c1.system, c1.defs, c1.regs, inputs_of(spec, {ic.intent}), opt.max_states);

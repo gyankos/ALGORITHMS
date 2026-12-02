@@ -40,7 +40,8 @@ enum hml_cases {
     hml_LBox, // [B,...] F
     hml_Diam, // <A> F
     hml_Box, // [B] F
-    hml_Rec // variable
+    hml_Rec, // variable
+    hml_Atom // a condition on the states (HML modulo a theory)
 };
 
 struct hml_formula {
@@ -49,6 +50,7 @@ struct hml_formula {
     strings                  args_l;
     std::string              arg;
     size_t                   i = 0;
+    Condition                cond;    ///< hml_Atom
 
     hml_formula();
     hml_formula(const hml_formula& ) = default;
@@ -68,6 +70,7 @@ struct hml_formula {
     static hml_formula LBOX(const strings& act, const hml_formula& f);
     static hml_formula LDIAM(const strings& act, const hml_formula& f);
     static hml_formula REC(size_t i);
+    static hml_formula ATOM(const Condition& c);
 
     bool operator==(const hml_formula &rhs) const;
 
