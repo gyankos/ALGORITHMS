@@ -65,6 +65,26 @@ std::set<nat> reads(const BExpr& b) {
     return out;
 }
 
+// --------------------------------------------------------------------------- aborts
+
+Term aborted_term(const std::string& reason) {
+    Term t;
+    t.key = "⊥ aborted: " + reason;
+    return t;
+}
+
+bool is_aborted(const Term& t) { return t.key.rfind("⊥ aborted", 0) == 0; }
+
+namespace {
+
+std::optional<std::string> abort_reason(const Step& s) {
+    for (const Effect& e : s.effects)
+        if (e.kind == Effect::Kind::event && e.event.rfind("abort:", 0) == 0) return e.event.substr(6);
+    return std::nullopt;
+}
+
+}  // namespace
+
 // --------------------------------------------------------------------------- concrete
 
 namespace {
@@ -144,6 +164,7 @@ std::vector<std::pair<DataStep, Concrete>> concrete_steps(const Concrete& c, con
             if (!enabled) break;
         }
         if (!enabled) continue;
+        if (auto why = abort_reason(step)) d.term = aborted_term(*why);
         key_concrete(d);
         out.emplace_back(std::move(ds), std::move(d));
     }
@@ -165,8 +186,14 @@ GraphLTS<Concrete> concrete_lts(const P& p, const Defs& defs, const RegisterTabl
                                 std::size_t max_states, mdf::MathConfig math) {
     ConcreteSemantics sem(defs, regs, std::move(inputs), math);
     auto start = std::make_shared<Concrete>(initial_concrete(p, defs, regs));
+    // states are named with the registers' names (unique, so the naming is injective)
     return small_step_to_lts(sem, start, [](const DataStep& s) { return s.action; },
-                             [](const Concrete& c) { return c.key; }, max_states);
+                             [&regs](const Concrete& c) {
+                                 std::string h;
+                                 for (const auto& v : c.history) h += (h.empty() ? "" : ",") + v.to_string();
+                                 return show(c, regs) + " H{" + h + "} k=" + std::to_string(c.next_input);
+                             },
+                             max_states);
 }
 
 // --------------------------------------------------------------------------- symbolic
@@ -330,8 +357,9 @@ std::vector<std::pair<DataStep, Symbolic>> symbolic_steps(const Symbolic& s, con
             }
             branches = std::move(next);
         }
+        const auto why = abort_reason(step);
         for (Branch& b : branches) {
-            Symbolic d{term, std::move(b.cls), {}};
+            Symbolic d{why ? aborted_term(*why) : term, std::move(b.cls), {}};
             key_symbolic(d);
             out.emplace_back(DataStep{step, std::move(b.action), 1, {}}, std::move(d));
         }
@@ -354,7 +382,7 @@ GraphLTS<Symbolic> symbolic_lts(const P& p, const Defs& defs, const RegisterTabl
     SymbolicSemantics sem(defs, regs);
     auto start = std::make_shared<Symbolic>(initial_symbolic(p, defs, regs));
     return small_step_to_lts(sem, start, [](const DataStep& s) { return s.action; },
-                             [](const Symbolic& c) { return c.key; }, max_states);
+                             [&regs](const Symbolic& c) { return show(c, regs); }, max_states);
 }
 
 bool abstracts(const Symbolic& s, const Concrete& c) {

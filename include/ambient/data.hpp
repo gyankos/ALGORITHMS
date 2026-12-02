@@ -68,6 +68,12 @@ private:
     std::map<std::string, nat> by_name_;
 };
 
+/// An abort (an event "abort:…") ends the whole computation: the successor of
+/// a step that raises one is this terminal configuration, so no process is
+/// left waiting on a lock or a reply of the aborted one.
+Term aborted_term(const std::string& reason);
+bool is_aborted(const Term& t);
+
 /// The registers an expression / test reads.
 std::set<nat> reads(const Expr& e);
 std::set<nat> reads(const BExpr& b);

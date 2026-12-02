@@ -485,8 +485,95 @@ static void test_verify_with_policy() {
     CHECK(final_values(none, bal, {Number(5)}) == (std::set<std::string>{"90", "95"}));  // the deposit can be lost
 }
 
+/// Components serve one invocation at a time: C1.f calls C2.g while C2.h
+/// calls C1.k -- with both invoked at once, each waits for the other.  The
+/// deployment is refused with the trace; with one client, there is no deadlock.
+static void test_deadlock() {
+    for (int clients = 1; clients <= 2; ++clients) {
+        Architecture a;
+        a.location("L1");
+        a.location("L2");
+        a.component("C1", "L1");
+        a.component("C2", "L2");
+        const nat x1 = a.local("C1", "x"), x2 = a.local("C2", "x");
+        a.define("C1", Function{"k", {}, skip(), mdf::Int(1), {}});
+        a.define("C2", Function{"g", {}, skip(), mdf::Int(2), {}});
+        a.define("C1", Function{"f", {}, call(x1, "C2", "g", {}), Var(x1), {}});
+        a.define("C2", Function{"h", {}, call(x2, "C1", "k", {}), Var(x2), {}});
+        a.client("p", "C1", "f");
+        if (clients == 2) a.client("q", "C2", "h");
+        bool refused = false;
+        std::string what;
+        try {
+            const auto c = a.compile();
+            CHECK(c.deadlock.complete && c.deadlock.deadlocks.empty());
+        } catch (const std::runtime_error& e) {
+            refused = true;
+            what = e.what();
+        }
+        CHECK(refused == (clients == 2));
+        CHECK(static_deadlocks(a).cycles.size() == (clients == 2 ? 1u : 0u));
+        if (clients == 2) {
+            CHECK(what.find("deadlock detected") != std::string::npos);
+            CHECK(what.find("waiting: p q") != std::string::npos);
+            // the report, without refusing the deployment
+            const auto c = a.compile({SyncPolicy::automatic, Monitoring::unproven, {}, false});
+            const auto r = check_deadlocks(c);
+            CHECK(!r.deadlocks.empty() && !r.deadlocks.front().trace.empty());
+            CHECK(!check_deadlocks(c, std::vector<Number>{}).deadlocks.empty());  // a concrete run finds it too
+        }
+    }
+}
+
+/// A chain of calls re-entering a busy component: refused without exploring.
+static void test_reentry() {
+    Architecture a;
+    a.location("L1");
+    a.location("L2");
+    a.component("C1", "L1");
+    a.component("C2", "L2");
+    const nat x1 = a.local("C1", "x"), x2 = a.local("C2", "x");
+    a.define("C1", Function{"k", {}, skip(), mdf::Int(1), {}});
+    a.define("C2", Function{"g", {}, call(x2, "C1", "k", {}), Var(x2), {}});  // C2.g calls back into C1
+    a.define("C1", Function{"f", {}, call(x1, "C2", "g", {}), Var(x1), {}});  // while C1 is busy with f
+    a.client("p", "C1", "f");
+    CHECK(!static_deadlocks(a).definite.empty());
+    bool refused = false;
+    try {
+        a.compile();
+    } catch (const std::runtime_error& e) {
+        refused = std::string(e.what()).find("re-enters the busy component C1") != std::string::npos;
+    }
+    CHECK(refused);
+}
+
+/// An abort ends the whole computation: no one is left waiting on its lock.
+static void test_abort_ends_computation() {
+    Architecture a;
+    a.location("A");
+    const nat cnt = a.variable("A", "counter", Number(0), Interval::closed(Rational(0), Rational(1)));
+    for (const std::string c : {"C1", "C2"}) {
+        a.component(c, "A");
+        const nat t = a.local(c, "t");
+        // the invariant counter ∈ [0, 1] fails on the second increment, inside the atomic region
+        a.define(c, Function{"inc", {}, seq({arch::assign(t, Var(cnt)), arch::assign(cnt, Var(t) + mdf::Int(1))}), std::nullopt, {}});
+    }
+    a.client("k1", "C1", "inc");
+    a.client("k2", "C2", "inc");
+    const auto c = a.compile();  // no circular wait: deadlock-free by construction
+    CHECK(c.deadlock.by_construction);
+    const auto r = check_deadlocks(c);  // exploring: the abort ends everything, nobody waits on its lock
+    CHECK(r.complete && r.deadlocks.empty() && r.aborted > 0);
+    auto g = concrete_lts(c.system, c.defs, c.regs, {});
+    CHECK(has_action(g.lts, "@abort:"));
+    CHECK(check_deadlocks(c, std::vector<Number>{}).deadlocks.empty());
+}
+
 int main() {
     test_sync();
+    test_deadlock();
+    test_reentry();
+    test_abort_ends_computation();
     test_verify_with_policy();
     test_mobility();
     test_restriction();

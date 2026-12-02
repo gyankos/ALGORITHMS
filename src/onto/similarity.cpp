@@ -149,9 +149,11 @@ void Numberbatch::line(const std::string& l) {
 }
 
 std::vector<std::string> Numberbatch::filter_by_max_val(const std::string& word) const {
+    if (auto it = filter_cache_.find(word); it != filter_cache_.end()) return it->second;
     std::vector<std::string> out;
     for (const auto& [w, v] : vectors_)
         if (dice_bigram(w, word) >= max_theta_) out.push_back(w);
+    filter_cache_.emplace(word, out);
     return out;
 }
 
@@ -161,6 +163,7 @@ const std::vector<float>* Numberbatch::vector(const std::string& word) const {
 }
 
 double Numberbatch::normalised_distance(const std::string& left, const std::string& right) {
+    if (auto it = distance_cache_.find({left, right}); it != distance_cache_.end()) return it->second;
     double similarity = 0;
     const auto ys = filter_by_max_val(right);
     for (const auto& x : filter_by_max_val(left))
@@ -168,6 +171,7 @@ double Numberbatch::normalised_distance(const std::string& left, const std::stri
             const double s = kernel_n(vectors_.at(x), vectors_.at(y));
             if (s > similarity) similarity = s;
         }
+    distance_cache_[{left, right}] = 1.0 - similarity;
     return 1.0 - similarity;
 }
 

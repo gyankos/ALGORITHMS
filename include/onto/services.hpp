@@ -57,6 +57,7 @@
 
 #include <limits>
 #include <map>
+#include <set>
 #include <memory>
 #include <optional>
 #include <string>
@@ -206,6 +207,8 @@ private:
                            const Param& p, const Value& v);
     std::optional<amb::arch::Stm> discover(const SStm& s, const Svc& caller, const Function& f);
     NativeType value_type(const Value& v) const;
+    /// Does the function `from` ("Svc.f") call `target`, transitively, by the calls known so far?
+    bool reaches(const std::string& from, const std::string& target) const;
 
     Embedding* embedding_;
     amb::arch::Architecture arch_;
@@ -220,6 +223,7 @@ private:
     std::vector<Discovery> discoveries_;
     std::vector<RecordMapping> mappings_;
     std::vector<CallAlignment> call_alignments_;
+    std::map<std::string, std::set<std::string>> resolved_;  ///< "Svc.f" ↦ functions its probes resolved to
     std::map<std::pair<std::string, std::string>, Alignment> alignments_;
     bool lowered_ = false;
     double max_cost_ = std::numeric_limits<double>::infinity();

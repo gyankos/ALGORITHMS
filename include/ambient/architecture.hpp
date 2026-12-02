@@ -176,12 +176,36 @@ struct CompileOptions {
     SyncPolicy sync = SyncPolicy::automatic;
     Monitoring monitoring = Monitoring::unproven;
     mdf::MathConfig math{};
+    /// Explore the symbolic LTS (finite, for any input) and refuse the
+    /// deployment -- std::runtime_error with the shortest trace -- if a
+    /// deadlock is reachable.
+    bool deadlock_check = true;
+    std::size_t deadlock_bound = 50000;  ///< states explored at most (beyond: a note, not an error)
+};
+
+/// A deadlock: a reachable configuration without successors, not aborted, in
+/// which some client has not finished (its event @<client>.done is still to come).
+struct Deadlock {
+    std::vector<std::string> waiting;  ///< the clients that have not finished
+    std::vector<std::string> trace;    ///< the actions from the initial configuration
+    std::string state;
+};
+struct DeadlockReport {
+    bool by_construction = false;  ///< no circular wait is possible: nothing to explore
+    std::vector<std::string> cycles;  ///< possible circular waits (components, with the clients)
+    bool complete = true;      ///< the whole LTS was explored
+    std::size_t states = 0;
+    std::size_t aborted = 0;   ///< configurations ending in an abort
+    std::vector<Deadlock> deadlocks;  ///< shortest trace first
+    std::string to_string() const;
 };
 
 struct Compiled {
     P system;
     Defs defs;
     RegisterTable regs;
+    std::vector<std::string> clients;  ///< their names
+    DeadlockReport deadlock;           ///< the deployment-time check (if run)
     FiniteControl control;
     std::vector<std::string> notes;  ///< what is not protected, what is monitored
     std::vector<FunctionReport> reports;
@@ -235,6 +259,24 @@ private:
     std::vector<Client> clients_;
     std::map<nat, Interval> invariants_;
 };
+
+/// Deadlocks without exploring: a component serves one invocation at a time,
+/// and no lock is held across a call, so a deadlock needs a circular wait
+/// between components.  `definite`: a client's chain of calls re-entering a
+/// busy component (a deadlock as soon as the chain is taken); `cycles`: cycles
+/// among components whose calls come from at least two clients (possible
+/// deadlocks, to be explored).  Neither: deadlock-free by construction.
+struct StaticDeadlocks {
+    std::vector<std::string> definite;
+    std::vector<std::string> cycles;
+};
+StaticDeadlocks static_deadlocks(const Architecture& a);
+
+/// Deadlocks of the symbolic LTS (any input) of a compiled system.
+DeadlockReport check_deadlocks(const Compiled& c, std::size_t max_states = 200000);
+/// Deadlocks of a concrete run on an input word.  A client still waiting for
+/// an input when the word is exhausted is not deadlocked.
+DeadlockReport check_deadlocks(const Compiled& c, const std::vector<mdf::Number>& inputs, std::size_t max_states = 200000);
 
 /// "client_<name>": the ambient of a client.
 std::string client_ambient(const std::string& name);

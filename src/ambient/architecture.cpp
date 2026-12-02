@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <functional>
 #include <sstream>
+#include <unordered_map>
 #include <stdexcept>
 
 #include "mdf/program.hpp"
@@ -917,10 +918,181 @@ Compiled Architecture::compile(const CompileOptions& opt) const {
     validate();
     Compiled out;
     out.regs = regs_;
+    for (const Client& cl : clients_) out.clients.push_back(cl.name);
     out.reports = verify(opt.math, opt.sync);
     Compiler c{*this, opt, out, {}, {}, {}, {}, {}, {}, 0};
     c.run();
+    if (opt.deadlock_check) {
+        const StaticDeadlocks sd = static_deadlocks(*this);
+        if (!sd.definite.empty()) throw std::runtime_error("deployment refused: deadlock detected: " + sd.definite.front());
+        if (sd.cycles.empty()) {
+            out.deadlock.by_construction = true;
+            out.notes.push_back("deadlock-free by construction: no circular wait between components");
+        } else {
+            out.deadlock = check_deadlocks(out, opt.deadlock_bound);
+            out.deadlock.cycles = sd.cycles;
+            if (!out.deadlock.deadlocks.empty()) throw std::runtime_error("deployment refused: " + out.deadlock.to_string());
+            if (!out.deadlock.complete)
+                out.notes.push_back("possible circular wait (" + sd.cycles.front() + "): deadlock check incomplete after " +
+                                    std::to_string(out.deadlock.states) + " states");
+        }
+    }
     return out;
+}
+
+StaticDeadlocks static_deadlocks(const Architecture& a) {
+    StaticDeadlocks out;
+    // calls to other components, per function (calls within a component are inlined)
+    std::function<void(const std::string&, const Stm&, std::vector<std::pair<std::string, std::string>>&)> calls_of =
+        [&](const std::string& comp, const Stm& s, std::vector<std::pair<std::string, std::string>>& acc) {
+            if (s.kind == Stm::Kind::call) {
+                if (s.component == comp) calls_of(comp, a.function(comp, s.function).body, acc);
+                else acc.emplace_back(s.component, s.function);
+            }
+            for (const Stm& k : s.kids) calls_of(comp, k, acc);
+        };
+    // edges (C, D) per client, and re-entries along a client's stacks
+    std::map<std::pair<std::string, std::string>, std::set<std::string>> edges;
+    for (const Client& cl : a.clients()) {
+        std::vector<std::string> stack;
+        std::function<void(const std::string&, const std::string&)> visit = [&](const std::string& comp, const std::string& fn) {
+            if (std::find(stack.begin(), stack.end(), comp) != stack.end()) {
+                std::string chain;
+                for (const auto& c : stack) chain += c + " -> ";
+                out.definite.push_back("client " + cl.name + " re-enters the busy component " + comp + ": " + chain + comp);
+                return;
+            }
+            stack.push_back(comp);
+            std::vector<std::pair<std::string, std::string>> cs;
+            calls_of(comp, a.function(comp, fn).body, cs);
+            for (const auto& [d, g] : cs) {
+                edges[{comp, d}].insert(cl.name);
+                visit(d, g);
+            }
+            stack.pop_back();
+        };
+        visit(cl.component, cl.function);
+    }
+    // simple cycles among components, with calls from at least two clients
+    std::map<std::string, std::set<std::string>> succ;
+    for (const auto& [e, cls] : edges) succ[e.first].insert(e.second);
+    std::set<std::string> seen;
+    std::vector<std::string> path;
+    std::function<void(const std::string&, const std::string&)> dfs = [&](const std::string& start, const std::string& v) {
+        path.push_back(v);
+        for (const auto& w : succ[v]) {
+            if (w == start) {
+                std::set<std::string> who;
+                for (std::size_t i = 0; i < path.size(); ++i)
+                    for (const auto& c : edges[{path[i], i + 1 < path.size() ? path[i + 1] : start}]) who.insert(c);
+                if (who.size() >= 2) {
+                    std::string cyc;
+                    for (const auto& p : path) cyc += p + " -> ";
+                    cyc += start + " (clients:";
+                    for (const auto& c : who) cyc += " " + c;
+                    out.cycles.push_back(cyc + ")");
+                }
+            } else if (w > start && std::find(path.begin(), path.end(), w) == path.end()) {
+                dfs(start, w);  // each cycle once, from its least component
+            }
+        }
+        path.pop_back();
+    };
+    for (const auto& [v, ws] : succ) dfs(v, v);
+    return out;
+}
+
+// =========================================================================== deadlocks
+
+std::string DeadlockReport::to_string() const {
+    std::ostringstream os;
+    if (deadlocks.empty()) {
+        os << "no deadlock (" << states << " states" << (complete ? "" : ", incomplete") << ", " << aborted
+           << " ending in an abort)";
+        return os.str();
+    }
+    const Deadlock& d = deadlocks.front();
+    os << "deadlock detected (" << deadlocks.size() << " deadlocked configuration" << (deadlocks.size() > 1 ? "s" : "")
+       << "); waiting:";
+    for (const auto& w : d.waiting) os << " " << w;
+    os << "\n  trace:";
+    for (const auto& a : d.trace) os << "\n    " << a;
+    os << "\n  state: " << d.state;
+    return os.str();
+}
+
+namespace {
+
+std::vector<std::string> waiting_clients(const Compiled& c, const std::string& key) {
+    std::vector<std::string> out;
+    for (const auto& n : c.clients)
+        if (key.find("@" + n + ".done") != std::string::npos) out.push_back(n);
+    return out;
+}
+
+template <class Config, class Steps, class Ok>
+DeadlockReport explore(const Compiled& c, Config start, Steps steps, Ok exhausted_ok, std::size_t max_states,
+                       const std::function<std::string(const Config&)>& show_state) {
+    DeadlockReport r;
+    std::unordered_map<std::string, std::size_t> id;
+    std::vector<Config> states{start};
+    std::vector<std::pair<std::size_t, std::string>> parent{{0, {}}};
+    id.emplace(start.key, 0);
+    for (std::size_t k = 0; k < states.size(); ++k) {
+        if (states.size() > max_states) {
+            r.complete = false;
+            break;
+        }
+        const Config cur = states[k];
+        if (is_aborted(cur.term)) {
+            ++r.aborted;
+            continue;
+        }
+        auto next = steps(cur);
+        if (next.empty()) {
+            auto waiting = waiting_clients(c, cur.term.key);
+            if (!waiting.empty() && !exhausted_ok(cur)) {
+                Deadlock d{waiting, {}, show_state(cur)};
+                for (std::size_t q = k; q != 0; q = parent[q].first) d.trace.push_back(parent[q].second);
+                std::reverse(d.trace.begin(), d.trace.end());
+                r.deadlocks.push_back(std::move(d));
+            }
+            continue;
+        }
+        for (auto& [st, n] : next) {
+            auto [it, fresh] = id.emplace(n.key, states.size());
+            if (fresh) {
+                states.push_back(n);
+                parent.emplace_back(k, st.action);
+            }
+        }
+    }
+    r.states = states.size();
+    return r;
+}
+
+}  // namespace
+
+DeadlockReport check_deadlocks(const Compiled& c, std::size_t max_states) {
+    return explore<Symbolic>(
+        c, initial_symbolic(c.system, c.defs, c.regs),
+        [&](const Symbolic& s) { return symbolic_steps(s, c.defs, c.regs); }, [](const Symbolic&) { return false; },
+        max_states, [&](const Symbolic& s) { return show(s, c.regs); });
+}
+
+DeadlockReport check_deadlocks(const Compiled& c, const std::vector<mdf::Number>& inputs, std::size_t max_states) {
+    return explore<Concrete>(
+        c, initial_concrete(c.system, c.defs, c.regs),
+        [&](const Concrete& s) { return concrete_steps(s, c.defs, c.regs, inputs); },
+        [&](const Concrete& s) {
+            // a client still to read its inputs, with the input word exhausted: no more requests
+            if (s.next_input < inputs.size()) return false;
+            const std::string named = show(s.term, c.regs.naming());
+            for (const auto& n : c.clients)
+                if (named.find("read " + client_ambient(n) + ".arg") != std::string::npos) return true;
+            return false;
+        },
+        max_states, [&](const Concrete& s) { return show(s, c.regs); });
 }
 
 }  // namespace amb::arch

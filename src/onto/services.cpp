@@ -287,6 +287,7 @@ std::optional<amb::arch::Stm> ServiceArchitecture::discover(const SStm& s, const
             d.exact = true;
             d.cost = 0;
             d.chosen = sv.name + "." + g.name;
+            resolved_[d.where].insert(d.chosen);
             auto out = lower_call(caller, f, s.result, sv, g, by);
             discoveries_.push_back(std::move(d));
             return out;
@@ -338,6 +339,10 @@ std::optional<amb::arch::Stm> ServiceArchitecture::discover(const SStm& s, const
         }
         if (g == &f) {
             d.candidates.push_back(sv.name + "." + g->name + ": the caller itself");
+            continue;
+        }
+        if (reaches(sv.name + "." + g->name, caller.name + "." + f.name)) {
+            d.candidates.push_back(sv.name + "." + g->name + ": would make the calls recursive (it reaches " + d.where + ")");
             continue;
         }
         // assign arguments to parameters along the field correspondences, cheapest first
@@ -393,11 +398,47 @@ std::optional<amb::arch::Stm> ServiceArchitecture::discover(const SStm& s, const
         throw std::invalid_argument("integration refused, no viable alignment: " + d.to_string());
     }
     d.chosen = best->sv->name + "." + best->g->name;
+    resolved_[d.where].insert(d.chosen);
     d.cost = best->cost;
     d.mapping = best->mapping;
     auto out = lower_call(caller, f, s.result, *best->sv, *best->g, best->by);
     discoveries_.push_back(std::move(d));
     return out;
+}
+
+namespace {
+
+void direct_calls(const SStm& s, const std::string& svc, std::set<std::string>& out) {
+    std::function<void(const amb::arch::Stm&)> plain = [&](const amb::arch::Stm& p) {
+        if (p.kind == amb::arch::Stm::Kind::call) out.insert(p.component + "." + p.function);
+        for (const auto& k : p.kids) plain(k);
+    };
+    if (s.kind == SStm::Kind::plain) plain(s.plain);
+    if (s.kind == SStm::Kind::call) out.insert(s.service + "." + s.function);
+    for (const SStm& k : s.kids) direct_calls(k, svc, out);
+}
+
+}  // namespace
+
+bool ServiceArchitecture::reaches(const std::string& from, const std::string& target) const {
+    // the calls known so far: direct calls, and the probes already resolved
+    std::set<std::string> seen;
+    std::vector<std::string> todo{from};
+    while (!todo.empty()) {
+        const std::string cur = todo.back();
+        todo.pop_back();
+        if (cur == target) return true;
+        if (!seen.insert(cur).second) continue;
+        const auto dot = cur.find('.');
+        std::set<std::string> next;
+        try {
+            direct_calls(fn(cur.substr(0, dot), cur.substr(dot + 1)).body, cur.substr(0, dot), next);
+        } catch (const std::invalid_argument&) {
+        }
+        if (auto it = resolved_.find(cur); it != resolved_.end()) next.insert(it->second.begin(), it->second.end());
+        todo.insert(todo.end(), next.begin(), next.end());
+    }
+    return false;
 }
 
 amb::arch::Stm ServiceArchitecture::lower(const SStm& s, const Svc& caller, const Function& f) {
@@ -430,6 +471,7 @@ amb::arch::Architecture ServiceArchitecture::lower() {
     if (lowered_) return arch_;
     discoveries_.clear();
     mappings_.clear();
+    resolved_.clear();
     for (const Svc& s : services_)
         for (const Function& f : s.functions) {
             amb::arch::Function af;

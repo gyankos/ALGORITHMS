@@ -389,6 +389,25 @@ auto sym = amb::symbolic_lts(c.system, c.defs, c.regs);                 // finit
 auto run = amb::concrete_lts(c.system, c.defs, c.regs, {Number(50)});  // one input word
 ```
 
+**Aborts and deadlocks.**
+
+* *Aborts.* An abort (a refused call, a broken contract) ends the whole computation, so no
+  process is left waiting on a lock or a reply of the aborted one.
+* *Deadlocks.* A component serves one invocation at a time, and no lock is held across a
+  call, so a deadlock needs a circular wait between components. Deployment (`compile`)
+  checks for it:
+  * When a client's chain of calls re-enters a busy component, the deadlock is certain.
+    The deployment is refused at once, without exploring.
+  * When a cycle among components is fed by at least two clients, the deadlock is only
+    possible. The symbolic LTS is then explored, which is finite for any input. A
+    reachable deadlock refuses the deployment, with the shortest trace to it.
+  * With neither, the system is deadlock-free by construction.
+* *Concrete runs.* `check_deadlocks(compiled, inputs)` checks a concrete run the same way.
+  A client still waiting for input, once the input word is exhausted, does not count as
+  deadlocked.
+* *Names.* The states of the symbolic and concrete LTSs are named with the registers'
+  names.
+
 `examples/ambients.cpp` shows a lost update that is reachable without synchronisation and
 gone with automatic locks. It also shows a contract that is proven only inside the atomic
 regions, and an input outside the contract that is refused before any RPC starts.

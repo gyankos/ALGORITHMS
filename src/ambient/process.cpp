@@ -394,6 +394,7 @@ P to_process(const Term& t) {
 }
 
 std::string show(const Term& t, const Naming& names) {
+    if (t.level.empty() && t.nus.empty() && !t.key.empty() && t.key != "0") return t.key;  // e.g. an aborted computation
     std::string s;
     if (!t.nus.empty()) {
         s = "(ν";

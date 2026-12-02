@@ -77,6 +77,9 @@ private:
     double max_theta_;
     std::string language_;
     std::unordered_map<std::string, std::vector<float>> vectors_;
+    // memoisation (the results are those of the uncached computation)
+    mutable std::unordered_map<std::string, std::vector<std::string>> filter_cache_;
+    std::map<std::pair<std::string, std::string>, double> distance_cache_;
 };
 
 /// Coster.
