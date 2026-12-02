@@ -182,6 +182,34 @@ Ontology ServiceArchitecture::api_ontology(const std::string& service) const {
     return Ontology::assemble(s.ontology.name().empty() ? service : s.ontology.name(), decls);
 }
 
+Ontology ServiceArchitecture::header_ontology(const std::string& service) const {
+    const Svc& s = svc(service);
+    std::vector<ConceptDecl> decls;
+    std::set<std::string> needed;
+    for (const Function& f : s.functions) {
+        if (s.ontology.find(f.name))
+            throw std::invalid_argument("service " + service + ": function " + f.name + " has the name of a concept");
+        const ConceptDecl h = header(service, f.name);
+        for (const FieldDecl& fd : h.fields)
+            if (!fd.type) needed.insert(fd.target);
+        decls.push_back(h);
+    }
+    // the concepts referred to, transitively
+    const auto domain = s.ontology.declarations();
+    std::vector<std::string> todo(needed.begin(), needed.end());
+    while (!todo.empty()) {
+        const std::string c = todo.back();
+        todo.pop_back();
+        for (const ConceptDecl& d : domain)
+            if (d.name == c)
+                for (const FieldDecl& fd : d.fields)
+                    if (!fd.type && needed.insert(fd.target).second) todo.push_back(fd.target);
+    }
+    for (const ConceptDecl& d : domain)
+        if (needed.contains(d.name)) decls.push_back(d);
+    return Ontology::assemble(s.ontology.name().empty() ? service : s.ontology.name(), decls);
+}
+
 const Alignment& ServiceArchitecture::alignment(const std::string& from, const std::string& to) {
     auto key = std::make_pair(from, to);
     auto it = alignments_.find(key);
@@ -322,7 +350,7 @@ std::optional<amb::arch::Stm> ServiceArchitecture::discover(const SStm& s, const
     std::optional<Cand> best;
     for (const Svc& sv : services_) {
         if (sv.functions.empty()) continue;
-        const Ontology right = api_ontology(sv.name);
+        const Ontology right = header_ontology(sv.name);
         OntologyAlignment al(left, right, *embedding_);
         const Alignment a = al.run(true, true);
         const auto tok = a.of(s.function);

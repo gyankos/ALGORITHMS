@@ -32,7 +32,8 @@
 //    name and exactly those parameter names, the probe is that call (exact
 //    match, arguments passed by name).  Otherwise the probe is *discovered*:
 //    for each service, the caller's ontology plus the probe concept is aligned
-//    with the service's API ontology; the probe concept is aligned to one
+//    with the service's function headers (plus the concepts their record
+//    parameters refer to: `header_ontology`); the probe concept is aligned to one
 //    concept there, and when that concept is a function header whose
 //    parameters all receive an argument from the field correspondences, the
 //    function is a candidate, at the cost of the concept correspondence
@@ -168,6 +169,10 @@ public:
     ConceptDecl header(const std::string& service, const std::string& function) const;
     /// The service's ontology plus the headers of its functions.
     Ontology api_ontology(const std::string& service) const;
+    /// What a probe is aligned with: the headers of the service's functions,
+    /// plus the concepts their record parameters refer to (transitively) --
+    /// not the other domain concepts, which a call cannot be.
+    Ontology header_ontology(const std::string& service) const;
     std::optional<NativeType> type_of(nat x) const;
 
     /// Deployment: resolve the probes and the record arguments (statically),
