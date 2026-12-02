@@ -195,11 +195,12 @@ static void run(const std::string& user, const std::vector<Number>& inputs) {
 }
 
 int main(int argc, char** argv) {
-    // usage: data_mesh [numberbatch-19.08.txt.gz | numberbatch-en-19.08.txt.gz]
+    // usage: data_mesh [numberbatch-19.08.txt.gz | numberbatch-en-19.08.txt.gz] [--average]
     std::unique_ptr<onto::Embedding> owned;
     if (argc > 1) {
-        std::cout << "loading " << argv[1] << " (English entries)...\n";
-        owned = std::make_unique<Numberbatch>(argv[1], "en");
+        const bool avg = argc > 2 && std::string(argv[2]) == "--average";
+        std::cout << "loading " << argv[1] << " (English entries" << (avg ? ", multi-word names averaged" : "") << ")...\n";
+        owned = std::make_unique<Numberbatch>(argv[1], "en", 0.8, avg ? Numberbatch::Phrases::average : Numberbatch::Phrases::lookup);
     } else {
         owned = std::make_unique<DiceDistance>();
     }

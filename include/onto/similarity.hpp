@@ -18,6 +18,7 @@
 #pragma once
 
 #include <map>
+#include <optional>
 #include <memory>
 #include <string>
 #include <unordered_map>
@@ -60,22 +61,34 @@ double cosine(const Eigen::VectorXd& a, const Eigen::VectorXd& b);
 
 class Numberbatch : public Embedding {
 public:
+    /// How a name is given a vector.
+    ///  lookup   the original: the vocabulary entries within bigram similarity
+    ///           max_theta of the whole name (a multi-word name absent from the
+    ///           vocabulary has none, and is at distance 1 from everything);
+    ///  average  also the average of its words' vectors (each word: its entry,
+    ///           or else its closest entry by bigram similarity, if within
+    ///           max_theta); the similarity is the better of the two.
+    enum class Phrases { lookup, average };
     /// Load a Numberbatch file (first line: header; then "word v1 … vn", or
     /// "/c/<language>/<word> v1 … vn" in the multilingual file).
     /// `language`: keep only that language ("" for all; the English file's
     /// words count as "en").  With several languages, a word present in more
     /// than one keeps the vector of its last line.
-    explicit Numberbatch(const std::string& path, std::string language = "", double max_theta = 0.8);
+    explicit Numberbatch(const std::string& path, std::string language = "", double max_theta = 0.8,
+                         Phrases phrases = Phrases::lookup);
     double normalised_distance(const std::string& left, const std::string& right) override;
     std::size_t size() const noexcept { return vectors_.size(); }
     /// The vocabulary entries with bigram similarity ≥ max_theta.
     std::vector<std::string> filter_by_max_val(const std::string& word) const;
     const std::vector<float>* vector(const std::string& word) const;
+    /// The average of the vectors of the words of a name (Phrases::average), if any word has one.
+    std::optional<Eigen::VectorXd> phrase_vector(const std::string& name) const;
 
 private:
     void line(const std::string& l);
     double max_theta_;
     std::string language_;
+    Phrases phrases_;
     std::unordered_map<std::string, std::vector<float>> vectors_;
     // memoisation (the results are those of the uncached computation)
     mutable std::unordered_map<std::string, std::vector<std::string>> filter_cache_;

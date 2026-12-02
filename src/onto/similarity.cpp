@@ -2,6 +2,7 @@
 // GNU GPL v3 or later (see COPYING).
 #include "onto/similarity.hpp"
 
+#include <cctype>
 #include <cmath>
 #include <cstdlib>
 #include <cwctype>
@@ -92,8 +93,8 @@ double cosine(const Eigen::VectorXd& a, const Eigen::VectorXd& b) { return a.dot
 
 // --------------------------------------------------------------------------- Numberbatch
 
-Numberbatch::Numberbatch(const std::string& path, std::string language, double max_theta)
-    : max_theta_(max_theta), language_(std::move(language)) {
+Numberbatch::Numberbatch(const std::string& path, std::string language, double max_theta, Phrases phrases)
+    : max_theta_(max_theta), language_(std::move(language)), phrases_(phrases) {
     gzFile f = gzopen(path.c_str(), "rb");  // reads plain files too
     if (!f) throw std::invalid_argument("cannot open " + path);
     std::string buf, cur;
@@ -162,6 +163,47 @@ const std::vector<float>* Numberbatch::vector(const std::string& word) const {
     return it == vectors_.end() ? nullptr : &it->second;
 }
 
+std::optional<Eigen::VectorXd> Numberbatch::phrase_vector(const std::string& name) const {
+    std::vector<std::string> words;
+    std::string cur;
+    for (char ch : name) {
+        if (std::isspace(static_cast<unsigned char>(ch)) || ch == '_') {
+            if (!cur.empty()) words.push_back(cur);
+            cur.clear();
+        } else {
+            cur.push_back(static_cast<char>(std::tolower(static_cast<unsigned char>(ch))));
+        }
+    }
+    if (!cur.empty()) words.push_back(cur);
+    std::optional<Eigen::VectorXd> sum;
+    int n = 0;
+    for (const auto& w : words) {
+        const std::vector<float>* v = vector(w);
+        if (!v) {
+            // the closest entry by bigram similarity, if within max_theta (ties: the least entry)
+            std::string best;
+            double best_sim = -1;
+            for (const auto& e : filter_by_max_val(w)) {
+                const double d = dice_bigram(e, w);
+                if (d > best_sim || (d == best_sim && e < best)) {
+                    best_sim = d;
+                    best = e;
+                }
+            }
+            if (best_sim < 0) continue;
+            v = vector(best);
+        }
+        Eigen::VectorXd x(static_cast<Eigen::Index>(v->size()));
+        for (std::size_t i = 0; i < v->size(); ++i) x(static_cast<Eigen::Index>(i)) = (*v)[i];
+        if (!sum) sum = Eigen::VectorXd::Zero(x.size());
+        if (sum->size() != x.size()) continue;
+        *sum += x;
+        ++n;
+    }
+    if (!sum || n == 0) return std::nullopt;
+    return *sum / n;
+}
+
 double Numberbatch::normalised_distance(const std::string& left, const std::string& right) {
     if (auto it = distance_cache_.find({left, right}); it != distance_cache_.end()) return it->second;
     double similarity = 0;
@@ -171,6 +213,13 @@ double Numberbatch::normalised_distance(const std::string& left, const std::stri
             const double s = kernel_n(vectors_.at(x), vectors_.at(y));
             if (s > similarity) similarity = s;
         }
+    if (phrases_ == Phrases::average) {
+        const auto pl = phrase_vector(left), pr = phrase_vector(right);
+        if (pl && pr) {
+            const double s = cosine(*pl, *pr);
+            if (s > similarity) similarity = s;
+        }
+    }
     distance_cache_[{left, right}] = 1.0 - similarity;
     return 1.0 - similarity;
 }

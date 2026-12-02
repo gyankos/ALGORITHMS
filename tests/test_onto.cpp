@@ -299,6 +299,28 @@ static void test_numberbatch_multilingual() {
     std::remove(path.c_str());
 }
 
+/// Multi-word names: the average of the words' vectors.
+static void test_numberbatch_phrases() {
+    const std::string path = "numberbatch-phrases-test.txt";
+    {
+        std::ofstream out(path);
+        out << "6 3\naverage 1 0 0\nmean 0.95 0.05 0\nrating 0 1 0\nstars 0.05 0.95 0\nitem 0 0 1\nrevenue 0.7 -0.7 0\n";
+    }
+    Numberbatch lookup(path), average(path, "", 0.8, Numberbatch::Phrases::average);
+    // neither phrase is in the vocabulary: the original lookup finds no vector
+    CHECK(lookup.normalised_distance("average rating", "mean stars") == 1.0);
+    CHECK(!lookup.phrase_vector("zzz qqq").has_value());
+    // averaging the words: (average + rating) / 2 against (mean + stars) / 2
+    const double d = average.normalised_distance("average rating", "mean stars");
+    CHECK(d < 0.01);
+    CHECK(average.normalised_distance("average rating", "item") > 0.9);
+    CHECK(average.normalised_distance("mean_stars", "average rating") < 0.01);   // identifiers too
+    CHECK(average.normalised_distance("Average Ratings", "mean stars") < 0.01);  // "ratings": closest entry "rating"
+    // single words in the vocabulary: the original similarity is kept
+    CHECK(average.normalised_distance("mean", "average") == lookup.normalised_distance("mean", "average"));
+    std::remove(path.c_str());
+}
+
 static void test_matrix() {
     LabelledMatrix::Builder b;
     b.put("a", "x", 1);
@@ -491,6 +513,7 @@ int main() {
     test_corrected();
     test_numberbatch();
     test_numberbatch_multilingual();
+    test_numberbatch_phrases();
     test_matrix();
     test_discovery();
     test_refusal();

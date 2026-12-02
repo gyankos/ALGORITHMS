@@ -45,6 +45,7 @@ cd build && ctest            # all tests (dataflow, HML, program graphs, Matita 
 ./build/ambients             # components in ambients: races, locks, RPC, contracts, LTSs
 ./build/services             # microservices with ontologies: discovery by alignment, records
 ./build/data_mesh            # Fig. 1 of Bergami (SOCA 2024): the data mesh, five microservices + middleware
+./build/data_mesh numberbatch-en-19.08.txt.gz --average   # the same, with ConceptNet Numberbatch
 ./build/onto_align A.txt B.txt   # align two ontologies (barbara; --rdf for OWL/Turtle; --java: the original)
 ./build/finite_ccs           # COtt's finite CCS, its LTS and HML properties
 ./build/all_lib              # dataflow: the queries of all_lib.ma (faithful port)
@@ -476,7 +477,11 @@ Both modes keep these behaviours, which are deliberate:
   * object properties become concept references, `LIST` unless the property is functional.
 * *Similarities.*
   * The letter-bigram Dice similarity of the original (`DiceDistance`, which needs no data).
-  * ConceptNet Numberbatch (`Numberbatch`, read from a local plain or gzipped file).
+  * ConceptNet Numberbatch (`Numberbatch`), read from a local plain or gzipped file, in the
+    English or the multilingual format. The original looks up a whole name in the
+    vocabulary, so a multi-word name that is absent has no vector.
+    `Numberbatch::Phrases::average` also averages the vectors of the name's words, and
+    keeps the better of the two similarities.
   * Any other embedding, by implementing `Embedding`. BERT is not ported.
 * *Matrices.* Eigen sparse matrices replace EJML (`LabelledMatrix`).
 
