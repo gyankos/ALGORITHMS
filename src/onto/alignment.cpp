@@ -15,6 +15,12 @@ namespace {
 /// Java int arithmetic: wrap to 32 bits.
 std::int32_t w(std::int64_t v) { return static_cast<std::int32_t>(static_cast<std::uint32_t>(static_cast<std::uint64_t>(v))); }
 
+std::vector<const Concept*> concepts_of_impl(const Ontology& o, bool java_compat) {
+    auto cs = o.concepts();
+    if (!java_compat) std::sort(cs.begin(), cs.end(), [](const Concept* a, const Concept* b) { return a->name() < b->name(); });
+    return cs;
+}
+
 std::string fmt(double v) {
     if (std::isnan(v)) return "NaN";
     if (std::isinf(v)) return v > 0 ? "Infinity" : "-Infinity";
@@ -72,6 +78,7 @@ MinCostMaxFlow::Result MinCostMaxFlow::max_flow(const std::vector<std::vector<st
     dad_.assign(n, 0);
     pi_.assign(n, 0);
     Result r;
+    if (sorted_) r.mined_paths = java::JSet<std::pair<std::int32_t, std::vector<std::int32_t>>>::of({}, true);
     std::int32_t totflow = 0, totcost = 0;
     while (search(src, sink)) {
         std::int32_t local = 0, amt = INF;
@@ -172,13 +179,13 @@ std::string Alignment::to_string() const {
 namespace {
 
 java::JSet<std::string> unmatched_left(const Correspondence& c) {
-    auto s = java::JSet<std::string>::of(c.left->mapping().keys());
+    auto s = java::JSet<std::string>::of(c.left->mapping().keys(), !c.java_compat);
     for (const auto& k : c.map.keys()) s.remove(k);
     return s;
 }
 
 java::JSet<std::string> unmatched_right(const Correspondence& c) {
-    auto s = java::JSet<std::string>::of(c.right->mapping().keys());
+    auto s = java::JSet<std::string>::of(c.right->mapping().keys(), !c.java_compat);
     for (const auto& inner : c.map.values())
         for (const auto& k : inner->keys()) s.remove(k);
     return s;
@@ -189,31 +196,40 @@ bool left_is_concept(const Correspondence& c, const std::string& field) {
     return m && m->is_concept();
 }
 
+/// The alignment is directed, left to right: a right field is classified (a
+/// concept or not) as the left concept's field of the same name is.
+bool right_is_concept(const Correspondence& c, const std::string& field) { return left_is_concept(c, field); }
+
+template <class K, class V>
+java::JMap<K, V> new_map(bool java_compat) {
+    return java_compat ? java::JMap<K, V>() : java::JMap<K, V>::sorted_by_key();
+}
+
 }  // namespace
 
 void Correspondence::put(const std::string& src, const std::string& dst, double cost, double correction) {
-    if (!map.contains(src)) map.put(src, std::make_shared<java::JMap<std::string, double>>());
+    if (!map.contains(src)) map.put(src, std::make_shared<java::JMap<std::string, double>>(new_map<std::string, double>(java_compat)));
     map.at(src)->put(dst, cost / correction);
 }
 
 double Correspondence::map_cost() const {
-    java::Sum s;
+    std::vector<double> v;
     for (const auto& inner : map.values())
-        for (double v : inner->values()) s.add(v);
-    return s.value();
+        for (double x : inner->values()) v.push_back(x);
+    return java::total(v, java_compat);
 }
 
 std::shared_ptr<Correspondence> Correspondence::update_over_fields(const Coster& c) const {
     const double name_distance = c.weight(left->name(), right->name());
     const auto all_left = unmatched_left(*this), all_right = unmatched_right(*this);
-    auto upd = std::make_shared<Correspondence>(Correspondence{left, right, 0, {}});
+    auto upd = std::make_shared<Correspondence>(Correspondence{left, right, java_compat, 0, new_map<std::string, std::shared_ptr<java::JMap<std::string, double>>>(java_compat)});
     upd->map = java::JMap<std::string, std::shared_ptr<java::JMap<std::string, double>>>::copy_of(map);
     if (!all_left.empty() && !all_right.empty()) {
         std::vector<std::string> left_any, right_any;
         for (const auto& x : all_left.items())
             if (!left_is_concept(*this, x)) left_any.push_back(x);
         for (const auto& y : all_right.items())
-            if (!left_is_concept(*this, y)) right_any.push_back(y);  // sic: looked up in the left concept
+            if (!right_is_concept(*this, y)) right_any.push_back(y);
         for (const auto& x : left_any) {
             const NativeType xt = left->mapping().at(x).get_type();
             std::optional<std::pair<double, std::string>> best;
@@ -237,7 +253,7 @@ void Correspondence::self_update_with_concept_alignment(
     for (const auto& x : all_left.items())
         if (left_is_concept(*this, x)) left_c.push_back(x);
     for (const auto& y : all_right.items())
-        if (left_is_concept(*this, y)) right_c.push_back(y);  // sic
+        if (right_is_concept(*this, y)) right_c.push_back(y);
     for (const auto& x : left_c) {
         const std::string var_x = left->mapping().at(x).target->name();
         double min_val = DBL_MAX;
@@ -245,9 +261,12 @@ void Correspondence::self_update_with_concept_alignment(
         for (const auto& y : right_c) {
             const Member* rm = right->mapping().get(y);
             if (!rm) throw std::runtime_error("ontology alignment: NullPointerException on field " + y + " of " + right->name());
-            if (!rm->target)
+            if (!rm->target) {
+                // a concept on the left, not on the right: the original fails (ClassCastException); corrected: no match
+                if (!java_compat) continue;
                 throw std::runtime_error("ontology alignment: ClassCastException: field " + y + " of " + right->name() +
                                          " is not a concept");
+            }
             const auto* z = corr2.get({var_x, rm->target->name()});
             if (z && (*z)->overall_cost < min_val) {
                 min_val = (*z)->overall_cost;
@@ -260,17 +279,18 @@ void Correspondence::self_update_with_concept_alignment(
 
 void Correspondence::finalize_cost(const Coster& c) {
     const double name_distance = c.weight(left->name(), right->name());
-    java::Sum count, overall;
-    for (const auto& inner : map.values()) count.add(static_cast<double>(inner->size()));
+    std::vector<double> counts, values;
+    for (const auto& inner : map.values()) counts.push_back(static_cast<double>(inner->size()));
     for (const auto& inner : map.values())
-        for (double v : inner->values()) overall.add(v);
+        for (double v : inner->values()) values.push_back(v);
     const auto all_left = unmatched_left(*this), all_right = unmatched_right(*this);
-    overall_cost = name_distance + (overall.value() / count.value()) + static_cast<double>(all_left.size() + all_right.size());
+    overall_cost = name_distance + (java::total(values, java_compat) / java::total(counts, java_compat)) +
+                   static_cast<double>(all_left.size() + all_right.size());
 }
 
 void Correspondence::recompute_field_cost(const Coster& c) {
-    auto all_left = java::JSet<std::string>::of(left->mapping().keys());
-    auto all_right = java::JSet<std::string>::of(right->mapping().keys());
+    auto all_left = java::JSet<std::string>::of(left->mapping().keys(), !java_compat);
+    auto all_right = java::JSet<std::string>::of(right->mapping().keys(), !java_compat);
     all_left.retain_all([&](const std::string& k) { return map.contains(k); });
     std::set<std::string> targets;
     for (const auto& inner : map.values())
@@ -349,8 +369,10 @@ std::optional<LabelledMatrix> LabelledMatrix::Builder::generate(const std::vecto
 
 // =========================================================================== OntologyAlignment
 
-OntologyAlignment::OntologyAlignment(const Ontology& src, const Ontology& dst, Embedding& embedding)
-    : src_(src), dst_(dst), coster_(embedding) {
+OntologyAlignment::OntologyAlignment(const Ontology& src, const Ontology& dst, Embedding& embedding, AlignmentOptions opt)
+    : src_(src), dst_(dst), opt_(opt), coster_(embedding, opt.java_compat) {
+    simple_ = new_map<std::pair<std::string, std::string>, std::shared_ptr<Correspondence>>(opt.java_compat);
+    over_cost_ = new_map<std::pair<std::string, std::string>, double>(opt.java_compat);
     if (!src.check_if_ok())
         throw std::invalid_argument("Error: the Ontology is not well-defined (as it contains cycles): " + src.name());
     if (!dst.check_if_ok())
@@ -373,7 +395,10 @@ int OntologyAlignment::surf(const Concept& c, int side, int max_opposite) {
     const int val = ai_++;
     vis[name] = val;
     visited_inv_[side][val] = name;
-    for (const auto& [field, m] : c.mapping().entries()) {
+    auto entries = c.mapping().entries();
+    if (!opt_.java_compat)
+        std::sort(entries.begin(), entries.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
+    for (const auto& [field, m] : entries) {
         const int id = m.target ? surf(*m.target, side, max_opposite) : ai_++;
         if (id != val) {
             field_[side][{name, field}] = id;
@@ -392,7 +417,7 @@ int OntologyAlignment::surf(const Concept& c, int side, int max_opposite) {
 int OntologyAlignment::surf(const Ontology& o, int side, int max_opposite) {
     names_[side] = o.name();
     ids_[side] = ai_++;
-    for (const Concept* c : o.concepts()) {
+    for (const Concept* c : concepts_of(o)) {
         const int d = surf(*c, side, max_opposite);
         if (side == 1) add_edge(d, ids_[1], {d, ids_[1], max_opposite, 0});
         else add_edge(ids_[0], d, {ids_[0], d, max_opposite, 0});
@@ -417,15 +442,18 @@ bool OntologyAlignment::establish_fields(const Member& s, const Member& d) {
 
 namespace {
 
-std::string ic_key(const Member* m, const Concept* c) {
-    if (m) return std::string("P\x1f") + m->name + "\x1f" + to_string(m->type);
+std::string ic_key(const Member* m, const Concept* c, bool java_compat) {
+    // the original identifies a native field by (name, type) only; corrected: (concept, name, type)
+    if (m) return std::string("P\x1f") + (java_compat ? "" : m->ancestor->name()) + "\x1f" + m->name + "\x1f" + to_string(m->type);
     return c->equality_key();
 }
 
 /// The IConcepts of a concept's fields: a native field, or the referenced concept.
-std::vector<std::pair<const Member*, const Concept*>> components(const Concept& c) {
+std::vector<std::pair<const Member*, const Concept*>> components(const Concept& c, bool java_compat) {
     std::vector<std::pair<const Member*, const Concept*>> out;
-    for (const auto& k : c.mapping().keys()) {
+    auto keys = c.mapping().keys();
+    if (!java_compat) std::sort(keys.begin(), keys.end());
+    for (const auto& k : keys) {
         const Member* m = c.mapping().get(k);
         if (m->target) out.emplace_back(nullptr, m->target);
         else out.emplace_back(m, nullptr);
@@ -442,11 +470,12 @@ bool ic_equals(const Member* m1, const Concept* c1, const Member* m2, const Conc
 }  // namespace
 
 bool OntologyAlignment::establish(const Member* sm, const Concept* sc, const Member* dm, const Concept* dc) {
-    if (!pairs_seen_.insert(ic_key(sm, sc) + "\x1d" + ic_key(dm, dc)).second) return false;
+    const bool jc = opt_.java_compat;
+    if (!pairs_seen_.insert(ic_key(sm, sc, jc) + "\x1d" + ic_key(dm, dc, jc)).second) return false;
     if (sm) {
         if (dm) return establish_fields(*sm, *dm);
         bool at_least_one = false;
-        for (const auto& [ym, yc] : components(*dc)) {
+        for (const auto& [ym, yc] : components(*dc, jc)) {
             if (ic_equals(ym, yc, nullptr, dc)) at_least_one = true;
             else if (establish(sm, nullptr, ym, yc)) at_least_one = true;
         }
@@ -454,11 +483,11 @@ bool OntologyAlignment::establish(const Member* sm, const Concept* sc, const Mem
     }
     if (dc) {
         bool at_least_one = false;
-        for (const auto& [xm, xc] : components(*sc)) {
+        for (const auto& [xm, xc] : components(*sc, jc)) {
             if (ic_equals(xm, xc, nullptr, sc)) {
                 at_least_one = true;
             } else {
-                for (const auto& [ym, yc] : components(*dc)) {
+                for (const auto& [ym, yc] : components(*dc, jc)) {
                     if (ic_equals(ym, yc, nullptr, dc)) at_least_one = true;
                     else if (establish(xm, xc, ym, yc)) at_least_one = true;
                 }
@@ -473,7 +502,7 @@ bool OntologyAlignment::establish(const Member* sm, const Concept* sc, const Mem
         return false;
     }
     bool at_least_one = false;
-    for (const auto& [ym, yc] : components(*sc)) {
+    for (const auto& [ym, yc] : components(*sc, jc)) {
         if (ic_equals(ym, yc, nullptr, sc)) at_least_one = true;
         else if (establish(ym, yc, dm, nullptr)) at_least_one = true;
     }
@@ -485,8 +514,8 @@ void OntologyAlignment::flooding() {
     global_n_ = src_.count_concept_nodes() + dst_.count_concept_nodes();
     surf(src_, 0, dst_.count_concept_nodes());
     surf(dst_, 1, src_.count_concept_nodes());
-    for (const Concept* l : src_.concepts())
-        for (const Concept* r : dst_.concepts()) establish(nullptr, l, nullptr, r);
+    for (const Concept* l : concepts_of(src_))
+        for (const Concept* r : concepts_of(dst_)) establish(nullptr, l, nullptr, r);
     const int b0 = bogus_.at(ids_[0]), b1 = bogus_.at(ids_[1]);
     add_edge(b0, b1, {b0, b1, global_n_, 2000});
     const auto n = static_cast<std::size_t>(ai_);
@@ -495,7 +524,7 @@ void OntologyAlignment::flooding() {
         cap[static_cast<std::size_t>(e.src)][static_cast<std::size_t>(e.dst)] = e.capacity;
         cost[static_cast<std::size_t>(e.src)][static_cast<std::size_t>(e.dst)] = java::to_int(e.cost * 100.0);
     }
-    MinCostMaxFlow algo;
+    MinCostMaxFlow algo(!opt_.java_compat);
     auto result = algo.max_flow(cap, cost, ids_[0], ids_[1], dst_.count_concept_nodes());
     for (const auto& [local, path] : result.mined_paths.items()) {
         if (path.size() != 4) continue;
@@ -505,7 +534,9 @@ void OntologyAlignment::flooding() {
             throw std::runtime_error("ontology alignment: NullPointerException (a path of 4 nodes not between concepts)");
         const std::pair<std::string, std::string> ipk{sc->second, dc->second};
         if (!simple_.contains(ipk))
-            simple_.put(ipk, std::make_shared<Correspondence>(Correspondence{src_.find(sc->second), dst_.find(dc->second), 0, {}}));
+            simple_.put(ipk, std::make_shared<Correspondence>(Correspondence{
+                                 src_.find(sc->second), dst_.find(dc->second), opt_.java_compat, 0,
+                                 new_map<std::string, std::shared_ptr<java::JMap<std::string, double>>>(opt_.java_compat)}));
         if (const double* prev = over_cost_.get(ipk)) over_cost_.put(ipk, *prev + local);
         else over_cost_.put(ipk, local * 1.0);
         auto sf = field_inv_[0].find(path[1]);
@@ -520,9 +551,7 @@ void OntologyAlignment::flooding() {
                 field_matrix_.put(g, f, 1.0 - v / total);
             }
     }
-    java::Sum total;
-    for (double v : over_cost_.values()) total.add(v);
-    const double actual = total.value();
+    const double actual = java::total(over_cost_.values(), opt_.java_compat);
     over_cost_.replace_all([&](const auto& k, double v) {
         simple_.at(k)->overall_cost = v / actual;
         return simple_.at(k)->overall_cost;
@@ -534,9 +563,10 @@ java::JMap<std::pair<std::string, std::string>, std::shared_ptr<Correspondence>>
                                                                                                              bool before) {
     flooding();
     using Inner = java::JMap<std::string, std::shared_ptr<Correspondence>>;
-    java::JMap<std::string, std::shared_ptr<Inner>> corr;
+    const bool jc = opt_.java_compat;
+    auto corr = new_map<std::string, std::shared_ptr<Inner>>(jc);
     for (const auto& [k, c] : simple_.entries()) {
-        if (!corr.contains(k.first)) corr.put(k.first, std::make_shared<Inner>());
+        if (!corr.contains(k.first)) corr.put(k.first, std::make_shared<Inner>(new_map<std::string, std::shared_ptr<Correspondence>>(jc)));
         corr.at(k.first)->put(k.second, c);
     }
     for (const auto& [k, inner] : corr.entries())
@@ -544,9 +574,9 @@ java::JMap<std::pair<std::string, std::string>, std::shared_ptr<Correspondence>>
     if (refine)
         for (const auto& [k, inner] : corr.entries())
             inner->replace_all([&](const std::string&, const std::shared_ptr<Correspondence>& c) { return c->update_over_fields(coster_); });
-    java::JMap<std::pair<std::string, std::string>, std::shared_ptr<Correspondence>> result;
+    auto result = new_map<std::pair<std::string, std::string>, std::shared_ptr<Correspondence>>(jc);
     if (before) {
-        java::JMap<std::pair<std::string, std::string>, std::shared_ptr<Correspondence>> all;
+        auto all = new_map<std::pair<std::string, std::string>, std::shared_ptr<Correspondence>>(jc);
         for (const auto& [k, inner] : corr.entries())
             for (const auto& [k2, c] : inner->entries()) all.put({k, k2}, c);
         for (const auto& [k, inner] : corr.entries())
@@ -580,8 +610,8 @@ Alignment OntologyAlignment::run(bool field_refine, bool concept_cost_before_ass
     edges_.clear();
     endpoints_.clear();
     pairs_seen_.clear();
-    simple_ = {};
-    over_cost_ = {};
+    simple_ = new_map<std::pair<std::string, std::string>, std::shared_ptr<Correspondence>>(opt_.java_compat);
+    over_cost_ = new_map<std::pair<std::string, std::string>, double>(opt_.java_compat);
     field_matrix_ = {};
     const auto result = fieldwise(field_refine, concept_cost_before_assignment);
     Alignment a(src_.name(), dst_.name());
@@ -602,6 +632,10 @@ const java::JMap<std::pair<std::string, std::string>, std::shared_ptr<Correspond
 const LabelledMatrix::Builder& OntologyAlignment::field_matrix() {
     flooding();
     return field_matrix_;
+}
+
+std::vector<const Concept*> OntologyAlignment::concepts_of(const Ontology& o) const {
+    return concepts_of_impl(o, opt_.java_compat);
 }
 
 std::string OntologyAlignment::from_idx(int x) const {

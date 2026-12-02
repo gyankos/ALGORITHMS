@@ -67,6 +67,16 @@ private:
     double s_ = 0, c_ = 0, simple_ = 0;
 };
 
+/// A sum independent of the order of the terms: compensated summation of the
+/// terms sorted (the corrected alignment); `java_compat`: DoubleStream.sum in
+/// the given order.
+inline double total(std::vector<double> v, bool java_compat) {
+    if (!java_compat) std::sort(v.begin(), v.end(), [](double a, double b) { return compare(a, b) < 0; });
+    Sum s;
+    for (double x : v) s.add(x);
+    return s.value();
+}
+
 /// (int) of a double, as Java casts it.
 std::int32_t to_int(double d);
 
@@ -76,9 +86,18 @@ class JMap {
 public:
     JMap() = default;
 
-    /// new HashMap<>(m)
+    /// A map iterated in key order instead of Java's order (the corrected alignment).
+    static JMap sorted_by_key() {
+        JMap r;
+        r.sorted_ = true;
+        return r;
+    }
+    bool sorted() const noexcept { return sorted_; }
+
+    /// new HashMap<>(m) (keeps m's ordering discipline)
     static JMap copy_of(const JMap& m) {
         JMap r;
+        r.sorted_ = m.sorted_;
         if (!m.empty())  // JDK 21: tableSizeFor(ceil(n / 0.75)) -- measured, see tests
             r.cap_ = table_size_for(static_cast<std::int64_t>(std::ceil(static_cast<double>(m.size()) / 0.75)));
         for (const auto& [k, v] : m.entries()) r.put(k, v);
@@ -132,9 +151,12 @@ public:
     std::vector<std::pair<K, V>> entries() const {
         std::vector<std::size_t> idx(items_.size());
         for (std::size_t i = 0; i < idx.size(); ++i) idx[i] = i;
-        std::stable_sort(idx.begin(), idx.end(), [&](std::size_t a, std::size_t b) {
-            return bucket(items_[a].first) < bucket(items_[b].first);
-        });
+        if (sorted_)
+            std::sort(idx.begin(), idx.end(), [&](std::size_t a, std::size_t b) { return items_[a].first < items_[b].first; });
+        else
+            std::stable_sort(idx.begin(), idx.end(), [&](std::size_t a, std::size_t b) {
+                return bucket(items_[a].first) < bucket(items_[b].first);
+            });
         std::vector<std::pair<K, V>> out;
         out.reserve(idx.size());
         for (std::size_t i : idx) out.push_back(items_[i]);
@@ -170,6 +192,7 @@ private:
 
     std::vector<std::pair<K, V>> items_;  ///< insertion order
     std::size_t cap_ = 16;
+    bool sorted_ = false;
 };
 
 /// A set with the iteration order of java.util.HashSet.
@@ -177,9 +200,15 @@ template <class K>
 class JSet {
 public:
     JSet() = default;
-    /// new HashSet<>(c), c given in its iteration order
-    static JSet of(const std::vector<K>& c) {
+    /// new HashSet<>(c), c given in its iteration order; with `sorted`, a set
+    /// iterated in key order instead (the corrected alignment)
+    static JSet of(const std::vector<K>& c, bool sorted = false) {
         JSet s;
+        if (sorted) {
+            s.m_ = JMap<K, char>::sorted_by_key();
+            for (const K& k : c) s.add(k);
+            return s;
+        }
         // JDK 21: HashMap.newHashMap(max(n, 12)), i.e. tableSizeFor(ceil(max(n, 12) / 0.75))
         const double n = static_cast<double>(std::max<std::size_t>(c.size(), 12));
         s.m_ = JMap<K, char>::with_capacity(static_cast<std::int64_t>(std::ceil(n / 0.75)));

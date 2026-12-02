@@ -42,10 +42,13 @@ std::vector<std::u16string> split_ws(const std::u16string& s) {
     return parts;
 }
 
-std::vector<std::u16string> word_letter_pairs(const std::u16string& s) {
+std::vector<std::u16string> word_letter_pairs(const std::u16string& s, bool java_compat) {
     std::vector<std::u16string> all;
     for (const auto& w : split_ws(s)) {
-        if (w.empty()) throw std::invalid_argument("dice_bigram: empty word (NegativeArraySizeException in the original)");
+        if (w.empty()) {
+            if (!java_compat) continue;
+            throw std::invalid_argument("dice_bigram: empty word (NegativeArraySizeException in the original)");
+        }
         for (std::size_t p = 0; p + 1 < w.size(); ++p) all.push_back(w.substr(p, 2));
     }
     return all;
@@ -53,12 +56,12 @@ std::vector<std::u16string> word_letter_pairs(const std::u16string& s) {
 
 }  // namespace
 
-double dice_bigram(const std::string& a, const std::string& b) {
+double dice_bigram(const std::string& a, const std::string& b, bool java_compat) {
     const std::u16string s1 = java::utf16(a), s2 = java::utf16(b);
     if (s1.empty() && s2.empty()) return 1;
     if (s1.empty() || s2.empty()) return 0;
-    const auto pairs1 = word_letter_pairs(lower(s1));
-    auto pairs2 = word_letter_pairs(lower(s2));
+    const auto pairs1 = word_letter_pairs(lower(s1), java_compat);
+    auto pairs2 = word_letter_pairs(lower(s2), java_compat);
     int intersection = 0;
     const std::size_t uni = pairs1.size() + pairs2.size();
     for (const auto& p1 : pairs1)
@@ -166,12 +169,12 @@ double Coster::weight(const std::string& src, const std::string& dst) const {
 }
 
 double Coster::weight(const std::string& src, NativeType st, const std::string& dst, NativeType dt) const {
-    return weight(src, dst) * is_subset_of(st, dt);
+    return weight(src, dst) * is_subset_of(st, dt, compat_);
 }
 
 std::int32_t Coster::int100(const std::string& src, NativeType st, const std::string& dst, NativeType dt) const {
     const double semantic = e_->normalised_distance(src, dst);
-    return java::to_int(semantic * is_subset_of(st, dt) * 100.0);
+    return java::to_int(semantic * is_subset_of(st, dt, compat_) * 100.0);
 }
 
 }  // namespace onto

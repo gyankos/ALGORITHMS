@@ -24,14 +24,32 @@
 //     each left concept, its cheapest right concept).
 //  4. Final cost = d(concept names) + mean field cost + number of unmatched fields.
 //
-// The port keeps the original's behaviour, quirks included (the tests compare
-// it with the Java original, run on the JDK): HashMap iteration orders, the
-// jgrapht simple graph that ignores repeated edges, the cost matrix filled from
-// the edge objects (the right ontology's bogus edges point at the sink), the
-// deduplication of field pairs by (name, type), the partition of the right
-// fields looked up in the left concept, DoubleStream sums, Java int arithmetic.
-// Where the original would throw (a NullPointerException, a ClassCastException),
-// the port throws std::runtime_error.
+// Two modes (AlignmentOptions::java_compat):
+//
+//  * java_compat = true: the original, exactly (the tests compare it with the
+//    Java original, run on the JDK): HashMap iteration orders, DoubleStream
+//    sums, the deduplication of field pairs by (name, type) only, lists
+//    converting to STRING, the bigram similarity throwing on empty words.
+//    Where the original throws (NullPointerException, ClassCastException),
+//    the port throws std::runtime_error.
+//
+//  * java_compat = false (the default): those are corrected.  Concepts and
+//    fields are iterated in name order, so ties are broken by name and the
+//    result does not depend on hash values; sums are order-independent;
+//    field pairs are deduplicated per concept (concept, field, type); a right
+//    field that is a concept on the left but not on the right is not matched
+//    (instead of a ClassCastException); lists do not convert to STRING
+//    (LIST_a → LIST_b when a → b); empty words are skipped.
+//
+// In both modes, as designed: the alignment is directed, left to right (a
+// right field is classified -- concept or native -- as the left concept's
+// field of the same name); no repeated edges (an alignment between two things
+// is unique); the overflow ("bogus") edges of the right ontology lead
+// to the sink and those of the left one leave the source; a field referring to
+// its own concept gets no node of its own (the alignment is based on the
+// fields, and derived from there); WEEK has no list type; costs are scaled by
+// 100 when integral; a correspondence without field correspondences costs NaN
+// and is not listed.
 #pragma once
 
 #include <cstdint>
@@ -54,6 +72,8 @@ namespace onto {
 /// MinCostMaxFlow (Bellman-Ford with potentials, adjacency matrices), with Java int arithmetic.
 class MinCostMaxFlow {
 public:
+    /// `sorted_paths`: the mined paths iterated in order (corrected mode)
+    explicit MinCostMaxFlow(bool sorted_paths = false) : sorted_(sorted_paths) {}
     static constexpr std::int32_t INF = 2147483647 / 2 - 1;
     struct Result {
         double total_flow = 0, total_cost = 0;
@@ -65,6 +85,7 @@ public:
 
 private:
     bool search(int src, int sink);
+    bool sorted_ = false;
     int n_ = 0;
     std::vector<bool> found_;
     const std::vector<std::vector<std::int32_t>>* cap_ = nullptr;
@@ -114,6 +135,7 @@ private:
 struct Correspondence {
     const Concept* left;
     const Concept* right;
+    bool java_compat = false;
     double overall_cost = 0;
     /// left field ↦ (right field ↦ cost); the inner maps are shared by copies (as in Java)
     java::JMap<std::string, std::shared_ptr<java::JMap<std::string, double>>> map;
@@ -160,10 +182,14 @@ private:
 
 // --------------------------------------------------------------------------- the alignment
 
+struct AlignmentOptions {
+    bool java_compat = false;  ///< the original exactly (see the top of this file)
+};
+
 class OntologyAlignment {
 public:
     /// Throws std::invalid_argument if an ontology has cycles (UnformattedOntology).
-    OntologyAlignment(const Ontology& src, const Ontology& dst, Embedding& embedding);
+    OntologyAlignment(const Ontology& src, const Ontology& dst, Embedding& embedding, AlignmentOptions opt = {});
 
     /// run(doFieldRefine, doConceptCostEvaluateBeforeAssignment)
     Alignment run(bool field_refine = true, bool concept_cost_before_assignment = true);
@@ -188,9 +214,11 @@ private:
     void flooding();
     java::JMap<std::pair<std::string, std::string>, std::shared_ptr<Correspondence>> fieldwise(bool refine, bool before);
     std::string from_idx(int x) const;
+    std::vector<const Concept*> concepts_of(const Ontology& o) const;
 
     const Ontology& src_;
     const Ontology& dst_;
+    AlignmentOptions opt_;
     Coster coster_;
     bool flooded_ = false;
     int ai_ = 0;

@@ -62,15 +62,26 @@ NativeType as_list(NativeType t) {
     }
 }
 
-double is_subset_of(NativeType src, NativeType dst) {
-    if (src == dst) return 1.0;
-    // the conversion graph of NativeTypes, transitively closed (computed once)
-    static const std::vector<std::vector<bool>> closure = [] {
+namespace {
+
+bool is_list_type(NativeType t) {
+    switch (t) {
+        case NativeType::LIST_STRING: case NativeType::LIST_DOUBLE: case NativeType::LIST_INTEGER:
+        case NativeType::LIST_BOOLEAN: case NativeType::LIST_DATE: case NativeType::LIST_DAY:
+        case NativeType::LIST_MONTH: case NativeType::LIST_WEEK: case NativeType::LIST_YEAR:
+        case NativeType::LIST_CONCEPT: return true;
+        default: return false;
+    }
+}
+
+std::vector<std::vector<bool>> conversions(bool java_compat) {
         std::vector<std::vector<bool>> g(ntypes, std::vector<bool>(ntypes, false));
         auto edge = [&](NativeType a, NativeType b) { if (a != b) g[ix(a)][ix(b)] = true; };
         for (NativeType x : all_types) {
             if (x != as_list(x)) edge(x, as_list(x));
-            if (x != NativeType::CONCEPT && x != NativeType::LIST_CONCEPT && x != NativeType::STRING) edge(x, NativeType::STRING);
+            if (x != NativeType::CONCEPT && x != NativeType::LIST_CONCEPT && x != NativeType::STRING &&
+                (java_compat || !is_list_type(x)))
+                edge(x, NativeType::STRING);
         }
         edge(NativeType::DAY, NativeType::DOUBLE);
         edge(NativeType::DAY, NativeType::DATE);
@@ -83,14 +94,26 @@ double is_subset_of(NativeType src, NativeType dst) {
         edge(NativeType::BOOLEAN, NativeType::DOUBLE);
         edge(NativeType::BOOLEAN, NativeType::INTEGER);
         edge(NativeType::INTEGER, NativeType::DOUBLE);
+        if (!java_compat)  // lists convert element-wise
+            for (NativeType a : all_types)
+                for (NativeType b : all_types)
+                    if (!is_list_type(a) && !is_list_type(b) && g[ix(a)][ix(b)] && as_list(a) != a && as_list(b) != b &&
+                        b != NativeType::CONCEPT)
+                        edge(as_list(a), as_list(b));
         for (std::size_t k = 0; k < ntypes; ++k)  // Warshall; no self loops (simple graph)
             for (std::size_t i = 0; i < ntypes; ++i)
                 if (g[i][k])
                     for (std::size_t j = 0; j < ntypes; ++j)
                         if (g[k][j] && i != j) g[i][j] = true;
         return g;
-    }();
-    return closure[ix(src)][ix(dst)] ? 1.1 : 2.0;
+}
+
+}  // namespace
+
+double is_subset_of(NativeType src, NativeType dst, bool java_compat) {
+    if (src == dst) return 1.0;
+    static const std::vector<std::vector<bool>> original = conversions(true), corrected = conversions(false);
+    return (java_compat ? original : corrected)[ix(src)][ix(dst)] ? 1.1 : 2.0;
 }
 
 // =========================================================================== concepts

@@ -1,6 +1,7 @@
 // formallogic -- tests of the ontology layer: Java semantics, schema, the
 // alignment (against outputs of the Java original), Numberbatch, services.
 // GNU GPL v3 or later (see COPYING).
+#include <algorithm>
 #include <cmath>
 #include <fstream>
 #include <iostream>
@@ -81,13 +82,13 @@ static void test_schema() {
     CHECK(is_subset_of(NativeType::INTEGER, NativeType::DOUBLE) == 1.1);
     CHECK(is_subset_of(NativeType::DOUBLE, NativeType::INTEGER) == 2.0);
     CHECK(is_subset_of(NativeType::BOOLEAN, NativeType::STRING) == 1.1);  // BOOLEAN → INTEGER → DOUBLE → STRING
-    CHECK(is_subset_of(NativeType::LIST_STRING, NativeType::STRING) == 1.1);  // sic
+    CHECK(is_subset_of(NativeType::LIST_STRING, NativeType::STRING, true) == 1.1);  // the original
     CHECK(as_list(NativeType::WEEK) == NativeType::WEEK);                    // sic
     CHECK(dice_bigram("France", "French") == 0.4);
     CHECK(dice_bigram("", "") == 1 && dice_bigram("a", "") == 0);
     bool threw = false;
     try {
-        dice_bigram("a  b", "ab");
+        dice_bigram("a  b", "ab", true);  // the original throws
     } catch (const std::invalid_argument&) {
         threw = true;
     }
@@ -163,14 +164,13 @@ static void test_rdf() {
 
 // --------------------------------------------------------------------------- the alignment, against the Java original
 
-static std::string run_all(const std::string& l, const std::string& r) {
+static std::string run_all(const Ontology& a, const Ontology& b, bool java_compat) {
     std::ostringstream os;
-    const Ontology a = Ontology::from_file(l), b = Ontology::from_file(r);
-    DiceDistance e;
+    DiceDistance e(java_compat);
     try {
         for (bool refine : {false, true})
             for (bool before : {false, true}) {
-                OntologyAlignment al(a, b, e);
+                OntologyAlignment al(a, b, e, {java_compat});
                 const auto res = al.run(refine, before);
                 os << "RUN refine=" << (refine ? "true" : "false") << " before=" << (before ? "true" : "false") << "\n";
                 for (const auto& line : res.lines()) os << line << "\n";
@@ -181,6 +181,10 @@ static std::string run_all(const std::string& l, const std::string& r) {
            << "\n";
     }
     return os.str();
+}
+
+static std::string run_all(const std::string& l, const std::string& r, bool java_compat = true) {
+    return run_all(Ontology::from_file(l), Ontology::from_file(r), java_compat);
 }
 
 static void test_against_java() {
@@ -203,12 +207,63 @@ static void test_against_java() {
     }
     CHECK(exceptions > 0);  // the original's exceptions are reproduced too
     // the flow network
-    DiceDistance e;
+    DiceDistance e(true);
     const Ontology a = Ontology::from_file(data("Facebook.txt")), b = Ontology::from_file(data("Twitter.txt"));
-    OntologyAlignment al(a, b, e);
+    OntologyAlignment al(a, b, e, {true});
     const std::string dot = al.dot();
     CHECK(dot.find("Facebook_User_Twitter_Account") != std::string::npos);
     CHECK(!al.field_matrix().rows().empty());
+}
+
+/// The corrected alignment (the default).
+static Ontology shuffled(const Ontology& o) {
+    auto decls = o.declarations();
+    std::reverse(decls.begin(), decls.end());
+    for (auto& d : decls) std::rotate(d.fields.begin(), d.fields.begin() + static_cast<std::ptrdiff_t>(d.fields.size() / 2), d.fields.end());
+    return Ontology::assemble(o.name(), decls);
+}
+
+static void test_corrected() {
+    // lists do not convert to STRING; they convert element-wise
+    CHECK(is_subset_of(NativeType::LIST_STRING, NativeType::STRING) == 2.0);
+    CHECK(is_subset_of(NativeType::LIST_STRING, NativeType::STRING, true) == 1.1);
+    CHECK(is_subset_of(NativeType::LIST_INTEGER, NativeType::LIST_DOUBLE) == 1.1);
+    CHECK(is_subset_of(NativeType::LIST_BOOLEAN, NativeType::LIST_DOUBLE) == 1.1);
+    CHECK(is_subset_of(NativeType::LIST_DOUBLE, NativeType::LIST_INTEGER) == 2.0);
+    CHECK(is_subset_of(NativeType::INTEGER, NativeType::LIST_DOUBLE) == 1.1);  // INTEGER → LIST_INTEGER → LIST_DOUBLE
+    // empty words are skipped
+    CHECK(dice_bigram("a  b", "ab") == dice_bigram("a b", "ab"));
+    CHECK(dice_bigram(" Twitter  Account", "Twitter Account") == 1.0);
+    // field pairs are deduplicated per concept: B.Name ↔ Y.Account gets its edge
+    const Ontology l = Ontology::parse(R"("L" { concept "A" { "Name": STRING } concept "B" { "Name": STRING } })");
+    const Ontology r = Ontology::parse(R"("R" { concept "X" { "Account": STRING } concept "Y" { "Account": STRING } })");
+    DiceDistance e;
+    OntologyAlignment fixed(l, r, e);
+    const std::string dot = fixed.dot();
+    for (const char* edge : {"L_A_Name -> R_X_Account", "L_A_Name -> R_Y_Account", "L_B_Name -> R_X_Account", "L_B_Name -> R_Y_Account"})
+        CHECK(dot.find(edge) != std::string::npos);
+    DiceDistance ej(true);
+    OntologyAlignment original(l, r, ej, {true});
+    const std::string dj = original.dot();
+    CHECK(dj.find("L_B_Name -> R_Y_Account") == std::string::npos);  // the original skips it
+    // no exception where the original throws (the right fields are classified in the right concept),
+    // and the result does not depend on the order of the declarations
+    int was_exception = 0;
+    for (int i = 0; i < 60; ++i) {
+        const std::string n = std::to_string(i);
+        const Ontology a = Ontology::from_file(data("rand_L" + n + ".txt")), b = Ontology::from_file(data("rand_R" + n + ".txt"));
+        const std::string out = run_all(a, b, false);
+        CHECK(out.find("EXCEPTION") == std::string::npos);
+        was_exception += slurp(data("rand_" + n + ".expected")).find("EXCEPTION") != std::string::npos;
+        const bool invariant = run_all(shuffled(a), shuffled(b), false) == out;
+        if (!invariant) std::cerr << "order-dependent: random pair " << i << "\n";
+        CHECK(invariant);
+    }
+    CHECK(was_exception > 0);
+    for (const char* p : {"Facebook", "Twitter", "Shop", "Store", "Geo", "Shapes"}) {
+        const Ontology a = Ontology::from_file(data(std::string(p) + ".txt"));
+        CHECK(run_all(shuffled(a), a, false) == run_all(a, a, false));
+    }
 }
 
 static void test_numberbatch() {
@@ -390,6 +445,7 @@ int main() {
     test_schema();
     test_rdf();
     test_against_java();
+    test_corrected();
     test_numberbatch();
     test_matrix();
     test_discovery();

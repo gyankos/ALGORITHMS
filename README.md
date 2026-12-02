@@ -44,7 +44,7 @@ cd build && ctest            # all tests (dataflow, HML, program graphs, Matita 
 ./build/contracts            # relational operators, Galois connections, interval contracts
 ./build/ambients             # components in ambients: races, locks, RPC, contracts, LTSs
 ./build/services             # microservices with ontologies: discovery by alignment, records
-./build/onto_align A.txt B.txt   # align two ontologies (barbara; --rdf for OWL/Turtle)
+./build/onto_align A.txt B.txt   # align two ontologies (barbara; --rdf for OWL/Turtle; --java: the original)
 ./build/finite_ccs           # COtt's finite CCS, its LTS and HML properties
 ./build/all_lib              # dataflow: the queries of all_lib.ma (faithful port)
 ./build/compare              # dataflow: faithful vs corrected analyses
@@ -412,22 +412,40 @@ works in four steps:
 4. For every left concept, keep its cheapest right concept. The concept's cost is the name
    distance, plus the mean field cost, plus the number of unmatched fields.
 
-The port reproduces the original exactly, quirks included:
+Two modes (`AlignmentOptions::java_compat`):
 
-* Java `HashMap` iteration orders, emulated with the JDK 21 rules measured on the JDK;
-* jgrapht's simple graph semantics;
-* Java `int` arithmetic and `DoubleStream` sums;
-* the original's exceptions.
+* **`java_compat = true`: the original, exactly.** This mode emulates:
+  * Java `HashMap` iteration orders, with the JDK 21 rules measured on the JDK;
+  * Java `int` arithmetic and `DoubleStream` sums;
+  * the original's exceptions.
 
-`tests/onto/data` holds outputs of the Java original, run on OpenJDK 21 (see
-`tests/onto/oracle`). The tests compare the port against all of them, line by line and
-cost by cost:
+  `tests/onto/data` holds outputs of the Java original, run on OpenJDK 21 (see
+  `tests/onto/oracle`). The tests compare this mode against all of them, line by line
+  and cost by cost:
+  * 8 hand-written pairs;
+  * 60 random pairs, some of which throw in the original (as they must here);
+  * the Numberbatch distances.
 
-* 8 hand-written pairs;
-* 60 random pairs, some of which throw in the original (as they must in the port);
-* the Numberbatch distances.
+  During the port, 400 random pairs were also checked against the oracle, with no difference.
+* **`java_compat = false`: corrected, the default.**
+  * Concepts and fields are iterated in name order. Ties are broken by name, and the result
+    does not depend on hash values or on the order of the declarations (tested).
+  * Sums do not depend on the order of their terms.
+  * Field pairs are deduplicated per concept.
+  * A right field that is a concept on the left but not on the right is not matched,
+    instead of throwing.
+  * Lists do not convert to `STRING`; they convert element-wise.
+  * The bigram similarity skips empty words instead of throwing.
 
-During the port, 400 random pairs were also checked against the oracle, with no difference.
+Both modes keep these behaviours, which are deliberate:
+
+* the alignment is directed, left to right;
+* edges are never repeated, because an alignment between two things is unique;
+* overflow paths go from the source and to the sink;
+* a field referring to its own concept has no node of its own, since the alignment is
+  built from the fields;
+* `WEEK` has no list type;
+* a correspondence without field correspondences costs NaN, and is not listed.
 
 **Ontologies and similarities**:
 

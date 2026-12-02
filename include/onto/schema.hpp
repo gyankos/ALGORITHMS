@@ -41,7 +41,11 @@ std::optional<NativeType> native_type(const std::string& name);
 /// NativeTypes.asList() -- faithfully, WEEK.asList() is WEEK.
 NativeType as_list(NativeType t);
 /// NativeTypes.isSubsetOf: 1.0 if equal, 1.1 if src converts to dst (transitively), else 2.
-double is_subset_of(NativeType src, NativeType dst);
+/// The conversions: a type to its list; BOOLEAN → INTEGER → DOUBLE; DAY, WEEK,
+/// MONTH, YEAR → DATE and DOUBLE; every native type → STRING.  With
+/// `java_compat` (the original), list types convert to STRING as well; without
+/// (corrected), they do not, and LIST_a → LIST_b whenever a → b.
+double is_subset_of(NativeType src, NativeType dst, bool java_compat = false);
 
 class Concept;
 class Ontology;

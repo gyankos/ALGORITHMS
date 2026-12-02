@@ -34,13 +34,19 @@ public:
     virtual double normalised_distance(const std::string& left, const std::string& right) = 0;
 };
 
-/// LowConfidenceRank.sim.  Throws std::invalid_argument where the original
-/// throws (an empty word between two whitespace characters).
-double dice_bigram(const std::string& a, const std::string& b);
+/// LowConfidenceRank.sim.  Words are separated by whitespace; with
+/// `java_compat`, an empty word (two whitespace characters in a row, or a
+/// leading one) throws std::invalid_argument where the original throws;
+/// otherwise empty words are skipped.
+double dice_bigram(const std::string& a, const std::string& b, bool java_compat = false);
 
 class DiceDistance : public Embedding {
 public:
-    double normalised_distance(const std::string& l, const std::string& r) override { return 1.0 - dice_bigram(l, r); }
+    explicit DiceDistance(bool java_compat = false) : compat_(java_compat) {}
+    double normalised_distance(const std::string& l, const std::string& r) override { return 1.0 - dice_bigram(l, r, compat_); }
+
+private:
+    bool compat_;
 };
 
 /// EmbeddingFactory.kernel / kernel_n, with Java's arithmetic: each product is
@@ -72,7 +78,8 @@ private:
 /// Coster.
 class Coster {
 public:
-    explicit Coster(Embedding& e) : e_(&e) {}
+    explicit Coster(Embedding& e, bool java_compat = false) : e_(&e), compat_(java_compat) {}
+    bool java_compat() const noexcept { return compat_; }
     /// 0 if the names are equal, else the embedding's distance
     double weight(const std::string& src, const std::string& dst) const;
     /// weight × is_subset_of(srcType, dstType)
@@ -83,6 +90,7 @@ public:
 
 private:
     Embedding* e_;
+    bool compat_;
 };
 
 }  // namespace onto
