@@ -49,7 +49,10 @@ struct LTS {
 
 
 
-    const StringSet& getstring( const strings& v) const;
+    /// The labels of the LTS a modality ranges over (an activity: the labels with its property).
+    StringSet getstring( const strings& v) const;
+    /// Whether the label a is in the range of v.
+    bool in_range(const strings& v, const std::string& a) const;
     ResultSet bdsem2(const std::string& a, const ResultSet &sS, bool isAllOf = true) const;
     ResultSet boxsem2(const std::string& a, const ResultSet &sS) const;
     ResultSet diasem2(const std::string& a, const ResultSet &sS) const;

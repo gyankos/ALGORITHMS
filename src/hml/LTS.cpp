@@ -24,6 +24,7 @@
 //
 
 #include "hml/LTS.h"
+#include <unordered_map>
 
 LTS::LTS(const std::unordered_set<size_t> &q, const std::unordered_set<std::string> &a,
          const std::unordered_set<Rel> &r) : Q(q.begin(), q.end()), A(a), R(r) {}
@@ -41,12 +42,44 @@ LTS::LTS(const std::unordered_set<Rel> &r) : R{r} {
     }
 }
 
-const StringSet &LTS::getstring(const strings &v) const {
+StringSet LTS::getstring(const strings &v) const {
     if (std::holds_alternative<bool>(v))
         return A;
-    else
-        return std::get<StringSet>(v);
+    if (std::holds_alternative<Activity>(v)) {
+        StringSet out;
+        for (const auto& a : A)
+            if (std::get<Activity>(v)(a)) out.insert(a);
+        return out;
+    }
+    return std::get<StringSet>(v);
 }
+
+bool LTS::in_range(const strings &v, const std::string &a) const {
+    if (std::holds_alternative<bool>(v)) return A.contains(a);
+    if (std::holds_alternative<Activity>(v)) return std::get<Activity>(v)(a);
+    return std::get<StringSet>(v).contains(a);
+}
+
+Activity::Activity(std::string n, std::function<bool(const std::string&)> test) : name(std::move(n)) {
+    auto memo = std::make_shared<std::unordered_map<std::string, bool>>();
+    holds = [memo, test = std::move(test)](const std::string& a) {
+        auto it = memo->find(a);
+        if (it == memo->end()) it = memo->emplace(a, test(a)).first;
+        return it->second;
+    };
+}
+
+Activity Activity::any_of(const std::vector<Activity>& as) {
+    std::string n;
+    for (const auto& a : as) n += (n.empty() ? "" : ", ") + a.name;
+    return Activity(n, [as](const std::string& l) {
+        for (const auto& a : as)
+            if (a(l)) return true;
+        return false;
+    });
+}
+
+Activity Activity::named(const std::string& a) { return Activity(a, [a](const std::string& l) { return l == a; }); }
 
 ResultSet LTS::bdsem2(const std::string &a, const ResultSet &sS, bool isAllOf) const {
     // [a]S: the states whose a-successors are all in S (vacuously, those

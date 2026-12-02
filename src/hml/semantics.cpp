@@ -49,38 +49,27 @@ ResultSet semantics(const hml_formula& s,
             v1.insert(v2.begin(), v2.end());
             return v1;
         }
-        case hml_LDiam: {
-            bool isFirst = true;
-            auto QS = qar.getstring(s.args_l);
-            if (QS.empty()) return {};
-            ResultSet v1;
-            for (const std::string& c : QS) {
-                if (isFirst) {
-                    v1 = semantics(hml_formula::DIAM(c, s.args.at(0)), qar, repo, i, qset);
-                    isFirst = false;
-                } else {
-                    auto v2 = semantics(hml_formula::DIAM(c, s.args.at(0)), qar, repo, i, qset);
-                    v1.insert(v2.begin(), v2.end());
-                }
-            }
-            return v1;
-        }
+        case hml_LDiam:
         case hml_LBox: {
-            bool isFirst = true;
-            auto QS = qar.getstring(s.args_l);
-            if (QS.empty()) return qar.Q;
+            // ∪ over the actions in range of <c>F, ∩ of [c]F (Q if none);
+            // F does not depend on c: its semantics is computed once
+            const bool box = s.casusu == hml_LBox;
+            const auto QS = qar.getstring(s.args_l);
+            if (QS.empty()) return box ? qar.Q : ResultSet{};
+            const auto v = semantics(s.args.at(0), qar, repo, i, qset);
             ResultSet v1;
+            bool isFirst = true;
             for (const std::string& c : QS) {
+                auto v2 = box ? qar.boxsem2(c, v) : qar.diasem2(c, v);
                 if (isFirst) {
-                    v1 = semantics(hml_formula::BOX(c, s.args.at(0)), qar, repo, i, qset);
+                    v1 = std::move(v2);
                     isFirst = false;
-                } else {
+                } else if (box) {
                     ResultSet tmp;
-                    auto v2 = semantics(hml_formula::BOX(c, s.args.at(0)), qar, repo, i, qset);
-                    std::set_intersection(v1.begin(), v1.end(),
-                                          v2.begin(), v2.end(),
-                                          std::inserter(tmp, tmp.begin()));
+                    std::set_intersection(v1.begin(), v1.end(), v2.begin(), v2.end(), std::inserter(tmp, tmp.begin()));
                     std::swap(tmp, v1);
+                } else {
+                    v1.insert(v2.begin(), v2.end());
                 }
             }
             return v1;
@@ -154,10 +143,7 @@ struct Local {
     // the transitions by source
     const std::unordered_map<size_t, std::vector<std::pair<const std::string*, size_t>>>& out;
 
-    bool member(const strings& acts, const std::string& a) const {
-        if (std::holds_alternative<bool>(acts)) return qar.A.contains(a);
-        return std::get<StringSet>(acts).contains(a);
-    }
+    bool member(const strings& acts, const std::string& a) const { return qar.in_range(acts, a); }
 
     /// Whether state q satisfies s (pointwise, as semantics(s, …) ∋ q).
     bool eval(const hml_formula& s, size_t q) const {
@@ -174,8 +160,6 @@ struct Local {
                 if (!qar.Q.contains(q)) return false;
                 const bool box = s.casusu == hml_Box || s.casusu == hml_LBox;
                 const bool list = s.casusu == hml_LDiam || s.casusu == hml_LBox;
-                // as in semantics(): a list modality over no action is ff (diamond) or Q (box)
-                if (list && qar.getstring(s.args_l).empty()) return box;
                 auto it = out.find(q);
                 if (it == out.end()) return box;
                 for (const auto& [a, d] : it->second) {

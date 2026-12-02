@@ -583,10 +583,21 @@ evaluated by the HML library (`include/hml`) as a system of HML equations:
 The equations are solved by `solve_system_local`, a worklist solver added to the library.
 It gives the same fixpoints as the Kleene iteration of `solve_system`, and `hml_tests`
 checks this on 400 random systems. It re-evaluates a state only when a successor changed,
-so a deep LTS no longer costs its depth times its states. Before solving, the LTS is
-relabelled for each formula by which of the formula's action sets each transition belongs
-to. The formula cannot distinguish transitions within one class, so this leaves its
-meaning unchanged. An action
+so a deep LTS no longer costs its depth times its states.
+
+The library's modalities range over **activities** as well as over sets of action names. An
+`Activity` (`hml/basic.h`) is the set of actions that have some property: a named test on
+labels, compared by name, with each label tested once. Each action of the language becomes
+one:
+
+* `event "e"`;
+* `call S` or `call S.f`;
+* `return S` or `return S.f`;
+* `link A -> B`;
+* `action "text"`.
+
+A list `<a, b> φ` is `Activity::any_of`. So `<call Learning.learn> tt` is evaluated on the
+LTS as it is, with no list of labels to enumerate. An action
 set is `-` (any action) or a list of the following:
 
 * `event "u.done"`;

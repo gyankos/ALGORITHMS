@@ -116,6 +116,25 @@ void test_systems() {
     expect("pos(livelock) on mlts1", solve_system({livelocknow_t, pos(1, F::REC(0))}, mlts1)[1], {0, 1, 2});
 }
 
+// Activities: modalities over the actions with a property, not a list of names.
+void test_activities() {
+    // 0 --call:S.f--> 1 --ret:S.f--> 2 --call:T.g--> 3
+    const LTS lts({Rel(0, "call:S.f", 1), Rel(1, "ret:S.f", 2), Rel(2, "call:T.g", 3)});
+    const Activity calls("any call", [](const std::string& l) { return l.rfind("call:", 0) == 0; });
+    const Activity of_s("anything of S", [](const std::string& l) { return l.find(":S.") != std::string::npos; });
+    expect("<any call>tt", sem(lts, F::LDIAM(calls, tt)), {0, 2});
+    expect("[any call]ff", sem(lts, F::LBOX(calls, ff)), {1, 3});
+    expect("<anything of S><any call>tt", sem(lts, F::LDIAM(of_s, F::LDIAM(calls, tt))), {1});
+    expect("<anything of S, any call>tt", sem(lts, F::LDIAM(Activity::any_of({of_s, calls}), tt)), {0, 1, 2});
+    expect("<call:S.f>tt as a named activity", sem(lts, F::LDIAM(Activity::named("call:S.f"), tt)), {0});
+    // eventually a call of T, from everywhere
+    const std::vector<System> ev{even(0, F::LDIAM(Activity("call of T", [](const std::string& l) { return l == "call:T.g"; }), tt))};
+    expect("even(<call of T>tt)", solve_system(ev, lts)[0], {0, 1, 2});
+    expect_true("local = Kleene with activities", solve_system_local(ev, lts) == solve_system(ev, lts));
+    // the same activity, by name
+    expect_true("activities compare by name", F::LDIAM(calls, tt) == F::LDIAM(Activity("any call", nullptr), tt));
+}
+
 // solve_system_local: the same solutions as solve_system, on the systems above
 // and on random LTSs and systems.
 void test_local_solver() {
@@ -131,7 +150,7 @@ void test_local_solver() {
     auto rnd = [&](unsigned m) { seed = seed * 1103515245u + 12345u; return (seed >> 8) % m; };
     const char* labels[] = {"a", "b", "c"};
     std::function<F(size_t, int)> formula = [&](size_t vars, int depth) -> F {
-        switch (depth <= 0 ? rnd(3) : rnd(10)) {
+        switch (depth <= 0 ? rnd(3) : rnd(11)) {
             case 0: return tt;
             case 1: return ff;
             case 2: return vars ? F::REC(rnd(static_cast<unsigned>(vars))) : tt;
@@ -141,6 +160,11 @@ void test_local_solver() {
             case 6: return F::BOX(labels[rnd(3)], formula(vars, depth - 1));
             case 7: return F::LDIAM(rnd(2) ? strings(Act(true)) : strings(StringSet{labels[rnd(3)], labels[rnd(3)]}), formula(vars, depth - 1));
             case 8: return F::LBOX(rnd(2) ? strings(Act(true)) : strings(StringSet{labels[rnd(3)]}), formula(vars, depth - 1));
+            case 9: {
+                const std::string x = labels[rnd(3)];
+                const strings not_x = Activity("not " + x, [x](const std::string& l) { return l != x; });
+                return rnd(2) ? F::LDIAM(not_x, formula(vars, depth - 1)) : F::LBOX(not_x, formula(vars, depth - 1));
+            }
             default: return vars ? F::DIAM(labels[rnd(3)], F::REC(vars - 1)) : tt;
         }
     };
@@ -173,6 +197,7 @@ int main() {
     test_formula_equality();
     test_rel_printing();
     test_systems();
+    test_activities();
     test_local_solver();
     std::cout << checks - failures << '/' << checks << " HML checks passed\n";
     return failures == 0 ? 0 : 1;

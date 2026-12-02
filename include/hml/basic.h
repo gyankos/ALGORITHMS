@@ -32,12 +32,39 @@
 #include <unordered_set>
 #include <set>
 
+#include <functional>
+#include <memory>
+#include <vector>
+
 using Act = bool;
 using StringSet = std::unordered_set<std::string>;
 using ResultSet = std::set<size_t>;
-using strings = std::variant<StringSet, Act>;
 
-#include <functional>
+/// An activity: the set of the actions with some property -- not a list of
+/// action names, but whatever the actions are recognised by: "an event e",
+/// "a call of S.f", "any call to the service S", "a call from A to B", "an
+/// action mentioning abort", … .  The modalities <activity>F and [activity]F
+/// range over the transitions whose label has the property.  Two activities
+/// are the same when they have the same name.
+struct Activity {
+    std::string name;
+    std::function<bool(const std::string&)> holds;
+
+    Activity() = default;
+    /// The test is remembered per label (a label is tested once).
+    Activity(std::string name, std::function<bool(const std::string&)> test);
+    bool operator()(const std::string& label) const { return holds(label); }
+    bool operator==(const Activity& rhs) const { return name == rhs.name; }
+
+    /// The actions in any of the activities ("a, b, …").
+    static Activity any_of(const std::vector<Activity>& as);
+    /// The action named a (as a plain string label).
+    static Activity named(const std::string& a);
+};
+
+/// The actions a modality ranges over: a set of names, all of them (Act), or
+/// an activity.
+using strings = std::variant<StringSet, Act, Activity>;
 
 template <typename S> std::pair<size_t,S> approxim(const S& s, std::function<S(S)>& f, const size_t i) {
     auto tmp = f(s);
