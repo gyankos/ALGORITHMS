@@ -37,6 +37,7 @@ LTS::LTS(const std::unordered_set<Rel> &r) : R{r} {
         Q.insert(ref.dst);
         bdsemIndex[cp].insert(ref.dst);
         A.insert(ref.label);
+        byLabel[ref.label].emplace_back(ref.src, ref.dst);
     }
 }
 
@@ -48,20 +49,19 @@ const StringSet &LTS::getstring(const strings &v) const {
 }
 
 ResultSet LTS::bdsem2(const std::string &a, const ResultSet &sS, bool isAllOf) const {
-    static std::set<size_t> tmp;
-    std::pair<size_t, std::string> cp;
-    cp.second = a;
-    std::set<size_t> result;
-
-    std::copy_if(Q.begin(), Q.end(), std::inserter(result, result.end()), [this, &cp, &sS, isAllOf](const size_t & p){
-        cp.first = p;
-        const ResultSet* ptr;
-        auto rSel = bdsemIndex.find(cp);
-        ptr = (rSel == bdsemIndex.end()) ? &tmp : &rSel->second;
-        return isAllOf ? std::all_of(ptr->begin(), ptr->end(), [&sS](const size_t& z) { return sS.contains(z); }) :
-               std::any_of(ptr->begin(), ptr->end(), [&sS](const size_t& z) { return sS.contains(z); });
-    });
-
+    // [a]S: the states whose a-successors are all in S (vacuously, those
+    // without any); <a>S: the states with an a-successor in S.  Only the
+    // a-transitions are visited (byLabel), not every state.
+    ResultSet result;
+    if (isAllOf) result = Q;
+    auto it = byLabel.find(a);
+    if (it == byLabel.end()) return result;
+    for (const auto& [src, dst] : it->second) {
+        if (!Q.contains(src)) continue;
+        const bool in = sS.contains(dst);
+        if (isAllOf && !in) result.erase(src);
+        if (!isAllOf && in) result.insert(src);
+    }
     return result;
 }
 

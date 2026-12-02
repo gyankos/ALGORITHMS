@@ -27,6 +27,8 @@
 #include <hml/basic.h>
 #include <hml/Rel.h>
 #include <map>
+#include <unordered_map>
+#include <vector>
 #include <iostream>
 
 #ifndef HML_LTS_H
@@ -37,6 +39,8 @@ struct LTS {
     StringSet A;
     std::unordered_set<Rel> R;
     std::map<std::pair<size_t, std::string>, ResultSet> bdsemIndex;
+    /// label ↦ its transitions (src, dst): the modalities visit only these
+    std::unordered_map<std::string, std::vector<std::pair<size_t, size_t>>> byLabel;
 
     LTS(const std::unordered_set<size_t> &q,
         const std::unordered_set<std::string> &a,

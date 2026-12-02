@@ -572,7 +572,21 @@ They also have the three path modalities of HML with recursion:
 * `possibly φ`, which is μX. φ ∨ <->X;
 * `eventually φ`, which is μX. φ ∨ (<->tt ∧ [-]X).
 
-These modalities nest, for example `always [call S.f] eventually <call T.g> tt`. An action
+These modalities nest, for example `always [call S.f] eventually <call T.g> tt`. A formula is
+evaluated by the HML library (`include/hml`) as a system of HML equations:
+
+* each modality becomes one of the library's patterns (`inv`, `pos` or `even` from
+  `hml/system.h`);
+* inner modalities come first, so an equation refers to earlier ones by their variables;
+* the formula itself is the last equation.
+
+The equations are solved by `solve_system_local`, a worklist solver added to the library.
+It gives the same fixpoints as the Kleene iteration of `solve_system`, and `hml_tests`
+checks this on 400 random systems. It re-evaluates a state only when a successor changed,
+so a deep LTS no longer costs its depth times its states. Before solving, the LTS is
+relabelled for each formula by which of the formula's action sets each transition belongs
+to. The formula cannot distinguish transitions within one class, so this leaves its
+meaning unchanged. An action
 set is `-` (any action) or a list of the following:
 
 * `event "u.done"`;

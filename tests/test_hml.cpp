@@ -4,6 +4,8 @@
 #include <iostream>
 #include <sstream>
 #include <string>
+#include <functional>
+#include <hml/semantics.h>
 
 #include <hml/hml.h>
 
@@ -114,6 +116,56 @@ void test_systems() {
     expect("pos(livelock) on mlts1", solve_system({livelocknow_t, pos(1, F::REC(0))}, mlts1)[1], {0, 1, 2});
 }
 
+// solve_system_local: the same solutions as solve_system, on the systems above
+// and on random LTSs and systems.
+void test_local_solver() {
+    const LTS mlts1({Rel(0, "t", 1), Rel(1, "t", 0), Rel(2, "a", 1), Rel(2, "a", 3)});
+    const LTS mltsg({Rel(0, "a", 1), Rel(1, "t", 1), Rel(1, "t", 2), Rel(2, "t", 3)});
+    const std::vector<std::vector<System>> fixed = {
+        {pos(0, F::DIAM("b", tt))}, {inv(0, F::LDIAM(Act(true), tt))}, {even(0, F::LBOX(Act(true), ff))},
+        {safe(0, tt)}, {{Sol_MAX, F::DIAM("t", F::REC(0))}, pos(1, F::REC(0))}, {{Sol_MIN, F::BOX("t", F::REC(0))}}};
+    for (const auto& sys : fixed)
+        for (const LTS* l : {&mlts1, &mltsg}) expect_true("local = Kleene (fixed)", solve_system_local(sys, *l) == solve_system(sys, *l));
+
+    unsigned seed = 12345;
+    auto rnd = [&](unsigned m) { seed = seed * 1103515245u + 12345u; return (seed >> 8) % m; };
+    const char* labels[] = {"a", "b", "c"};
+    std::function<F(size_t, int)> formula = [&](size_t vars, int depth) -> F {
+        switch (depth <= 0 ? rnd(3) : rnd(10)) {
+            case 0: return tt;
+            case 1: return ff;
+            case 2: return vars ? F::REC(rnd(static_cast<unsigned>(vars))) : tt;
+            case 3: return F::AND(formula(vars, depth - 1), formula(vars, depth - 1));
+            case 4: return F::OR(formula(vars, depth - 1), formula(vars, depth - 1));
+            case 5: return F::DIAM(labels[rnd(3)], formula(vars, depth - 1));
+            case 6: return F::BOX(labels[rnd(3)], formula(vars, depth - 1));
+            case 7: return F::LDIAM(rnd(2) ? strings(Act(true)) : strings(StringSet{labels[rnd(3)], labels[rnd(3)]}), formula(vars, depth - 1));
+            case 8: return F::LBOX(rnd(2) ? strings(Act(true)) : strings(StringSet{labels[rnd(3)]}), formula(vars, depth - 1));
+            default: return vars ? F::DIAM(labels[rnd(3)], F::REC(vars - 1)) : tt;
+        }
+    };
+    int agree = 0;
+    for (int t = 0; t < 400; ++t) {
+        std::unordered_set<Rel> rels;
+        const unsigned n = 2 + rnd(10);
+        for (unsigned k = rnd(3 * n); k-- > 0;) rels.insert(Rel(rnd(n), labels[rnd(3)], rnd(n)));
+        if (rels.empty()) rels.insert(Rel(0, "a", 1));
+        const LTS l(rels);
+        std::vector<System> sys;
+        for (size_t i = 0, m = 1 + rnd(3); i < m; ++i) {
+            const F f = formula(i + 1, 3);  // may use the variables 0 … i (its own: i)
+            switch (rnd(5)) {
+                case 0: sys.push_back(inv(i, formula(i, 2))); break;
+                case 1: sys.push_back(pos(i, formula(i, 2))); break;
+                case 2: sys.push_back(even(i, formula(i, 2))); break;
+                default: sys.push_back({rnd(2) ? Sol_MIN : Sol_MAX, f});
+            }
+        }
+        agree += solve_system_local(sys, l) == solve_system(sys, l);
+    }
+    expect_true("local = Kleene on 400 random systems", agree == 400);
+}
+
 }  // namespace
 
 int main() {
@@ -121,6 +173,7 @@ int main() {
     test_formula_equality();
     test_rel_printing();
     test_systems();
+    test_local_solver();
     std::cout << checks - failures << '/' << checks << " HML checks passed\n";
     return failures == 0 ? 0 : 1;
 }

@@ -137,3 +137,121 @@ std::vector<ResultSet> solve_system(const std::vector<System> &next, const LTS &
     }
     return prev;
 }
+
+// ---------------------------------------------------------------- the local solver
+
+#include <deque>
+#include <unordered_map>
+#include <vector>
+
+namespace {
+
+struct Local {
+    const LTS& qar;
+    const std::vector<ResultSet>& repo;  // the solved equations 0 … i-1
+    size_t i;                            // the equation being solved
+    const std::vector<char>& x;          // its current approximation, by state
+    // the transitions by source
+    const std::unordered_map<size_t, std::vector<std::pair<const std::string*, size_t>>>& out;
+
+    bool member(const strings& acts, const std::string& a) const {
+        if (std::holds_alternative<bool>(acts)) return qar.A.contains(a);
+        return std::get<StringSet>(acts).contains(a);
+    }
+
+    /// Whether state q satisfies s (pointwise, as semantics(s, …) ∋ q).
+    bool eval(const hml_formula& s, size_t q) const {
+        switch (s.casusu) {
+            case hml_True: return qar.Q.contains(q);
+            case hml_False: return false;
+            case hml_And: return eval(s.args.at(0), q) && eval(s.args.at(1), q);
+            case hml_Or: return eval(s.args.at(0), q) || eval(s.args.at(1), q);
+            case hml_Rec: return s.i < i ? repo.at(s.i).contains(q) : static_cast<bool>(x[q]);
+            case hml_Diam:
+            case hml_Box:
+            case hml_LDiam:
+            case hml_LBox: {
+                if (!qar.Q.contains(q)) return false;
+                const bool box = s.casusu == hml_Box || s.casusu == hml_LBox;
+                const bool list = s.casusu == hml_LDiam || s.casusu == hml_LBox;
+                // as in semantics(): a list modality over no action is ff (diamond) or Q (box)
+                if (list && qar.getstring(s.args_l).empty()) return box;
+                auto it = out.find(q);
+                if (it == out.end()) return box;
+                for (const auto& [a, d] : it->second) {
+                    if (list ? !member(s.args_l, *a) : *a != s.arg) continue;
+                    const bool v = eval(s.args.at(0), d);
+                    if (box && !v) return false;
+                    if (!box && v) return true;
+                }
+                return box;
+            }
+        }
+        return false;
+    }
+};
+
+/// The modal depth of the occurrences of the variable i (or later) in s; -1 if none.
+int rec_depth(const hml_formula& s, size_t i) {
+    if (s.casusu == hml_Rec) return s.i >= i ? 0 : -1;
+    int d = -1;
+    for (const auto& k : s.args) d = std::max(d, rec_depth(k, i));
+    const bool modal = s.casusu == hml_Diam || s.casusu == hml_Box || s.casusu == hml_LDiam || s.casusu == hml_LBox;
+    return d >= 0 && modal ? d + 1 : d;
+}
+
+}  // namespace
+
+std::vector<ResultSet> solve_system_local(const std::vector<System>& next, const LTS& qar) {
+    std::unordered_map<size_t, std::vector<std::pair<const std::string*, size_t>>> out;
+    std::unordered_map<size_t, std::vector<size_t>> in;
+    for (const Rel& r : qar.R) {
+        out[r.src].emplace_back(&r.label, r.dst);
+        in[r.dst].push_back(r.src);
+    }
+    size_t n = 0;
+    for (size_t q : qar.Q) n = std::max(n, q + 1);
+    for (const Rel& r : qar.R) n = std::max(n, std::max(r.src, r.dst) + 1);
+
+    std::vector<ResultSet> repo;
+    for (size_t i = 0; i < next.size(); ++i) {
+        const bool min = next[i].first == Sol_MIN;
+        const hml_formula& body = next[i].second;
+        std::vector<char> x(n, 0);
+        if (!min)
+            for (size_t q : qar.Q) x[q] = 1;
+        const Local L{qar, repo, i, x, out};
+        const int depth = rec_depth(body, i);
+        std::deque<size_t> work(qar.Q.begin(), qar.Q.end());
+        std::vector<char> queued(n, 0);
+        for (size_t q : qar.Q) queued[q] = 1;
+        while (!work.empty()) {
+            const size_t q = work.front();
+            work.pop_front();
+            queued[q] = 0;
+            const bool v = L.eval(body, q);
+            if (v == static_cast<bool>(x[q])) continue;
+            x[q] = v;
+            if (depth < 0) continue;  // the body does not depend on the variable
+            // the states whose value may depend on q: within `depth` backward steps (q itself at depth 0)
+            std::vector<size_t> frontier{q};
+            for (int d = 0; d <= depth; ++d) {
+                std::vector<size_t> prev;
+                for (size_t p : frontier) {
+                    if (qar.Q.contains(p) && !queued[p]) {
+                        queued[p] = 1;
+                        work.push_back(p);
+                    }
+                    if (d < depth)
+                        if (auto it = in.find(p); it != in.end()) prev.insert(prev.end(), it->second.begin(), it->second.end());
+                }
+                frontier = std::move(prev);
+            }
+        }
+        ResultSet sol;
+        for (size_t q : qar.Q)
+            if (x[q]) sol.insert(q);
+        repo.push_back(std::move(sol));
+    }
+    return repo;
+}

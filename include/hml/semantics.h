@@ -49,4 +49,13 @@ ResultSet semantics(const hml_formula& s,
 
 std::vector<ResultSet> solve_system(const std::vector<System>& next, const LTS& qar, size_t i = 0);
 
+/// The same solution as solve_system, by chaotic iteration with a worklist:
+/// equation i starts from ∅ (min) or Q (max) and its body is re-evaluated at
+/// a state only when the variable changed within the modal depth of its
+/// occurrences -- instead of re-evaluating the whole body on every state at
+/// every Kleene step.  As the bodies are monotone, the fixpoints are the
+/// same; the work is proportional to the changes, not to the number of
+/// iterations times the states.  For long runs (a deep LTS) this matters.
+std::vector<ResultSet> solve_system_local(const std::vector<System>& next, const LTS& qar);
+
 #endif //HML_SEMANTICS_H

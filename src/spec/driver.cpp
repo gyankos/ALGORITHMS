@@ -32,6 +32,9 @@
 
 #include "ambient/data.hpp"
 #include "ambient/process.hpp"
+#include "hml/LTS.h"
+#include "hml/semantics.h"
+#include "hml/system.h"
 #include "mdf/safe_math.hpp"
 #include "onto/services.hpp"
 #include "onto/similarity.hpp"
@@ -440,68 +443,97 @@ bool matches(const Hml& h, const std::string& label) {
     return false;
 }
 
-/// AF good: every maximal run from q reaches a state in `good` (least fixpoint).
-std::vector<bool> eventually(const Graph& g, std::vector<bool> good) {
-    for (bool changed = true; changed;) {
-        changed = false;
-        for (std::size_t q = 0; q < g.succ.size(); ++q) {
-            if (good[q] || g.succ[q].empty()) continue;
-            bool all = true;
-            for (const auto& [l, d] : g.succ[q]) all = all && good[d];
-            if (all) changed = good[q] = true;
-        }
-    }
-    return good;
+// ---------------------------------------------------------------- HML, by the hml library
+//
+// A formula is turned into a system of HML equations (hml/system.h): each path
+// modality becomes the equation of the hml library's pattern -- always φ is
+// inv (max X. φ ∧ [-]X), possibly φ is pos (min X. φ ∨ <->X), eventually φ is
+// even (min X. φ ∨ (<->tt ∧ [-]X)) --, inner modalities first, so that an
+// equation refers to the earlier ones by their variables; the formula itself
+// is the last equation.  The library solves the equations in order
+// (solve_system_local: the same fixpoints as solve_system, by a worklist).
+//
+// The labels of the LTS are many (they carry the stores' updates), and an
+// action set of the specification is a predicate on them.  The LTS given to
+// the library is therefore relabelled, per formula, by which of the formula's
+// action sets each transition belongs to: the formula cannot tell apart two
+// transitions in the same class, so its semantics is unchanged, and the
+// library's modalities range over a handful of labels.
+
+void collect(const Hml& h, std::vector<const Hml*>& out) {
+    if ((h.kind == Hml::Kind::diamond || h.kind == Hml::Kind::box) && !h.any) out.push_back(&h);
+    for (const auto& k : h.kids) collect(k, out);
 }
 
-/// The states satisfying h.
-std::vector<bool> sat(const Graph& g, const Hml& h) {
-    const std::size_t n = g.succ.size();
+struct Relabelled {
+    LTS lts;
+    std::map<const Hml*, StringSet> acts;  ///< the classes of each modality's action set
+};
+
+Relabelled relabel(const Graph& g, const Hml& f) {
+    std::vector<const Hml*> mods;
+    collect(f, mods);
+    std::unordered_set<Rel> rels;
+    std::map<std::string, std::string> cls;  // label ↦ class
+    std::map<const Hml*, StringSet> acts;
+    for (const auto* m : mods) acts[m];
+    for (std::size_t q = 0; q < g.succ.size(); ++q)
+        for (const auto& [l, d] : g.succ[q]) {
+            auto it = cls.find(l);
+            if (it == cls.end()) {
+                std::string c = "c";
+                for (const auto* m : mods) c += matches(*m, l) ? '1' : '0';
+                it = cls.emplace(l, c).first;
+                for (std::size_t k = 0; k < mods.size(); ++k)
+                    if (c[k + 1] == '1') acts[mods[k]].insert(c);
+            }
+            rels.insert(Rel(q, it->second, d));
+        }
+    Relabelled r{LTS(rels), std::move(acts)};
+    for (std::size_t q = 0; q < g.succ.size(); ++q) r.lts.Q.insert(q);  // isolated states too
+    return r;
+}
+
+hml_formula translate(const Hml& h, const Relabelled& r, std::vector<System>& eqs) {
     switch (h.kind) {
-        case Hml::Kind::tt: return std::vector<bool>(n, true);
-        case Hml::Kind::ff: return std::vector<bool>(n, false);
+        case Hml::Kind::tt: return hml_formula{};
+        case Hml::Kind::ff: return hml_formula::FALSEHOOD();
         case Hml::Kind::diamond:
         case Hml::Kind::box: {
-            const auto k = sat(g, h.kids[0]);
-            std::vector<bool> out(n, h.kind == Hml::Kind::box);
-            for (std::size_t q = 0; q < n; ++q)
-                for (const auto& [l, d] : g.succ[q])
-                    if (matches(h, l)) {
-                        if (h.kind == Hml::Kind::diamond && k[d]) out[q] = true;
-                        if (h.kind == Hml::Kind::box && !k[d]) out[q] = false;
-                    }
-            return out;
+            const strings acts = h.any ? strings(Act(true)) : strings(r.acts.at(&h));
+            const hml_formula k = translate(h.kids[0], r, eqs);
+            return h.kind == Hml::Kind::diamond ? hml_formula::LDIAM(acts, k) : hml_formula::LBOX(acts, k);
         }
         case Hml::Kind::conjunction:
         case Hml::Kind::disjunction: {
-            std::vector<bool> out(n, h.kind == Hml::Kind::conjunction);
-            for (const auto& k : h.kids) {
-                const auto v = sat(g, k);
-                for (std::size_t q = 0; q < n; ++q) out[q] = h.kind == Hml::Kind::conjunction ? out[q] && v[q] : out[q] || v[q];
-            }
+            hml_formula out = translate(h.kids[0], r, eqs);
+            for (std::size_t i = 1; i < h.kids.size(); ++i)
+                out = h.kind == Hml::Kind::conjunction ? hml_formula::AND(out, translate(h.kids[i], r, eqs))
+                                                       : hml_formula::OR(out, translate(h.kids[i], r, eqs));
             return out;
         }
-        case Hml::Kind::eventually: return eventually(g, sat(g, h.kids[0]));
-        case Hml::Kind::always:     // νX. φ ∧ [-]X
-        case Hml::Kind::possibly: { // μX. φ ∨ <->X
-            auto x = sat(g, h.kids[0]);
-            const bool all = h.kind == Hml::Kind::always;
-            for (bool changed = true; changed;) {
-                changed = false;
-                for (std::size_t q = 0; q < n; ++q) {
-                    if (x[q] != all) continue;  // always: drop states with a bad successor; possibly: add states with a good one
-                    for (const auto& [l, d] : g.succ[q])
-                        if (x[d] != all) {
-                            x[q] = !all;
-                            changed = true;
-                            break;
-                        }
-                }
-            }
-            return x;
+        case Hml::Kind::always:
+        case Hml::Kind::possibly:
+        case Hml::Kind::eventually: {
+            const hml_formula k = translate(h.kids[0], r, eqs);
+            const std::size_t i = eqs.size();
+            eqs.push_back(h.kind == Hml::Kind::always ? inv(i, k) : h.kind == Hml::Kind::possibly ? pos(i, k) : even(i, k));
+            return hml_formula::REC(i);
         }
     }
-    return std::vector<bool>(n, false);
+    return hml_formula{};
+}
+
+/// The states satisfying h: the solution of its system of equations.
+std::vector<bool> sat(const Graph& g, const Hml& h) {
+    const Relabelled r = relabel(g, h);
+    std::vector<System> eqs;
+    const hml_formula top = translate(h, r, eqs);
+    eqs.push_back({Sol_MIN, top});  // no variable of its own: the formula, over the solved equations
+    const ResultSet holds = solve_system_local(eqs, r.lts).back();
+    std::vector<bool> out(g.succ.size(), false);
+    for (const std::size_t q : holds) out[q] = true;
+    return out;
 }
 
 /// The shortest trace from `start` to a state where `stop` holds, via states where `through` holds.
