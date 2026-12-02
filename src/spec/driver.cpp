@@ -39,6 +39,7 @@
 #include "onto/services.hpp"
 #include "onto/similarity.hpp"
 #include "spec/spec.hpp"
+#include "spec/declare.hpp"
 
 namespace spec {
 
@@ -198,12 +199,22 @@ std::string Hml::to_string() const {
         for (std::size_t i = 0; i < kids.size(); ++i) s += (i ? std::string(" ") + op + " " : "") + kids[i].to_string();
         return s + ")";
     };
+    const std::string neg = complement ? "~ " : "";
     switch (kind) {
         case Kind::tt: return "tt";
         case Kind::ff: return "ff";
         case Kind::data: return "{ " + spec::to_string(data) + " }";
-        case Kind::diamond: return any ? "<-> " + kids[0].to_string() : "<" + acts() + "> " + kids[0].to_string();
-        case Kind::box: return "[" + acts() + "] " + kids[0].to_string();
+        case Kind::diamond: return any ? "<-> " + kids[0].to_string() : "<" + neg + acts() + "> " + kids[0].to_string();
+        case Kind::box: return "[" + neg + acts() + "] " + kids[0].to_string();
+        case Kind::var: return name;
+        case Kind::mu: return "(mu " + name + ". " + kids[0].to_string() + ")";
+        case Kind::nu: return "(nu " + name + ". " + kids[0].to_string() + ")";
+        case Kind::declare: {
+            std::string a;
+            for (const auto& x : args) a += (a.empty() ? "" : ", ") + x.to_string();
+            if (count) a += ", " + std::to_string(*count);
+            return name + "(" + a + ")";
+        }
         case Kind::conjunction: return join("and");
         case Kind::disjunction: return join("or");
         case Kind::always: return "always " + kids[0].to_string();
@@ -211,6 +222,10 @@ std::string Hml::to_string() const {
         case Kind::eventually: return "eventually " + kids[0].to_string();
     }
     return "";
+}
+
+std::string DeclareAct::to_string() const {
+    return action.to_string() + (where ? " where { " + spec::to_string(*where) + " }" : "");
 }
 
 std::string Property::to_string() const { return deadlockfree ? "deadlockfree" : formula.to_string(); }
@@ -486,6 +501,7 @@ struct Graph {
     std::function<Condition(const Cond&)> atom;
     std::size_t initial = 0;
     std::vector<bool> aborted;
+    const std::vector<Equation>* equations = nullptr;  ///< of the specification
 };
 
 template <class G>
@@ -527,11 +543,132 @@ bool matches(const Hml& h, const std::string& label) {
 Activity activity(const Hml& h) {
     std::vector<Activity> as;
     for (const auto& a : h.actions) as.emplace_back(a.to_string(), [a](const std::string& l) { return a.matches(l); });
-    return as.size() == 1 ? as[0] : Activity::any_of(as);
+    Activity in = as.size() == 1 ? as[0] : Activity::any_of(as);
+    if (!h.complement) return in;
+    return Activity("~ " + in.name, [in](const std::string& l) { return !in(l); });
+}
+
+// ---------------------------------------------------------------- Declare on the runs of the orchestration
+//
+// A Declare clause holds at a state when every run from there satisfies it:
+// the clause's graph (Declare → LTLf → HML by T → progression, over the steps
+// that occur in this LTS: which of the clause's activities a step is, and
+// which of its data conditions hold after it) becomes a system of mutually
+// recursive HML equations, two per state d of the graph:
+//   S_d (ν) = (<->tt ∨ acc_d) ∧ ∧_steps [a](¬v ∨ S_δ(d,a,v))   never violated, ending accepted
+//   L_d (μ) = acc_d ∨ (<->tt ∧ ∧_steps [a](¬v ∨ L_δ(d,a,v)))    eventually accepted (liveness)
+// (a step leaving the graph -- pruned: no acceptance reachable -- is ff).
+
+struct DeclareModel {
+    declare::Graph graph;
+    std::vector<Activity> step;     ///< per letter: the labels that are exactly its activities
+    std::vector<Condition> is, isnt;  ///< per letter: its data valuation holds / does not hold after the step
+    std::function<std::size_t(const std::string&, std::size_t)> letter_of;  ///< (label, target) ↦ letter, or SIZE_MAX
+};
+
+DeclareModel declare_model(const Graph& g, const Hml& clause) {
+    declare::Env env;
+    const Hml e = declare::expand(clause, env);
+    auto al = std::make_shared<declare::Alphabet>(declare::alphabet(e, env));
+    std::vector<Condition> conds;
+    for (const auto& c : al->conditions) conds.push_back(g.atom(c));
+    auto matched = [al](const std::string& l) {
+        std::vector<char> m;
+        for (const auto& a : al->activities) m.push_back(a.matches(l));
+        return m;
+    };
+    auto valuation = [conds](std::size_t q) {
+        std::vector<char> v;
+        for (const auto& c : conds) v.push_back(c(q));
+        return v;
+    };
+    // the steps that occur
+    std::vector<declare::Letter> letters;
+    std::map<std::pair<std::vector<char>, std::vector<char>>, std::size_t> index;
+    for (std::size_t q = 0; q < g.succ.size(); ++q)
+        for (const auto& [l, d] : g.succ[q]) {
+            auto key = std::make_pair(matched(l), valuation(d));
+            if (index.emplace(key, letters.size()).second) {
+                declare::Letter x;
+                x.label = l;
+                x.matched = key.first;
+                x.valuation = key.second;
+                letters.push_back(std::move(x));
+            }
+        }
+    DeclareModel m;
+    m.graph = declare::build(e, env, *al, letters);
+    for (const auto& x : m.graph.letters) {
+        const auto want = x.matched;
+        m.step.emplace_back(x.to_string(), [matched, want](const std::string& l) { return matched(l) == want; });
+        const auto val = x.valuation;
+        m.is.push_back(Condition{"data " + x.to_string(), [valuation, val](size_t q) { return valuation(q) == val; }});
+        m.isnt.push_back(Condition{"not data " + x.to_string(), [valuation, val](size_t q) { return valuation(q) != val; }});
+    }
+    auto idx = std::make_shared<std::map<std::pair<std::vector<char>, std::vector<char>>, std::size_t>>(std::move(index));
+    m.letter_of = [idx, matched, valuation](const std::string& l, std::size_t d) {
+        auto it = idx->find({matched(l), valuation(d)});
+        return it == idx->end() ? SIZE_MAX : it->second;
+    };
+    return m;
+}
+
+hml_formula translate(const Graph& g, const Hml& h, std::vector<System>& eqs);
+
+hml_formula translate_declare(const Graph& g, const Hml& h, std::vector<System>& eqs) {
+    const DeclareModel m = declare_model(g, h);
+    const auto& dg = m.graph;
+    if (dg.empty()) return hml_formula::FALSEHOOD();  // unsatisfiable
+    const std::size_t n = dg.states.size(), base = eqs.size();
+    eqs.resize(base + 2 * n);
+    const hml_formula tt{};
+    auto body = [&](std::size_t d, bool safety) {
+        hml_formula steps = tt;
+        std::map<std::size_t, std::size_t> next;  // letter ↦ state
+        for (const auto& [l, e] : dg.edges[d]) next[l] = e;
+        for (std::size_t i = 0; i < m.step.size(); ++i) {
+            if (dg.states[d] == "<start>") break;
+            auto it = next.find(i);
+            const hml_formula then = it == next.end() ? hml_formula::FALSEHOOD() : hml_formula::REC(base + (safety ? 0 : n) + it->second);
+            steps = hml_formula::AND(steps, hml_formula::LBOX(m.step[i], hml_formula::OR(hml_formula::ATOM(m.isnt[i]), then)));
+        }
+        const hml_formula acc = dg.accepting[d] ? tt : hml_formula::FALSEHOOD();
+        const hml_formula more = hml_formula::LDIAM(Act(true), tt);
+        return safety ? hml_formula::AND(hml_formula::OR(more, acc), steps) : hml_formula::OR(acc, hml_formula::AND(more, steps));
+    };
+    for (std::size_t d = 0; d < n; ++d) {
+        eqs[base + d] = {Sol_MAX, body(d, true)};
+        eqs[base + n + d] = {Sol_MIN, body(d, false)};
+    }
+    if (dg.states[dg.initial] == "<start>") {  // the data of the first configuration chooses the state
+        hml_formula out = hml_formula::FALSEHOOD();
+        for (const auto& [l, d] : dg.edges[dg.initial])
+            out = hml_formula::OR(out, hml_formula::AND(hml_formula::ATOM(m.is[l]),
+                                                        hml_formula::AND(hml_formula::REC(base + d), hml_formula::REC(base + n + d))));
+        return out;
+    }
+    return hml_formula::AND(hml_formula::REC(base + dg.initial), hml_formula::REC(base + n + dg.initial));
+}
+
+/// The index of each equation of the specification in the system.
+std::map<std::string, std::size_t> equation_index(const Graph& g) {
+    std::map<std::string, std::size_t> out;
+    if (g.equations)
+        for (std::size_t i = 0; i < g.equations->size(); ++i) out[(*g.equations)[i].name] = i;
+    return out;
 }
 
 hml_formula translate(const Graph& g, const Hml& h, std::vector<System>& eqs) {
     switch (h.kind) {
+        case Hml::Kind::var: {
+            const auto ix = equation_index(g);
+            auto it = ix.find(h.name);
+            if (it == ix.end()) throw std::invalid_argument("unknown variable " + h.name + " (not defined by an equation)");
+            return hml_formula::REC(it->second);
+        }
+        case Hml::Kind::declare: return translate_declare(g, h, eqs);
+        case Hml::Kind::mu:
+        case Hml::Kind::nu: throw std::invalid_argument("internal binder in a property");
         case Hml::Kind::tt: return hml_formula{};
         case Hml::Kind::ff: return hml_formula::FALSEHOOD();
         case Hml::Kind::data: return hml_formula::ATOM(g.atom(h.data));
@@ -563,7 +700,14 @@ hml_formula translate(const Graph& g, const Hml& h, std::vector<System>& eqs) {
 
 /// The states satisfying h: the solution of its system of equations.
 std::vector<bool> sat(const Graph& g, const Hml& h) {
-    std::vector<System> eqs;
+    // the equations of the specification first (the outermost), then those of h
+    const std::size_t k = g.equations ? g.equations->size() : 0;
+    std::vector<System> eqs(k);
+    for (std::size_t i = 0; i < k; ++i) {
+        const auto& e = (*g.equations)[i];
+        hml_formula f = translate(g, e.body, eqs);
+        eqs[i] = {e.least ? Sol_MIN : Sol_MAX, std::move(f)};
+    }
     const hml_formula top = translate(g, h, eqs);
     eqs.push_back({Sol_MIN, top});  // no variable of its own: the formula, over the solved equations
     const ResultSet holds = solve_equations(eqs, *g.lts).back();
@@ -609,9 +753,64 @@ std::string show_trace(const std::vector<std::pair<std::string, std::size_t>>& t
 }
 
 /// Why h fails at q: a counterexample, following the formula.
+/// A run from q that violates the clause: in the product of the LTS and the clause's graph.
+std::string explain_declare(const Graph& g, const Hml& h, std::size_t q0) {
+    const DeclareModel m = declare_model(g, h);
+    const auto& dg = m.graph;
+    if (dg.empty()) return h.to_string() + " is unsatisfiable";
+    using Node = std::pair<std::size_t, std::size_t>;  // (LTS state, graph state)
+    std::map<Node, std::pair<Node, std::string>> parent;
+    auto trace = [&](Node n) {
+        std::vector<std::pair<std::string, std::size_t>> t;
+        while (parent.contains(n) && parent.at(n).first != n) {
+            t.emplace_back(parent.at(n).second, n.first);
+            n = parent.at(n).first;
+        }
+        std::reverse(t.begin(), t.end());
+        return show_trace(t);
+    };
+    std::deque<Node> todo;
+    auto start = [&](std::size_t d) {
+        Node n{q0, d};
+        parent[n] = {n, ""};
+        todo.push_back(n);
+    };
+    if (dg.states[dg.initial] == "<start>") {
+        bool any = false;
+        for (const auto& [l, d] : dg.edges[dg.initial])
+            if (m.is[l](q0)) {
+                start(d);
+                any = true;
+            }
+        if (!any) return "the first configuration already violates " + h.to_string();
+    } else {
+        start(dg.initial);
+    }
+    while (!todo.empty()) {
+        const Node n = todo.front();
+        todo.pop_front();
+        const auto [q, d] = n;
+        if (g.succ[q].empty() && !dg.accepting[d]) return "a run ends with " + h.to_string() + " unsatisfied: " + trace(n);
+        for (const auto& [l, q2] : g.succ[q]) {
+            const std::size_t letter = m.letter_of(l, q2);
+            std::optional<std::size_t> d2;
+            for (const auto& [x, e] : dg.edges[d])
+                if (x == letter) d2 = e;
+            if (!d2) return "violated after " + trace(n) + ", then " + l;
+            const Node n2{q2, *d2};
+            if (!parent.contains(n2)) {
+                parent[n2] = {n, l};
+                todo.push_back(n2);
+            }
+        }
+    }
+    return "a cycle never satisfies " + h.to_string();
+}
+
 std::string explain(const Graph& g, const Hml& h, std::size_t q) {
     auto all = [](std::size_t) { return true; };
     switch (h.kind) {
+        case Hml::Kind::declare: return explain_declare(g, h, q);
         case Hml::Kind::always: {
             const auto k = sat(g, h.kids[0]);
             const auto t = trace_to(g, q, [&](std::size_t r) { return !k[r]; }, all);
@@ -695,6 +894,23 @@ std::pair<std::size_t, std::size_t> run_lengths(const Graph& g) {
 std::string Report::to_string() const {
     std::ostringstream o;
     o << "architecture " << architecture << "\n";
+    if (!generated.empty()) {
+        o << "\n== graphs of the specification (Declare → LTLf → HML → graph)\n";
+        for (const auto& gm : generated) {
+            o << "  " << gm.source << ": " << gm.formula << "\n";
+            if (!gm.error.empty()) {
+                o << "    error: " << gm.error << "\n";
+                continue;
+            }
+            if (!gm.states) {
+                o << "    unsatisfiable: no accepted trace\n";
+                continue;
+            }
+            o << "    " << gm.states << " states (" << gm.accepting << " accepting, " << gm.pruned << " pruned), " << gm.edges
+              << " edges over " << gm.letters << " steps\n";
+            for (const auto& t : gm.traces) o << "    trace: " << t << "\n";
+        }
+    }
     if (!pruned.empty()) {
         o << "\n== pruned connections\n";
         for (const auto& p : pruned) o << "  " << p << "\n";
@@ -765,6 +981,61 @@ Report run(const Specification& spec, const RunOptions& opt) {
     else
         emb = std::make_unique<onto::DiceDistance>();
 
+    // the equations: one system, names unique
+    {
+        std::set<std::string> names;
+        for (const auto& e : spec.equations)
+            if (!names.insert(e.name).second) rep.errors.push_back("the variable " + e.name + " is defined by two equations");
+        for (const auto& p : spec.properties)
+            if (names.contains(p.name)) rep.errors.push_back("the property " + p.name + " has the name of a variable");
+        if (!rep.errors.empty()) return rep;
+    }
+
+    // the graphs of the formulas, and their traces
+    for (const auto& gen : spec.generates) {
+        GeneratedModel gm;
+        gm.source = gen.source;
+        try {
+            declare::Env env;
+            Hml f;
+            bool found = false;
+            for (const auto& p : spec.properties)
+                if (p.name == gen.source && !p.deadlockfree) {
+                    f = p.formula;
+                    found = true;
+                }
+            for (const auto& e : spec.equations)
+                if (e.name == gen.source) {
+                    f = Hml{Hml::Kind::var, false, {}, {}, {}};
+                    f.name = e.name;
+                    found = true;
+                }
+            if (!found) throw std::invalid_argument("no property or equation named " + gen.source);
+            for (const auto& e : spec.equations) env.defs[e.name] = declare::Env::Def{e.least, Hml{}};
+            for (const auto& e : spec.equations) env.defs[e.name].body = declare::expand(e.body, env);
+            gm.formula = f.to_string();
+            const Hml x = declare::expand(f, env);
+            const auto al = declare::alphabet(x, env);
+            const auto graph = declare::build(x, env, al, declare::representative_letters(al));
+            gm.states = graph.states.size();
+            gm.edges = graph.edge_count();
+            gm.pruned = graph.pruned;
+            gm.letters = graph.letters.size();
+            for (char a : graph.accepting) gm.accepting += a;
+            // the same trace may differ only in data no condition of its steps describes: shown once
+            std::set<std::string> shown;
+            for (const auto& t : declare::traces(graph, 4 * gen.traces, gen.min_length, gen.max_length)) {
+                std::string line;
+                for (std::size_t l : t) line += (line.empty() ? "" : " · ") + graph.letters[l].to_string();
+                if (line.empty()) line = "(the empty trace)";
+                if (shown.insert(line).second && gm.traces.size() < gen.traces) gm.traces.push_back(line);
+            }
+        } catch (const std::exception& e) {
+            gm.error = e.what();
+        }
+        rep.generated.push_back(std::move(gm));
+    }
+
     for (const auto& w : spec.pathways)
         if (w.kind == Pathway::Kind::forbid || w.kind == Pathway::Kind::disable) rep.pruned.push_back(w.to_string());
 
@@ -813,6 +1084,7 @@ Report run(const Specification& spec, const RunOptions& opt) {
     auto g = amb::concrete_lts(c.system, c.defs, c.regs, in, opt.max_states);
     if (!g.complete) rep.errors.push_back("the LTS of the intents exceeds " + std::to_string(opt.max_states) + " states: not checked");
     Graph gr = graph_of(g);
+    gr.equations = &spec.equations;
     // the data conditions {c} of the properties: on the whole orchestration's registers
     gr.atom = [&](const Cond& cond) {
         auto used = std::make_shared<std::set<nat>>();

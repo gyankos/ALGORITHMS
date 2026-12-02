@@ -8,6 +8,9 @@
 #include <sstream>
 
 #include "spec/spec.hpp"
+#include "spec/declare.hpp"
+#include <functional>
+#include <set>
 
 static int failures = 0;
 #define CHECK(c)                                                                         \
@@ -290,6 +293,218 @@ static void test_records_and_hml() {
     CHECK(r.intents[0].outputs == std::vector<std::string>{"7"});
 }
 
+// ---------------------------------------------------------------- Declare: T and the graph, against the definitions
+
+/// The Declare templates on a trace of steps 'a', 'b', 'o' (another step), by their definitions.
+static bool declare_holds(const std::string& t, const std::string& w, std::size_t n = 1) {
+    auto count = [&](char c) { return static_cast<std::size_t>(std::count(w.begin(), w.end(), c)); };
+    auto has = [&](char c) { return count(c) > 0; };
+    const std::size_t L = w.size();
+    if (t == "Init") return L > 0 && w[0] == 'a';
+    if (t == "End") return L > 0 && w[L - 1] == 'a';
+    if (t == "Existence") return count('a') >= n;
+    if (t == "Absence") return count('a') < n;
+    if (t == "Exactly") return count('a') == n;
+    if (t == "Precedence") {  // no b before the first a
+        for (char c : w) {
+            if (c == 'a') return true;
+            if (c == 'b') return false;
+        }
+        return true;
+    }
+    if (t == "ChainPrecedence") {  // every a (but at 0) is immediately preceded by a b
+        for (std::size_t i = 1; i < L; ++i)
+            if (w[i] == 'a' && w[i - 1] != 'b') return false;
+        return true;
+    }
+    if (t == "Response") {
+        for (std::size_t i = 0; i < L; ++i)
+            if (w[i] == 'a' && w.find('b', i) == std::string::npos) return false;
+        return true;
+    }
+    if (t == "ChainResponse") {
+        for (std::size_t i = 0; i < L; ++i)
+            if (w[i] == 'a' && (i + 1 == L || w[i + 1] != 'b')) return false;
+        return true;
+    }
+    if (t == "RespExistence") return !has('a') || has('b');
+    if (t == "CoExistence") return has('a') == has('b');
+    if (t == "Succession") return declare_holds("Precedence", w) && declare_holds("Response", w);
+    if (t == "ChainSuccession") {
+        for (std::size_t i = 0; i < L; ++i)
+            if ((w[i] == 'a') != (i + 1 < L && w[i + 1] == 'b')) return false;
+        return true;
+    }
+    if (t == "AltResponse") {  // after each a: a b before the next a
+        for (std::size_t i = 0; i < L; ++i)
+            if (w[i] == 'a') {
+                std::size_t j = i + 1;
+                while (j < L && w[j] != 'b' && w[j] != 'a') ++j;
+                if (j == L || w[j] == 'a') return false;
+            }
+        return true;
+    }
+    if (t == "Choice") return has('a') || has('b');
+    if (t == "ExclChoice") return has('a') != has('b');
+    if (t == "NotCoExistence") return !(has('a') && has('b'));
+    if (t == "NotSuccession") {
+        for (std::size_t i = 0; i < L; ++i)
+            if (w[i] == 'a' && w.find('b', i + 1) != std::string::npos) return false;
+        return true;
+    }
+    return false;
+}
+
+/// Whether the graph accepts the word (one letter per character, by label).
+static bool accepts(const spec::declare::Graph& g, const std::string& w) {
+    if (g.empty()) return false;
+    std::size_t q = g.initial;
+    for (char c : w) {
+        const std::string label = c == 'a' ? "τ⟨call:S.a⟩" : c == 'b' ? "τ⟨call:S.b⟩" : "τ";
+        std::optional<std::size_t> next;
+        for (const auto& [l, d] : g.edges[q])
+            if (g.letters[l].label == label) next = d;
+        if (!next) return false;
+        q = *next;
+    }
+    return g.accepting[q];
+}
+
+static void test_declare_against_definitions() {
+    const std::vector<std::pair<std::string, std::string>> clauses = {
+        {"Init", "Init(call S.a)"}, {"End", "End(call S.a)"}, {"Existence", "Existence(call S.a)"},
+        {"Absence", "Absence(call S.a)"}, {"Precedence", "Precedence(call S.a, call S.b)"},
+        {"ChainPrecedence", "ChainPrecedence(call S.a, call S.b)"}, {"Response", "Response(call S.a, call S.b)"},
+        {"ChainResponse", "ChainResponse(call S.a, call S.b)"}, {"RespExistence", "RespExistence(call S.a, call S.b)"},
+        {"CoExistence", "CoExistence(call S.a, call S.b)"}, {"Succession", "Succession(call S.a, call S.b)"},
+        {"ChainSuccession", "ChainSuccession(call S.a, call S.b)"}, {"AltResponse", "AltResponse(call S.a, call S.b)"},
+        {"Choice", "Choice(call S.a, call S.b)"}, {"ExclChoice", "ExclChoice(call S.a, call S.b)"},
+        {"NotCoExistence", "NotCoExistence(call S.a, call S.b)"}, {"NotSuccession", "NotSuccession(call S.a, call S.b)"},
+        {"Existence2", "Existence(call S.a, 2)"}, {"Absence3", "Absence(call S.a, 3)"}, {"Exactly2", "Exactly(call S.a, 2)"}};
+    // every word over {a, b, o} of length ≤ 6
+    std::vector<std::string> words{""};
+    for (std::size_t len = 1, from = 0; len <= 6; ++len) {
+        const std::size_t to = words.size();
+        for (std::size_t i = from; i < to; ++i)
+            for (char c : std::string("abo")) words.push_back(words[i] + c);
+        from = to;
+    }
+    for (const auto& [name, text] : clauses) {
+        const auto sp = spec::parse("architecture X; property p : " + text + ";");
+        spec::declare::Env env;
+        const auto x = spec::declare::expand(sp.properties[0].formula, env);
+        auto al = spec::declare::alphabet(x, env);
+        if (al.activities.size() == 1) al.activities.push_back(spec::parse("architecture X; property p : <call S.b> tt;").properties[0].formula.actions[0]);
+        const auto g = spec::declare::build(x, env, al, spec::declare::representative_letters(al));
+        std::string tmpl = name;
+        std::size_t n = 1;
+        if (std::isdigit(static_cast<unsigned char>(tmpl.back()))) {
+            n = static_cast<std::size_t>(tmpl.back() - '0');
+            tmpl.pop_back();
+        }
+        std::size_t wrong = 0;
+        for (const auto& w : words)
+            if (accepts(g, w) != declare_holds(tmpl, w, n)) {
+                if (wrong++ < 3) std::cerr << "  " << text << " on \"" << w << "\": graph " << accepts(g, w) << "\n";
+            }
+        if (wrong) std::cerr << text << ": " << wrong << " word(s) differ\n";
+        CHECK(wrong == 0);
+    }
+}
+
+static void test_generation() {
+    // traces of a model: accepted by its graph, of the lengths asked, with the data of their conditions
+    const auto sp = spec::parse(R"(architecture X;
+property m : Response(call S.a, call S.b where { S.b.x in [1, 3] }) and Precedence(call S.a, call S.b) and Existence(call S.a);
+generate m traces 8 length [2, 5];
+)");
+    spec::declare::Env env;
+    const auto x = spec::declare::expand(sp.properties[0].formula, env);
+    const auto al = spec::declare::alphabet(x, env);
+    CHECK(al.conditions.size() == 1 && al.attached[0] == std::vector<std::size_t>{al.activity(sp.properties[0].formula.kids[0].args[1].action)});
+    const auto g = spec::declare::build(x, env, al, spec::declare::representative_letters(al));
+    CHECK(!g.empty() && g.pruned == 0);
+    const auto ts = spec::declare::traces(g, 8, 2, 5);
+    CHECK(ts.size() == 8);
+    for (const auto& t : ts) {
+        CHECK(t.size() >= 2 && t.size() <= 5);
+        std::size_t q = g.initial;
+        bool ok = true;
+        for (std::size_t l : t) {
+            std::optional<std::size_t> next;
+            for (const auto& [ll, d] : g.edges[q])
+                if (ll == l) next = d;
+            if (!next) ok = false;
+            else q = *next;
+            // a b step satisfying the response carries x in [1, 3] (when it is the target)
+        }
+        CHECK(ok && g.accepting[q]);
+    }
+    const auto r = spec::run(sp);
+    CHECK(r.generated.size() == 1 && r.generated[0].traces.size() == 8 && r.generated[0].error.empty());
+    bool data = false;
+    for (const auto& t : r.generated[0].traces) data = data || t.find("S.b.x=") != std::string::npos;
+    CHECK(data);
+    // unsatisfiable: nothing to generate
+    const auto u = spec::run(spec::parse("architecture X; property m : Init(call S.a) and Absence(call S.a); generate m traces 3 length [0, 4];"));
+    CHECK(u.generated[0].states == 0);
+    // a formula with data at the start: a first configuration step
+    const auto st = spec::run(spec::parse(R"(architecture X;
+equations e { mu Done = { L.x == 2 } or (<-> tt and [-] Done); }
+generate Done traces 3 length [1, 3];)"));
+    CHECK(st.generated[0].error.empty() && !st.generated[0].traces.empty());
+    CHECK(st.generated[0].traces[0].rfind("@start{L.x=2}", 0) == 0);
+}
+
+static void test_ecs() {
+    const auto r = spec::run(spec::parse(read("ecs_shooter.orch")));
+    if (!r.certified) std::cerr << r.to_string();
+    CHECK(r.certified);
+    CHECK(r.intents.size() == 2 && r.intents[0].outputs == (std::vector<std::string>{"20", "30"}));
+    CHECK(r.generated.size() == 2 && r.generated[0].states > 0 && !r.generated[0].traces.empty());
+    // the check-then-act race: the enemy's shot lands between the check and the damage
+    const auto race = spec::run(spec::parse(read("ecs_shooter.orch") + "property race : always [call Damage.apply] { World.shot_team == 1 };\n"));
+    CHECK(!race.certified && !race.properties.back().holds);
+    CHECK(race.properties.back().detail.find("{World.shot_team:=2}, then World: τ⟨call:Damage.apply⟩") != std::string::npos);
+    // Declare too strict: the inclusion of Apply Damage is conditional
+    const auto strict = spec::run(spec::parse(read("ecs_shooter.orch") + "property strict : Response(call Collision.resolve, call Damage.apply);\n"));
+    CHECK(!strict.properties.back().holds && strict.properties.back().detail.find("a run ends with") != std::string::npos);
+}
+
+static void test_equations_and_declare_on_runs() {
+    const std::string shop = read("shop.orch");
+    const auto r = spec::run(spec::parse(shop + R"(
+property resp : Response(call Till.checkout, call Warehouse.take where { Warehouse.take.amount in [1, 3] });
+property six : Existence(call Warehouse.take, 6);
+property seven : Existence(call Warehouse.take, 7);
+property big : Absence(call Warehouse.take where { Warehouse.take.amount > 2 });
+equations stock {
+  nu Inv = { Back.stock in [0, 100] } and [-] Inv;
+  mu Sold = { Back.sold == 14 } or (<-> tt and [-] Sold);
+  nu Both = Inv and Sold;
+}
+property inv : Inv;
+property both : Both;
+property mixed : always [call Warehouse.take] (Sold and Response(call Warehouse.take, return Till.checkout));
+)"));
+    std::map<std::string, const spec::PropertyResult*> p;
+    for (const auto& x : r.properties) p[x.name] = &x;
+    CHECK(p.at("resp")->holds && p.at("six")->holds && p.at("inv")->holds && p.at("both")->holds && p.at("mixed")->holds);
+    CHECK(!p.at("seven")->holds && p.at("seven")->detail.find("a run ends with") != std::string::npos);
+    CHECK(!p.at("big")->holds && p.at("big")->detail.find("{Warehouse.take.amount:=3}") != std::string::npos);
+    // errors
+    const auto dup = spec::run(spec::parse("architecture X; equations e { mu A = tt; nu A = ff; }"));
+    CHECK(!dup.errors.empty() && dup.errors[0].find("two equations") != std::string::npos);
+    const auto unknown = spec::run(spec::parse(shop + "property u : Nope;\n"));
+    CHECK(!unknown.properties.back().holds && unknown.properties.back().detail.find("unknown variable Nope") != std::string::npos);
+    // parse errors
+    CHECK(parse_fails_at("architecture X;\nproperty p : Respond(call S.a, call S.b);", 2));
+    CHECK(parse_fails_at("architecture X;\nproperty p : Response(call S.a);", 2));
+    CHECK(parse_fails_at("architecture X;\nproperty p : Response(call S.a, call S.b, 2);", 2));
+    CHECK(parse_fails_at("architecture X;\nequations e { min X = tt; }", 2));
+    CHECK(parse_fails_at("architecture X;\ngenerate m traces 2 length [5, 1];", 2));
+}
+
 int main() {
     test_parser();
     test_certified();
@@ -297,6 +512,10 @@ int main() {
     test_not_correct();
     test_records_and_hml();
     test_data_conditions();
+    test_declare_against_definitions();
+    test_generation();
+    test_equations_and_declare_on_runs();
+    test_ecs();
     if (failures) {
         std::cerr << failures << " failure(s)\n";
         return 1;

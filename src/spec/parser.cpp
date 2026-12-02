@@ -40,7 +40,14 @@ const std::set<std::string> keywords = {
     "service", "at", "local", "record", "function", "requires", "ensures", "result", "bounds", "skip", "if",
     "else", "while", "atomic", "return", "call", "probe", "true", "false", "intent", "pathways", "require",
     "forbid", "disable", "leadsto", "property", "deadlockfree", "always", "possibly", "eventually", "tt", "ff",
-    "or", "and", "event", "action", "link"};
+    "or", "and", "event", "action", "link", "equations", "mu", "nu", "generate", "traces", "length", "where"};
+
+/// The Declare templates (Bergami, GRADES-NDA 2023, Table 1; Poly-DECLARE, ComSIS, Fig. 1b).
+const std::set<std::string> templates = {
+    "Init", "End", "Existence", "Absence", "Exactly", "Precedence", "ChainPrecedence", "Response",
+    "ChainResponse", "RespExistence", "CoExistence", "Succession", "ChainSuccession", "AltResponse",
+    "AltPrecedence", "Choice", "ExclChoice", "NotCoExistence", "NotSuccession"};
+const std::set<std::string> unary_templates = {"Init", "End", "Existence", "Absence", "Exactly"};
 
 std::vector<Token> lex(const std::string& src) {
     std::vector<Token> out;
@@ -205,6 +212,8 @@ private:
         else if (is("intent")) s.intents.push_back(intent());
         else if (is("pathways")) pathways(s);
         else if (is("property")) s.properties.push_back(property());
+        else if (is("equations")) equations(s);
+        else if (is("generate")) s.generates.push_back(generate());
         else fail("expected a declaration");
     }
 
@@ -650,6 +659,57 @@ private:
         return e;
     }
 
+    // equations : 'equations' ID '{' equation+ '}' ;   equation : ('mu' | 'nu') ID '=' hml ';' ;
+    void equations(Specification& s) {
+        expect("equations");
+        id();
+        expect("{");
+        do {
+            Equation e;
+            e.line = peek().line;
+            if (accept("mu")) e.least = true;
+            else if (accept("nu")) e.least = false;
+            else fail("expected 'mu' or 'nu'");
+            e.name = id();
+            expect("=");
+            e.body = hml();
+            expect(";");
+            s.equations.push_back(std::move(e));
+        } while (!is("}"));
+        expect("}");
+    }
+    // generate : 'generate' ID 'traces' NUMBER 'length' '[' NUMBER ',' NUMBER ']' ';' ;
+    Generate generate() {
+        expect("generate");
+        Generate g;
+        g.source = id();
+        expect("traces");
+        g.traces = natural();
+        expect("length");
+        expect("[");
+        g.min_length = natural();
+        expect(",");
+        g.max_length = natural();
+        expect("]");
+        expect(";");
+        if (g.min_length > g.max_length) fail("the shortest length exceeds the longest");
+        return g;
+    }
+    std::size_t natural() {
+        if (peek().kind != Token::Kind::number || peek().text.find('.') != std::string::npos) fail("expected a natural number");
+        return std::stoul(toks_[p_++].text);
+    }
+    // act : actionSpec ('where' '{' condition '}')? ;
+    DeclareAct act() {
+        DeclareAct a{action_spec(), std::nullopt};
+        if (accept("where")) {
+            expect("{");
+            a.where = condition();
+            expect("}");
+        }
+        return a;
+    }
+
     // property : 'property' ID ':' ('deadlockfree' | hml) ';' ;
     Property property() {
         expect("property");
@@ -691,6 +751,36 @@ private:
         if (accept("possibly")) return Hml{Hml::Kind::possibly, false, {}, {hml_atom()}};
         if (accept("eventually")) return Hml{Hml::Kind::eventually, false, {}, {hml_atom()}};
         if (accept("<->")) return Hml{Hml::Kind::diamond, true, {}, {hml_atom()}};
+        // a Declare clause: ID '(' act (',' act)* (',' NUMBER)? ')'
+        if (is_id() && is("(", 1)) {
+            const Token& t = peek();
+            if (!templates.contains(t.text)) fail("unknown Declare template");
+            Hml h{Hml::Kind::declare, false, {}, {}, {}};
+            h.name = id();
+            expect("(");
+            h.args.push_back(act());
+            while (accept(",")) {
+                if (peek().kind == Token::Kind::number) {
+                    h.count = natural();
+                    break;
+                }
+                h.args.push_back(act());
+            }
+            expect(")");
+            const std::size_t want = unary_templates.contains(h.name) ? 1 : 2;
+            if (h.args.size() != want)
+                throw ParseError(t.line, t.column, h.name + " takes " + std::to_string(want) + " activit" + (want == 1 ? "y" : "ies"));
+            if (h.count && h.name != "Existence" && h.name != "Absence" && h.name != "Exactly")
+                throw ParseError(t.line, t.column, h.name + " takes no count");
+            if (h.count && *h.count == 0) throw ParseError(t.line, t.column, "a count is at least 1");
+            return h;
+        }
+        // a variable of an equations block
+        if (is_id()) {
+            Hml h{Hml::Kind::var, false, {}, {}, {}};
+            h.name = id();
+            return h;
+        }
         if (accept("ff")) return Hml{Hml::Kind::ff, false, {}, {}};
         if (accept("(")) {
             Hml h = hml();
@@ -706,7 +796,7 @@ private:
             h.kind = Hml::Kind::box;
             close = "]";
         } else {
-            fail("expected 'tt', 'ff', '<', '[' or '('");
+            fail("expected 'tt', 'ff', '<', '[', '(', '{', a modality, a Declare clause or a variable");
         }
         // actions : '-' | actionSpec (',' actionSpec)* ;
         if (accept("-")) {

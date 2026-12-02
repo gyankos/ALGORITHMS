@@ -743,6 +743,118 @@ The examples are:
 * `shop.orch`: a loop over a probe;
 * `records.orch`: a record crossing ontologies.
 
+## Declarative requirements: Declare and HML equations, their graphs and traces
+
+The language also has a declarative layer for requirements. It stays within HML.
+
+**Declare clauses as HML formulas.** A Declare clause such as
+`Response(call A.f where { A.f.x > 0 }, call B.g)` is an HML formula, so it can appear
+wherever a formula can. The 19 templates of Table 1 of Bergami (GRADES-NDA 2023) are
+available, each with its activities and their data conditions:
+
+> `Init`, `End`, `Existence`, `Absence`, `Exactly`, `Precedence`, `ChainPrecedence`,
+> `Response`, `ChainResponse`, `RespExistence`, `CoExistence`, `Succession`,
+> `ChainSuccession`, `AltResponse`, `AltPrecedence`, `Choice`, `ExclChoice`,
+> `NotCoExistence`, `NotSuccession`
+
+Each template is first written in LTLf, then translated into HML by T:
+
+| LTLf | HML |
+|---|---|
+| p | ∨_{a∋p} ⟨a⟩tt |
+| ¬p | ∨_{a∌p} ⟨a⟩tt ∨ [-]ff |
+| X φ | ⟨-⟩T(φ) |
+| X̃ φ | [-]T(φ) |
+| φ U ψ | μZ.(T(ψ) ∨ (T(φ) ∧ ⟨-⟩Z)) |
+| φ R ψ | νZ.(T(ψ) ∧ (T(φ) ∨ [-]Z)) |
+
+One adjustment: the positions here are states, and the last state carries no step. Where
+LTLf has no position at all, a negated proposition holds vacuously, which is what the
+`[-]ff` in the ¬p row says.
+
+**Systems of equations.** `equations NAME { mu X = φ; nu Y = ψ; … }` declares equations.
+All the blocks together form one mutually recursive system, solved by `solve_equations`.
+The variables are plain identifiers, and properties may use them:
+
+```
+equations game {
+  nu Kept = { World.enemy_hp in [0, 30] && World.entities in [2, 4] } and [-] Kept;
+  mu Rendered = <call Render.render> tt or (<-> tt and [-] Rendered);
+}
+property health_kept : Kept;
+```
+
+**From a formula to a graph.** `generate NAME traces N length [a, b];` builds the graph of a
+property or a variable. The pipeline is Declare → LTLf → HML (T) → graph, as follows:
+
+* **States.** Each state is the formula still to satisfy, after the steps taken so far.
+* **Edges.** Edges are steps. A step is described by which of the formula's activities it
+  is (one representative label per activity, plus one label matching none of them). It is
+  also described by the atoms of the data conditions: each variable's values are split
+  at the constants it is compared with, as in the atomisation of the paper. Every atom
+  comes with a witness payload.
+* **Accepting states.** A state is accepting when the trace may end there.
+* **Pruning.** States from which no accepting state can be reached are removed.
+* **The first configuration.** A formula with data conditions on the initial state starts
+  with an `@start` step that carries that first configuration.
+
+Traces are then generated as in the paper: a bounded BFS builds a trie of distinct
+prefixes; from its deepest prefixes, simple paths lead to accepting states; those paths are
+padded with circuits, using min-coin change, up to the length range. For the ECS example
+below:
+
+```
+use_cases: Succession(call Projectiles.fire, call Entities.spawn) and Response(call Movement.move, ...)
+  9 states (4 accepting, 0 pruned), 96 edges over 12 steps
+  trace: τ⟨call:Projectiles.fire⟩ · τ⟨call:Entities.spawn⟩ · τ⟨call:Render.render⟩{Render.render.x=0}
+```
+
+**Checking a Declare clause on the orchestration.** A clause holds at a state when every run
+from that state satisfies it. The clause's graph is built over the steps that actually
+occur in the LTS: each step is classified by which activities it is and which data
+conditions hold after it. That graph then becomes mutually recursive HML equations, two
+per graph state d:
+
+* **Safety (ν).** S_d = (⟨-⟩tt ∨ acc_d) ∧ ⋀ [a](¬v ∨ S_δ): the run never takes a violating
+  step, and ends accepted.
+* **Liveness (μ).** L_d = acc_d ∨ (⟨-⟩tt ∧ ⋀ [a](¬v ∨ L_δ)): every run eventually reaches
+  an accepting state.
+
+These equations are solved together with everything else. A failing clause comes with a
+counterexample from the product of the LTS and the graph: the run up to the violating
+step, or a run that ends with the clause unsatisfied.
+
+`spec_tests` checks the graphs against the templates' definitions. For all 20 clauses
+tested (the 19 templates, some with counts), it compares the graph with a direct
+implementation of the clause on every word of length up to 6 over {a, b, other}.
+
+**Example: an Entity-Component-System shooter** (`examples/specs/ecs_shooter.orch`). This
+example is after the Gemserk Components Engine, with flat ontologies (no classes):
+
+* Entities are identifiers.
+* Components (Position, Health, Faction, …) are variables of the `World` location.
+* Systems are services (Movement, Projectiles, Collision, Damage, Render, an entity
+  manager), driven by a game loop and an enemy AI running concurrently.
+
+The use cases are Declare clauses:
+
+* *Fire Projectile* includes *Spawn Entity*: `Succession(call Projectiles.fire, call Entities.spawn)`;
+* *Render Frame* shows the moved character:
+  `Succession(call Movement.move, call Render.render where { Render.render.x == World.player_x })`.
+
+Some requirements come from the engine's TBox, for example `Entity ⊑ (=1 hasId)` and
+`Func(hasComponent⁻)`.
+
+Where Declare is too strict, HML is used instead. *Resolve Projectile Hit* includes *Apply
+Damage* only for a hit, so `Response(resolve, apply)` fails on the runs where the enemy's
+shot is the one in flight. The inclusion becomes a data condition on the step:
+`always [call Damage.apply] { Collision.hit == 1 }`.
+
+The checks also find a check-then-act race. The property
+`always [call Damage.apply] { World.shot_team == 1 }` fails: the enemy's shot sets
+`shot_team := 2` between the Collision check and the damage, and the counterexample shows
+it. The example as written is certified.
+
 ## Small-step semantics of the While language (on COtt)
 
 `mdf::sos::WhileSemantics` is a COtt `small_step_semantics<Config, Step>`. It implements the

@@ -117,7 +117,7 @@ if(NOT MSVC)
   target_compile_options(services_lib PRIVATE -Wall -Wextra -Wpedantic)
 endif()
 # The orchestration language (grammar/Orchestration.g4): parser, driver, CLI.
-add_library(spec_lib src/spec/parser.cpp src/spec/driver.cpp)
+add_library(spec_lib src/spec/parser.cpp src/spec/driver.cpp src/spec/declare.cpp)
 target_link_libraries(spec_lib PUBLIC services_lib hmllib)
 if(NOT MSVC)
   target_compile_options(spec_lib PRIVATE -Wall -Wextra -Wpedantic)

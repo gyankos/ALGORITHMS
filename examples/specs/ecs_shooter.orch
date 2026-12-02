@@ -1,0 +1,208 @@
+// An Entity-Component-System (ECS) game, a 2D top-down shooter, after the
+// Gemserk Components Engine: entities are identifiers, components are data
+// (Position, Velocity, Health, Faction, Projectile), systems are logic (the
+// services).  The use cases -- Move Character, Fire Projectile <<include>>
+// Spawn Entity, Resolve Projectile Hit <<include>> Apply Damage, Render
+// Frame -- are written in Declare; where Declare is too strict, as HML
+// (data conditions, equations).
+//
+// The ontologies stay flat: concepts of fields, no classes.  Some
+// requirements come from the TBox of the engine (SROIQ):
+//   Entity ⊑ (=1 hasId.xsd:string)       each spawned entity gets one fresh id:
+//                                        Entities.spawn ensures result in [3, inf)
+//   Func(hasComponent⁻)                  a projectile has one Faction at a time:
+//                                        always { World.shot_team in [0, 2] }
+//   Component ⊑ ∀sends.Message ⊓ ...     the systems talk only through calls:
+//                                        no shared state across locations (ambients)
+//   manages ∘ hasChild ⊑ manages         every spawn goes through the EntityManager:
+//                                        Precedence(call Projectiles.fire, call Entities.spawn)
+architecture Shooter;
+
+embedding bigram;
+tariff 0.001 per step;
+threshold 2;
+
+ontology "Components" {
+  concept "Position" { "X": INTEGER "Y": INTEGER }
+  concept "Velocity" { "DX": INTEGER "DY": INTEGER }
+  concept "Health" { "HP": INTEGER }
+  concept "Faction" { "Team": INTEGER }
+  concept "Projectile" { "Damage": INTEGER }
+}
+ontology "Gameplay" {
+  concept "Shot" { "Team": INTEGER }
+}
+
+// the component storage: one ambient, where the systems may race
+location World {
+  var player_x : INTEGER = 50 in [0, 100] exact;     // Position of the player
+  var enemy_x : INTEGER = 55 in [0, 100] exact;      // Position of the enemy
+  var enemy_hp : INTEGER = 30 in [0, 30] exact;      // Health of the enemy
+  var shots : INTEGER = 0 in [0, inf) exact;         // Projectile entities alive
+  var shot_x : INTEGER = 0 in [0, 100] exact;        // their Position
+  var shot_team : INTEGER = 0 in [0, 2] exact;       // their Faction
+  var entities : INTEGER = 2 in [2, inf) exact;      // the EntityManager: the player and the enemy
+}
+location Screen {
+  var frames : INTEGER = 0 in [0, inf) exact;
+  var drawn_x : INTEGER = 0 in [0, 100] exact;
+}
+location Loop;
+location AI;
+
+// «Manager» EntityManager.add
+service Entities at World ontology "Components" {
+  function spawn() -> INTEGER
+    ensures result in [3, inf);
+  {
+    entities := entities + 1;
+    return entities;
+  }
+}
+
+// MovementSystem: Position += Velocity
+service Movement at World ontology "Components" {
+  function move(dx : INTEGER) -> INTEGER
+    requires dx in [-1, 1] exact;
+    ensures result in [0, 100];
+  {
+    player_x := max(min(player_x + dx, 100), 0);
+    return player_x;
+  }
+}
+
+// ProjectileSystem: Fire Projectile <<include>> Spawn Entity
+service Projectiles at World ontology "Components" {
+  local id : INTEGER;
+  function fire(team : INTEGER) -> INTEGER
+    requires team in [1, 2] exact;
+    ensures result in [3, inf);
+  {
+    id := call Entities.spawn();
+    atomic {
+      shots := shots + 1;
+      shot_team := team;
+      if (team == 1) { shot_x := player_x; } else { shot_x := enemy_x; }
+    }
+    return id;
+  }
+}
+
+// DamageSystem: Apply Damage
+service Damage at World ontology "Components" {
+  function apply(amount : INTEGER) -> INTEGER
+    requires amount in [0, 30] exact;
+    ensures result in [0, 30];
+  {
+    enemy_hp := max(enemy_hp - amount, 0);
+    return enemy_hp;
+  }
+}
+
+// CollisionSystem: Resolve Projectile Hit <<include>> Apply Damage, when the
+// projectile is the player's and close enough to the enemy (who has Health)
+service Collision at World ontology "Components" {
+  local hp : INTEGER;
+  local hit : INTEGER;
+  function resolve() -> INTEGER
+    ensures result in [0, 30];
+  {
+    atomic {   // the check and the consumption of the projectile, not interleaved with a shot
+      hp := enemy_hp;
+      hit := 0;
+      if (shots >= 1 && shot_team == 1 && shot_x - enemy_x in [-10, 10]) {
+        hit := 1;
+        shots := shots - 1;
+      }
+    }
+    if (hit == 1) {
+      hp := call Damage.apply(10);
+    }
+    return hp;
+  }
+}
+
+// RenderSystem: Render Frame (Position, Sprite)
+service Render at Screen ontology "Components" {
+  function render(x : INTEGER)
+    requires x in [0, 100] exact;
+  {
+    frames := frames + 1;
+    drawn_x := x;
+  }
+}
+
+// the game loop: one tick for the player
+service Game at Loop ontology "Gameplay" {
+  local x : INTEGER;
+  local shot : INTEGER;
+  local hp : INTEGER;
+  function tick(input : INTEGER) -> INTEGER
+    requires input in [-1, 1] exact;
+  {
+    x := call Movement.move(input);                // Move Character
+    shot := probe "fire projectile"(team = 1);     // Fire Projectile: discovered at deployment
+    hp := call Collision.resolve();                // Resolve Projectile Hit
+    call Render.render(x);                         // Render Frame
+    return hp;
+  }
+}
+
+// the enemy's AI, concurrently
+service EnemyAI at AI {
+  local shot : INTEGER;
+  function attack() -> INTEGER {
+    shot := call Projectiles.fire(2);
+    return shot;
+  }
+}
+
+intent player : Game.tick(1);
+intent enemy : EnemyAI.attack();
+
+// ---------------------------------------------------------------- the use cases, in Declare
+
+// Fire Projectile <<include>> Spawn Entity: every shot spawns an entity, and only shots do
+property fire_spawns : Succession(call Projectiles.fire, call Entities.spawn);
+// two shots, two entities (Entity ⊑ =1 hasId: one each)
+property two_entities : Exactly(call Entities.spawn, 2);
+// Render Frame shows the moved character: rendering follows moving, with the position moved to
+property frame_after_move : Succession(call Movement.move, call Render.render where { Render.render.x == World.player_x });
+// the player's tick moves first
+property moves_first : Precedence(call Movement.move, call Collision.resolve);
+
+// ---------------------------------------------------------------- where Declare is too strict: HML
+
+// Resolve Projectile Hit includes Apply Damage only for a hit: Response(resolve, apply), and the
+// pathway `require Collision -> Damage`, fail on the runs where the enemy's shot is the one in
+// flight -- the inclusion is conditional, so it is a data condition on the steps
+property damage_only_on_hits : always [call Damage.apply] { Collision.hit == 1 };
+property damage_applied : always [return Damage.apply] { World.enemy_hp in [0, 20] };
+property a_hit_damages : possibly <link Collision -> Damage> tt;
+// Func(hasComponent⁻): one Faction per projectile
+property one_faction : always { World.shot_team in [0, 2] };
+// some interleaving hits the enemy, some does not
+property a_hit_is_possible : possibly { World.enemy_hp == 20 };
+property a_miss_is_possible : possibly ({ World.enemy_hp == 30 } and [-] ff);
+
+// the game as equations: health is kept, and a frame is eventually rendered
+equations game {
+  nu Kept = { World.enemy_hp in [0, 30] && World.entities in [2, 4] } and [-] Kept;
+  mu Rendered = <call Render.render> tt or (<-> tt and [-] Rendered);
+}
+property health_kept : Kept;
+property frame_rendered : Rendered;
+property no_deadlock : deadlockfree;
+
+pathways {
+  require Game -> Projectiles;
+  forbid EnemyAI -> Damage;
+}
+
+// ---------------------------------------------------------------- the use cases as a graph, and their traces
+
+property use_cases : Succession(call Projectiles.fire, call Entities.spawn)
+                     and Response(call Movement.move, call Render.render where { Render.render.x in [0, 100] })
+                     and Precedence(call Movement.move, call Collision.resolve);
+generate use_cases traces 6 length [3, 7];
+generate Rendered traces 3 length [1, 3];

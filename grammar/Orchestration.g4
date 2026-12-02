@@ -17,6 +17,7 @@ declaration
     : embedding | tariff | threshold | synchronisation
     | ontology | location | service
     | intent | pathways | property
+    | equations | generate
     ;
 
 // ---------------------------------------------------------------- settings
@@ -132,8 +133,29 @@ hmlAtom
     | '[' actions ']' hmlAtom
     | ( 'always' | 'possibly' | 'eventually' ) hmlAtom
     | '{' condition '}'           // HML modulo the data: a condition on the variables of the whole orchestration
+    | template=ID '(' act ( ',' act )* ( ',' NUMBER )? ')'   // a Declare clause (the template's name is checked)
+    | ID                          // a variable of an equations block
     | '(' hml ')'
     ;
+
+// a Declare argument: an activity, and a condition on the configuration its step leads to (its payload)
+act : actionSpec ( 'where' '{' condition '}' )? ;
+// Declare templates (Bergami, GRADES-NDA 2023, Table 1): Init End Existence Absence Exactly Precedence
+// ChainPrecedence Response ChainResponse RespExistence CoExistence Succession ChainSuccession AltResponse
+// AltPrecedence Choice ExclChoice NotCoExistence NotSuccession.  Each is LTLf, translated into HML by
+// p ↦ ∨_{a∋p}<a>tt, X φ ↦ <->T(φ), X̃ φ ↦ [-]T(φ), φ U ψ ↦ μZ.(T(ψ) ∨ (T(φ) ∧ <->Z)), φ R ψ ↦ νZ.(T(ψ) ∧ (T(φ) ∨ [-]Z)).
+
+// ---------------------------------------------------------------- systems of HML equations
+
+// The equations of all the blocks form one system, mutually recursive; the order is the priority of
+// the fixpoints (the first equation is the outermost).  A property may mention their variables.
+equations : 'equations' ID '{' equation+ '}' ;
+equation  : ( 'mu' | 'nu' ) ID '=' hml ';' ;
+
+// The graph of a formula (a property or a variable): its states are the formulas still to satisfy,
+// its accepting states those where a trace may end; and traces of it (GRADES-NDA 2023: BoundedBFS,
+// FastDepthGT), of length in the interval, with data satisfying the conditions of their steps.
+generate  : 'generate' ID 'traces' NUMBER 'length' '[' NUMBER ',' NUMBER ']' ';' ;
 actions : '-' | actionSpec ( ',' actionSpec )* ;
 actionSpec
     : 'event' STRING                    // an event, e.g. "purchaser.done", "abort:…"

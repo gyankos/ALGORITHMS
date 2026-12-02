@@ -170,14 +170,48 @@ struct ActionSpec {
 /// recursion: always φ = νX. φ ∧ [-]X, possibly φ = μX. φ ∨ <->X,
 /// eventually φ = μX. φ ∨ (<->tt ∧ [-]X)), so that the LTLf requirements of
 /// the pathways are formulas of the logic.
+/// An argument of a Declare clause: an activity, with a data condition on
+/// the configuration the activity's step leads to (its payload).
+struct DeclareAct {
+    ActionSpec action;
+    std::optional<Cond> where;
+    std::string to_string() const;
+};
+
 struct Hml {
-    enum class Kind { tt, ff, data, diamond, box, conjunction, disjunction, always, possibly, eventually };
+    enum class Kind {
+        tt, ff, data, diamond, box, conjunction, disjunction, always, possibly, eventually,
+        var,      ///< a variable: of an equations block, or bound by mu / nu
+        mu, nu,   ///< internal binders (the translation of LTLf): name, kids[0]
+        declare   ///< a Declare clause: name = the template, args, count
+    };
     Kind kind = Kind::tt;
     bool any = false;                 ///< diamond, box: '-' (every action)
     std::vector<ActionSpec> actions;  ///< diamond, box
-    std::vector<Hml> kids;            ///< diamond, box, always, possibly, eventually (1); conjunction, disjunction (≥ 2)
+    std::vector<Hml> kids;            ///< diamond, box, always, possibly, eventually, mu, nu (1); conjunction, disjunction (≥ 2)
     Cond data;                        ///< data
+    std::string name;                 ///< var, mu, nu: the variable; declare: the template
+    bool complement = false;          ///< diamond, box: every action but those in `actions` (internal)
+    std::vector<DeclareAct> args;     ///< declare
+    std::optional<std::size_t> count; ///< declare: Existence, Absence, Exactly
     std::string to_string() const;
+};
+
+/// An equation of a system: mu X = φ or nu X = φ.  The equations of all the
+/// blocks form one system, mutually recursive, in the order they are written
+/// (the first is the outermost).
+struct Equation {
+    std::string name;
+    bool least = true;  ///< mu (least) or nu (greatest)
+    Hml body;
+    int line = 0;
+};
+
+/// generate NAME traces N length [a, b]: the graph of the formula NAME (a
+/// property or an equation's variable), and N of its accepted traces.
+struct Generate {
+    std::string source;
+    std::size_t traces = 10, min_length = 1, max_length = 10;
 };
 
 struct Property {
@@ -215,6 +249,8 @@ struct Specification {
     std::vector<Intent> intents;
     std::vector<Pathway> pathways;
     std::vector<Property> properties;
+    std::vector<Equation> equations;
+    std::vector<Generate> generates;
 };
 
 /// Parse a specification; throws ParseError (line:column: what).
@@ -260,8 +296,17 @@ struct IntentCertificate {
     std::vector<std::string> outputs;  ///< the possible answers (all the intents together)
 };
 
+/// The graph generated from a formula, and traces of it.
+struct GeneratedModel {
+    std::string source, formula;
+    std::size_t states = 0, edges = 0, accepting = 0, pruned = 0, letters = 0;
+    std::vector<std::string> traces;  ///< steps "label{payload}" joined by " · "
+    std::string error;
+};
+
 struct Report {
     std::string architecture;
+    std::vector<GeneratedModel> generated;
     bool composed = false;   ///< the probes resolved and the pathways respected: deployable
     bool verified = false;   ///< every contract proven
     bool deadlock_free = false;
