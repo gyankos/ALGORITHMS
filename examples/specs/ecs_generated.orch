@@ -1,0 +1,189 @@
+// The ECS shooter of ecs_shooter.orch, with its code generated: the systems
+// declare only their APIs (`function …;`), the game loop and the enemy's AI
+// not even those.  Who calls whom, in which order, with which arguments, under
+// which guards, and what each function does to the world come from the
+// requirements below; the generated While code is then deployed and verified
+// like the hand-written one.
+architecture GeneratedShooter;
+
+embedding bigram;
+tariff 0.001 per step;
+threshold 2;
+// Poly-DECLARE: steps of different threads that commute happen together
+concurrency polyadic;
+
+ontology "Components" {
+  concept "Position" { "X": INTEGER "Y": INTEGER }
+  concept "Velocity" { "DX": INTEGER "DY": INTEGER }
+  concept "Health" { "HP": INTEGER }
+  concept "Faction" { "Team": INTEGER }
+  concept "Projectile" { "Damage": INTEGER }
+}
+// the engine's structure (the UML class diagram), flat as well: Entity, Component, Property
+ontology "Engine" {
+  concept "Entity" {
+    "Id": STRING
+    "Tag": LIST STRING
+    "Components": LIST CONCEPT "Component"
+    "Children": LIST CONCEPT "Entity"
+    "Properties": LIST CONCEPT "Property"
+  }
+  concept "Component" { "Id": STRING }
+  concept "Property" { "Key": STRING "Value": STRING }
+  concept "Sprite" { "Image": STRING }
+  concept "ShipMovement" { "Speed": INTEGER }
+}
+ontology "Gameplay" {
+  concept "Shot" { "Team": INTEGER }
+}
+
+// ---------------------------------------------------------------- the structure: TBox axioms
+//
+// What Declare and HML cannot say: what the data is made of.  The fields of
+// the ontologies are the roles; the ontologies add implicit axioms (a field's
+// type, at most one value unless LIST).  Checked by finite model finding.
+tbox bound 6 {
+  // the engine (the SROIQ reading of the UML class diagram)
+  "Entity" sub exactly 1 "Id";                                          // Entity ⊑ (=1 hasId.xsd:string)
+  "Component" sub exactly 1 "Id" and exactly 1 inverse "Components" . "Entity";   // =1 hasComponent⁻.Entity
+  "Property" sub exactly 1 "Key" and exactly 1 "Value" and exactly 1 inverse "Properties" . "Entity";
+  functional inverse "Children";                                        // Func(hasChild⁻): at most one parent
+  functional inverse "Components";                                      // Func(hasComponent⁻)
+  functional inverse "Properties";                                      // Func(hasProperty⁻)
+  irreflexive "Children";                                               // Irr(hasChild)
+  disjointroles "Properties", "Children";                               // Dis(hasProperty, hasChild)
+  disjoint "Entity", "Component", "Property";
+  "Manages" then "Children" subrole "Manages";                          // manages ∘ hasChild ⊑ manages
+  key "Property" (inverse "Properties", "Key");                         // HasKey(Property, (hasProperty⁻), (hasKey))
+  key "Entity" ("Id");                                                  // identifiers identify
+  key "Component" ("Id");
+  // the shooter's components are components, of distinct kinds
+  "Position" sub "Component";
+  "Velocity" sub "Component";
+  "Health" sub "Component";
+  "Faction" sub "Component";
+  "Projectile" sub "Component";
+  "Sprite" sub "Component";
+  "ShipMovement" sub "Component";
+  disjoint "Position", "Velocity", "Health", "Faction", "Projectile", "Sprite", "ShipMovement";
+  // the game's entities, by their constituents (Fire Projectile spawns one of these)
+  "ProjectileEntity" equiv "Entity" and some "Components" . "Position" and some "Components" . "Velocity"
+                     and some "Components" . "Sprite" and some "Components" . "Projectile" and some "Components" . "Faction";
+  "Ship" equiv "Entity" and some "Components" . "ShipMovement" and some "Tag" . {"ship"};
+  entails "Ship" sub some "Components" . "Component";
+  entails "ProjectileEntity" sub atleast 5 "Components";
+  witness "ProjectileEntity";
+  witness "Ship";
+}
+
+// the component storage: one ambient, where the systems may race
+location World {
+  var player_x : INTEGER = 50 in [0, 100] exact;     // Position of the player
+  var enemy_x : INTEGER = 55 in [0, 100] exact;      // Position of the enemy
+  var enemy_hp : INTEGER = 30 in [0, 30] exact;      // Health of the enemy
+  var shots : INTEGER = 0 in [0, inf) exact;         // Projectile entities alive
+  var shot_x : INTEGER = 0 in [0, 100] exact;        // their Position
+  var shot_team : INTEGER = 0 in [0, 2] exact;       // their Faction
+  var entities : INTEGER = 2 in [2, inf) exact;      // the EntityManager: the player and the enemy
+}
+location Screen {
+  var frames : INTEGER = 0 in [0, inf) exact;
+  var drawn_x : INTEGER = 0 in [0, 100] exact;
+}
+location Loop;
+location AI;
+
+// ---------------------------------------------------------------- the services: APIs only
+
+service Entities at World ontology "Components" {
+  function spawn() -> INTEGER
+    ensures result in [3, inf);
+    ;
+}
+service Movement at World ontology "Components" {
+  function move(dx : INTEGER) -> INTEGER
+    requires dx in [-1, 1] exact;
+    ensures result in [0, 100];
+    ;
+}
+service Projectiles at World ontology "Components" {
+  function fire(team : INTEGER) -> INTEGER
+    requires team in [1, 2] exact;
+    ensures result in [3, inf);
+    ;
+}
+service Damage at World ontology "Components" {
+  function apply(amount : INTEGER) -> INTEGER
+    requires amount in [0, 30] exact;
+    ensures result in [0, 30];
+    ;
+}
+service Collision at World ontology "Components" {
+  function resolve() -> INTEGER
+    ensures result in [0, 30];
+    ;
+}
+service Render at Screen ontology "Components" {
+  function render(x : INTEGER)
+    requires x in [0, 100] exact;
+    ;
+}
+service Game at Loop ontology "Gameplay" { }
+service EnemyAI at AI { }
+
+intent player : Game.tick(1);
+intent enemy : EnemyAI.attack();
+
+// ---------------------------------------------------------------- the use cases: who calls whom (inclusions), with which data
+
+// a tick of the game: Move Character, Fire Projectile, Resolve Projectile Hit, Render Frame
+property tick_moves : Response(call Game.tick, call Movement.move where { Movement.move.dx == Game.tick.input });
+property tick_fires : Response(call Game.tick, call Projectiles.fire where { Projectiles.fire.team == 1 });
+property tick_resolves : Response(call Game.tick, call Collision.resolve);
+property tick_renders : Response(call Game.tick, call Render.render where { Render.render.x == Movement.move.result });
+// the enemy fires with its own faction
+property enemy_fires : Response(call EnemyAI.attack, call Projectiles.fire where { Projectiles.fire.team == 2 });
+// Fire Projectile <<include>> Spawn Entity
+property fire_spawns : Succession(call Projectiles.fire, call Entities.spawn);
+// Resolve Projectile Hit <<include>> Apply Damage, only on a hit: a link, and a guard on the call.
+// On a call, old(x) is x as the caller saw it when it was called: the shot resolved is the one in
+// flight then -- the enemy may fire meanwhile (World.shot_team := 2), so a guard on the current
+// World.shot_team would be racy (check-then-act), and the property on it would fail
+property a_hit_damages : possibly <link Collision.resolve -> Damage.apply> tt;
+property damage_on_hits : always [call Damage.apply]
+    { Damage.apply.amount == 10 && old(World.shots) >= 1 && old(World.shot_team) == 1
+      && old(World.shot_x) - old(World.enemy_x) in [-10, 10] };
+
+// the order of a tick
+property move_then_fire : Precedence(call Movement.move, call Projectiles.fire where { Projectiles.fire.team == 1 });
+property fire_then_resolve : Precedence(call Projectiles.fire, call Collision.resolve);
+property resolve_then_render : Precedence(call Collision.resolve, call Render.render);
+
+// ---------------------------------------------------------------- what each function does (on its return; old(x): at its call)
+
+property spawn_counts : always [return Entities.spawn]
+    { World.entities == old(World.entities) + 1 && Entities.spawn.result == World.entities };
+property move_moves : always [return Movement.move]
+    { World.player_x == old(World.player_x) + Movement.move.dx && Movement.move.result == World.player_x };
+property fire_shoots : always [return Projectiles.fire]
+    { World.shots == old(World.shots) + 1 && World.shot_team == Projectiles.fire.team && World.shot_x == World.player_x
+      && Projectiles.fire.result == Entities.spawn.result };
+property apply_damages : always [return Damage.apply]
+    { World.enemy_hp == old(World.enemy_hp) - Damage.apply.amount && Damage.apply.result == World.enemy_hp };
+property resolve_reports : always [return Collision.resolve] { Collision.resolve.result == World.enemy_hp };
+property render_draws : always [return Render.render]
+    { Screen.frames == old(Screen.frames) + 1 && Screen.drawn_x == Render.render.x };
+property tick_result : always [return Game.tick] { Game.tick.result == Collision.resolve.result };
+property attack_result : always [return EnemyAI.attack] { EnemyAI.attack.result >= 3 };
+
+// ---------------------------------------------------------------- the same checks as the hand-written game
+
+property two_entities : Exactly(call Entities.spawn, 2);
+property frame_after_move : Succession(call Movement.move, call Render.render where { Render.render.x == World.player_x });
+property a_hit_is_possible : possibly { World.enemy_hp == 20 };
+property a_miss_is_possible : possibly ({ World.enemy_hp == 30 } and [-] ff);
+property no_deadlock : deadlockfree;
+pathways {
+  require Game -> Projectiles;
+  forbid EnemyAI -> Damage;
+}

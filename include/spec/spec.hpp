@@ -12,6 +12,7 @@
 #pragma once
 
 #include <map>
+#include <memory>
 #include <optional>
 #include <stdexcept>
 #include <string>
@@ -128,6 +129,9 @@ struct FunctionDecl {
     std::vector<ContractItem> contract;
     std::vector<Statement> body;
     int line = 0;
+    /// `function f(…) …;`: no body -- the signature (the API) is fixed, the body is to be generated
+    bool has_body = true;
+    std::size_t begin = 0, end = 0;  ///< the declaration in the source (offsets)
 };
 
 struct Service {
@@ -136,6 +140,7 @@ struct Service {
     std::vector<std::pair<std::string, onto::NativeType>> locals;
     std::vector<std::pair<std::string, std::string>> records;  ///< name ↦ concept
     std::vector<FunctionDecl> functions;
+    std::size_t close = 0;  ///< the offset of its closing brace in the source
 };
 
 struct OntologyDecl {
@@ -366,6 +371,10 @@ struct TBoxReport {
     std::vector<std::string> errors;
 };
 
+namespace gen {
+struct Synthesis;  // spec/generate.hpp
+}
+
 /// The concurrency found in the runs (with `concurrency polyadic`).
 struct ConcurrencyReport {
     bool polyadic = false;
@@ -378,6 +387,8 @@ struct Report {
     std::string architecture;
     TBoxReport tbox;
     ConcurrencyReport concurrency;
+    /// the code generated for the functions without a body (the specification then verified is its spec)
+    std::shared_ptr<const gen::Synthesis> synthesis;
     std::vector<GeneratedModel> generated;
     bool composed = false;   ///< the probes resolved and the pathways respected: deployable
     bool verified = false;   ///< every contract proven

@@ -365,13 +365,15 @@ private:
                 fail("expected 'local', 'record', 'function' or '}'");
             }
         }
+        s.close = peek().begin;
         expect("}");
         return s;
     }
 
-    // function : 'function' ID '(' parameters? ')' ('->' nativeType)? contractItem* block ;
+    // function : 'function' ID '(' parameters? ')' ('->' nativeType)? contractItem* (block | ';') ;
     FunctionDecl function() {
         FunctionDecl f;
+        f.begin = peek().begin;
         f.line = expect("function").line;
         f.name = id();
         expect("(");
@@ -390,7 +392,13 @@ private:
         expect(")");
         if (accept("->")) f.result_type = native_type();
         while (is("requires") || is("ensures") || is("bounds")) f.contract.push_back(contract_item());
+        if (is(";")) {  // no body: to be generated
+            f.has_body = false;
+            f.end = toks_[p_++].end;
+            return f;
+        }
         f.body = block();
+        f.end = toks_[p_ - 1].end;
         return f;
     }
     // contractItem : 'requires' ID 'in' interval 'exact'? ';' | 'ensures' 'result' 'in' interval ';' | 'bounds' ID 'in' interval ';' ;

@@ -11,6 +11,7 @@
 #include "spec/declare.hpp"
 #include "spec/tbox.hpp"
 #include "spec/polyhedra.hpp"
+#include "spec/generate.hpp"
 #include <functional>
 #include <set>
 
@@ -698,6 +699,96 @@ static void test_polyadic() {
     CHECK(together_fails);
 }
 
+// item 4: code generation -- the ECS shooter with its systems' APIs only (and no game loop nor enemy AI):
+// the generated While code deploys and verifies, with the hand-written game's answers
+static void test_synthesis() {
+    using spec::gen::Decision;
+    using spec::gen::Failure;
+    const std::string src = read("ecs_generated.orch");
+    const spec::Specification in = spec::parse(src);
+    CHECK(spec::gen::needs_synthesis(in));
+    const auto r = spec::run(in);
+    if (!r.certified) std::cerr << r.to_string();
+    CHECK(r.certified && r.synthesis && r.synthesis->ok());
+    CHECK(r.intents.size() == 2 && r.intents[0].outputs == (std::vector<std::string>{"20", "30"}) &&
+          r.intents[1].outputs == (std::vector<std::string>{"3", "4"}));
+    const auto& syn = *r.synthesis;
+    CHECK(syn.generated.size() == 8);  // six bodies, two functions created with their APIs
+    auto fn = [&](const std::string& sv, const std::string& f) -> const spec::FunctionDecl* {
+        for (const auto& s : syn.spec.services)
+            if (s.name == sv)
+                for (const auto& g : s.functions)
+                    if (g.name == f) return &g;
+        return nullptr;
+    };
+    auto named = [&](const spec::gen::FunctionRef& x, const std::string& n) {
+        return x.owner(syn.spec).name + "." + x.in(syn.spec).name == n;
+    };
+    // the API of the game loop: from the intent and the inclusions; its precondition from Movement.move's
+    const auto* tick = fn("Game", "tick");
+    CHECK(tick && tick->params.size() == 1 && tick->result_type && tick->contract.size() == 1);
+    CHECK(std::any_of(syn.decisions.begin(), syn.decisions.end(), [&](const Decision& d) {
+        return d.kind == Decision::Kind::precondition && named(d.in, "Game.tick") && d.callee && named(*d.callee, "Movement.move");
+    }));
+    // the order of the calls (Precedence) and the data passed (the polyhedron of the where clauses)
+    if (tick) {
+        std::vector<std::string> order;
+        for (const auto& st : tick->body)
+            if (st.invocation) order.push_back(st.invocation->service + "." + st.invocation->function);
+        CHECK(order == (std::vector<std::string>{"Movement.move", "Projectiles.fire", "Collision.resolve", "Render.render"}));
+        CHECK(tick->body[1].invocation->args.size() == 1 && tick->body[1].invocation->args[0].kind == spec::Expr::Kind::number);
+        CHECK(tick->body[3].invocation->args[0].kind == spec::Expr::Kind::target && tick->body[0].target &&
+              tick->body[3].invocation->args[0].target.name == tick->body[0].target->name);  // the moved x is drawn
+    }
+    // Apply Damage only on a hit: the guard on the caller's ghosts (atomic capture), not on the racy state
+    const auto* resolve = fn("Collision", "resolve");
+    CHECK(resolve && resolve->body.size() >= 3 && resolve->body[0].kind == spec::Statement::Kind::atomic &&
+          resolve->body[1].kind == spec::Statement::Kind::ite && resolve->body[1].body.size() == 1 &&
+          resolve->body[1].body[0].invocation && resolve->body[1].body[0].invocation->function == "apply");
+    CHECK(std::any_of(syn.decisions.begin(), syn.decisions.end(), [&](const Decision& d) {
+        return d.kind == Decision::Kind::guard && named(d.in, "Collision.resolve") && d.guard && d.from && !d.from->empty();
+    }));
+    // the effects: one atomic read-modify-write each (no lost update between two shots)
+    const auto* fire = fn("Projectiles", "fire");
+    CHECK(fire && fire->body.size() == 3 && fire->body[1].kind == spec::Statement::Kind::atomic &&
+          fire->body[2].kind == spec::Statement::Kind::ret);
+
+    // the printed code is the language's: put back in the source, it parses, deploys and verifies as is
+    std::vector<std::pair<std::pair<std::size_t, std::size_t>, std::string>> edits;
+    for (const auto& sv : in.services) {
+        const auto& out = *std::find_if(syn.spec.services.begin(), syn.spec.services.end(), [&](const auto& x) { return x.name == sv.name; });
+        bool touched = sv.functions.size() != out.functions.size();
+        for (const auto& f : sv.functions) touched = touched || !f.has_body;
+        if (!touched) continue;
+        const auto from = src.find("service " + sv.name + " at");
+        edits.push_back({{from, sv.close + 1}, spec::gen::print(out)});
+    }
+    std::sort(edits.begin(), edits.end(), [](const auto& a, const auto& b) { return a.first.first > b.first.first; });
+    std::string back = src;
+    for (const auto& [range, text] : edits) back.replace(range.first, range.second - range.first, text);
+    const spec::Specification again = spec::parse(back);
+    CHECK(!spec::gen::needs_synthesis(again));
+    const auto r2 = spec::run(again);
+    if (!r2.certified) std::cerr << r2.to_string();
+    CHECK(r2.certified && !r2.synthesis && r2.intents[0].outputs == r.intents[0].outputs);
+
+    // failures, as constructs: a fixed API whose parameter nothing determines; contradictory data
+    // (the game loop's API not fixed: dx becomes its input; fixed: the generation stops)
+    const std::string loose = replace(src, "{ Movement.move.dx == Game.tick.input }", "{ Game.tick.input >= 0 }");
+    const auto open = spec::gen::synthesise(spec::parse(loose));
+    CHECK(open.ok() && std::any_of(open.decisions.begin(), open.decisions.end(), [](const Decision& d) {
+        return d.kind == Decision::Kind::input && d.target && d.target->name == "dx";
+    }));
+    const auto fixed = spec::gen::synthesise(spec::parse(replace(loose, "service Game at Loop ontology \"Gameplay\" { }",
+                                                                 "service Game at Loop ontology \"Gameplay\" { function tick(input : INTEGER) -> INTEGER; }")));
+    CHECK(std::any_of(fixed.failures.begin(), fixed.failures.end(), [&](const Failure& f) {
+        return f.kind == Failure::Kind::fixed_api && f.target && f.target->name == "dx";
+    }));
+    const auto unsat = spec::gen::synthesise(spec::parse(replace(src, "{ Projectiles.fire.team == 2 }", "{ Projectiles.fire.team == 2 && Projectiles.fire.team == 3 }")));
+    CHECK(std::any_of(unsat.failures.begin(), unsat.failures.end(), [&](const Failure& f) { return f.kind == Failure::Kind::unsatisfiable; }));
+    CHECK(!spec::run(spec::parse(replace(src, "{ Projectiles.fire.team == 2 }", "{ Projectiles.fire.team == 2 && Projectiles.fire.team == 3 }"))).errors.empty());
+}
+
 int main() {
     test_parser();
     test_certified();
@@ -713,6 +804,7 @@ int main() {
     test_polyhedra();
     test_correlations();
     test_polyadic();
+    test_synthesis();
     if (failures) {
         std::cerr << failures << " failure(s)\n";
         return 1;

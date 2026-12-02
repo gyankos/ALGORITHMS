@@ -961,6 +961,72 @@ The checks also find a check-then-act race. The property
 `shot_team := 2` between the Collision check and the damage, and the counterexample shows
 it. The example as written is certified.
 
+### Code generation: While from the requirements
+
+A function declared without a body (`function f(…) -> T requires …;`) has a fixed API and a
+body to generate. A function the requirements call (or an intent uses) that is not declared at
+all is created, with its API derived from the requirements. The generator
+(`include/spec/generate.hpp`) builds the bodies as abstract syntax of the While language
+(`Statement`, `Expr`, `Cond`) and adds them to the services. The result is then deployed and
+verified like hand-written code; `orchestrate` prints it in the language's own syntax. The
+generator works after the TBox, the data correlations and Poly-DECLARE, because it relies on
+all three.
+
+How each part of the code is chosen:
+
+* **Who calls whom.** An explicit link `<link A.f -> B.g>` decides first. Otherwise an
+  inclusion decides (`Response`, `Succession`, … from `call A.f` to `call B.g`); the includer
+  closest to the users wins.
+* **The order of the calls.** A topological sort of the `Precedence`-family clauses.
+* **The arguments.** Each comes from the polyhedron of the call's conditions (the `where` of
+  an inclusion's target, and `always [call B.g] {…}`): an equality, else a constant point,
+  else a bound, else a variable of the same name. If none of these exists, the parameter
+  becomes an input of an open API; with a fixed API, the generation stops (`fixed_api`).
+* **The guard.** The rest of the polyhedron, `∃params.P`, becomes the guard. On a call,
+  `old(x)` is `x` as the caller saw it when it was called, captured atomically at the start.
+  A guard on it is not racy, as the ECS example shows. A guard on the location's current
+  state is tested atomically into a flag first.
+* **The effect.** The conditions on the return (`always [return S.f] {…}`) become one atomic
+  read-modify-write:
+  * `old(x)` of a variable the function writes is captured inside the update;
+  * the equalities become assignments, clamped into the variables' invariants;
+  * the function's view of the result is stored in the `f_result` local.
+
+  Each equality writes a variable whose `old` value the function keeps, otherwise a variable
+  that no other function writes.
+* **Preconditions.** A parameter of an open API that is passed on unchanged inherits the
+  callee's `requires`.
+
+Each choice is recorded as a `gen::Decision`, and each impossibility as a `gen::Failure`:
+
+* no caller;
+* a cyclic order;
+* contradictory data;
+* a guard that is not visible;
+* a fixed API without an argument;
+* an unknown function.
+
+Both refer to the functions (`FunctionRef`), conditions, expressions and polyhedra involved. A
+failure stops the deployment.
+
+**How a condition on a call or a return is read.** It is read in one function's scope: on a
+return, the function's own; on a call, its caller's, when one function makes that call.
+
+| In the condition | What it reads |
+|---|---|
+| `old(X)` | The ghost that function keeps (shown as `old(X, S.f)`) |
+| `T.h.result` | The local where that function keeps its own call's result |
+| A location variable `X`, on a return | The snapshot of the function's atomic effect (`new(X, S.f)`) |
+
+So a condition is checked against what the function itself saw and did, not against what a
+concurrent step did since.
+
+**Example** (`examples/specs/ecs_generated.orch`). This is the ECS shooter with the systems'
+APIs only, and with no game loop or enemy AI. The use cases and the effects are given as
+requirements. The generated code is certified, and the users get the same answers as with the
+hand-written game (20 or 30, and 3 or 4). `tests/test_spec.cpp` prints the generated services,
+puts them back in the source, and checks that the result parses, deploys and verifies as it is.
+
 ## Small-step semantics of the While language (on COtt)
 
 `mdf::sos::WhileSemantics` is a COtt `small_step_semantics<Config, Step>`. It implements the

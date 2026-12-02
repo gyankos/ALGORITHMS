@@ -41,6 +41,7 @@
 #include "spec/spec.hpp"
 #include "spec/declare.hpp"
 #include "spec/tbox.hpp"
+#include "spec/generate.hpp"
 
 namespace spec {
 
@@ -345,6 +346,28 @@ struct Builder {
                 }
             }
             case Expr::Kind::apply: {
+                if ((e.target.name == "old" || e.target.name == "new") && e.kids.size() == 2 && e.kids[0].kind == Expr::Kind::target &&
+                    e.kids[1].kind == Expr::Kind::target && e.kids[1].target.path.size() == 2) {
+                    // old(x, S.f): the ghost S.f keeps of x at its call (<f>_old_<x>, a local of S);
+                    // new(x, S.f): x as S.f's atomic effect left it (<f>_new_<x>)
+                    if (!global) error(e.line, "old(" + e.kids[0].target.to_string() + ") only in the data conditions of the properties");
+                    std::string san;
+                    for (char ch : e.kids[0].target.to_string()) san += (std::isalnum(static_cast<unsigned char>(ch)) || ch == '_') ? ch : '_';
+                    Target t;
+                    t.name = e.kids[1].target.path[0];
+                    t.path = {t.name, e.kids[1].target.path[1] + "_" + e.target.name + "_" + san};
+                    t.field = t.path[1];
+                    return mdf::Var(reg(sc, t, e.line));
+                }
+                if (e.target.name == "old" && e.kids.size() == 1 && e.kids[0].kind == Expr::Kind::target) {
+                    // old(x): the value of x at the call of the function the condition is about -- kept by
+                    // the function in a ghost local (<f>_old_<x>), as the generated code does
+                    if (!global) error(e.line, "old(" + e.kids[0].target.to_string() + ") only in the data conditions of the properties");
+                    Target t;
+                    t.name = "@old:" + e.kids[0].target.to_string();
+                    t.path = {t.name};
+                    return mdf::Var(reg(sc, t, e.line));
+                }
                 std::vector<mdf::Expr> args;
                 for (const auto& k : e.kids) args.push_back(expr(sc, k));
                 for (const mdf::Fn f : mdf::all_fns())
@@ -455,6 +478,7 @@ struct Builder {
         // the functions, once every service is known
         for (const auto& sv : spec.services)
             for (const auto& f : sv.functions) {
+                if (!f.has_body) error(f.line, sv.name + "." + f.name + " has no body");
                 Scope sc{&sv, {}};
                 S::Function fn;
                 fn.name = f.name;
@@ -1023,6 +1047,14 @@ std::pair<std::size_t, std::size_t> run_lengths(const Graph& g) {
 std::string Report::to_string() const {
     std::ostringstream o;
     o << "architecture " << architecture << "\n";
+    if (synthesis) {
+        o << "\n== generated code (While, from the requirements)\n";
+        for (const auto& d : synthesis->decisions) o << "  " << d.to_string(synthesis->spec) << "\n";
+        for (const auto& f : synthesis->failures) o << "  FAILED: " << f.to_string(synthesis->spec) << "\n";
+        std::set<std::size_t> shown;
+        for (const auto& g : synthesis->generated)
+            if (shown.insert(g.service).second) o << "\n" << gen::print(g.owner(synthesis->spec));
+    }
     if (tbox.present) {
         o << "\n== TBox (finite models of at most " << tbox.bound << " individuals)\n";
         o << "  " << tbox.axioms << " axioms, " << tbox.implicit << " from the ontologies' fields\n";
@@ -1110,7 +1142,33 @@ std::string Report::to_string() const {
 
 // ---------------------------------------------------------------- the driver
 
+namespace {
+Report run_checked(const Specification& spec, const RunOptions& opt);
+}
+
 Report run(const Specification& spec, const RunOptions& opt) {
+    if (!gen::needs_synthesis(spec)) {
+        // the conditions on calls and returns, read in their function's scope (old, new, results)
+        Specification scoped = spec;
+        gen::scope_conditions(scoped);
+        return run_checked(scoped, opt);
+    }
+    // the functions without a body: generated (While, as abstract syntax), then deployed and verified
+    auto syn = std::make_shared<gen::Synthesis>(gen::synthesise(spec));
+    if (!syn->ok()) {
+        Report rep;
+        rep.architecture = spec.name;
+        rep.synthesis = syn;
+        for (const auto& f : syn->failures) rep.errors.push_back("generation: " + f.to_string(syn->spec));
+        return rep;
+    }
+    Report rep = run_checked(syn->spec, opt);
+    rep.synthesis = syn;
+    return rep;
+}
+
+namespace {
+Report run_checked(const Specification& spec, const RunOptions& opt) {
     Report rep;
     rep.architecture = spec.name;
     if (spec.tariff) rep.tariff = fmt(spec.tariff->to_double());
@@ -1246,6 +1304,21 @@ Report run(const Specification& spec, const RunOptions& opt) {
                       std::string joined;
                       for (const auto& p : t.path) joined += (joined.empty() ? "" : ".") + p;
                       x = c.regs.find(joined);
+                      // S.f.result: the result the function keeps in its local f_result
+                      if (!x && t.path.size() == 3 && t.path[2] == "result") x = c.regs.find(t.path[0] + "." + t.path[1] + "_result");
+                      // old(X): the ghost of a function, <S>.<f>_old_<X> -- the only one with that suffix
+                      if (!x && t.name.rfind("@old:", 0) == 0) {
+                          std::string san;
+                          for (char ch : t.name.substr(5)) san += (std::isalnum(static_cast<unsigned char>(ch)) || ch == '_') ? ch : '_';
+                          const std::string suffix = "_old_" + san;
+                          for (std::size_t r = 0; r < c.regs.size(); ++r) {
+                              const auto& n = c.regs[r].name;
+                              if (n.size() > suffix.size() && n.compare(n.size() - suffix.size(), suffix.size(), suffix) == 0) {
+                                  if (x) throw std::invalid_argument("old(" + t.name.substr(5) + "): kept by more than one function");
+                                  x = r;
+                              }
+                          }
+                      }
                       if (!x && t.path.size() == 2)  // user.result, user.parameter
                           for (const auto& cl : arch.clients())
                               if (cl.name == t.path[0]) {
@@ -1391,5 +1464,7 @@ Report run(const Specification& spec, const RunOptions& opt) {
     }
     return rep;
 }
+
+}  // namespace
 
 }  // namespace spec

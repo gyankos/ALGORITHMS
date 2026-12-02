@@ -54,7 +54,7 @@ member  : local | record | function ;
 local   : 'local' ID ':' nativeType ';' ;
 record  : 'record' ID ':' STRING ';' ;
 
-function     : 'function' ID '(' parameters? ')' ( '->' nativeType )? contractItem* block ;
+function     : 'function' ID '(' parameters? ')' ( '->' nativeType )? contractItem* ( block | ';' ) ;   // ';': the API only, the body generated
 parameters   : parameter ( ',' parameter )* ;
 parameter    : ID ':' ( nativeType | 'concept' STRING ) ;
 contractItem
