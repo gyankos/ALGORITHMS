@@ -1,0 +1,13 @@
+"Right" {
+  concept "Friend" {
+    "Customer": WEEK
+    "Id": CONCEPT "Friend"
+    "Mail": STRING
+    "Surname": BOOLEAN
+  }
+  concept "Mail" {
+    "Follower": LIST DOUBLE
+    "Email": CONCEPT "Mail"
+    "X": BOOLEAN
+  }
+}

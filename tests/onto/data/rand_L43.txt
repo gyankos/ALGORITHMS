@@ -1,0 +1,16 @@
+"Left" {
+  concept "Order" {
+    "Surname": CONCEPT "Order"
+    "Order": CONCEPT "Order"
+  }
+  concept "Label" {
+    "User": DATE
+    "Followee": CONCEPT "Order"
+    "Address": LIST CONCEPT "Order"
+  }
+  concept "Count" {
+    "Surname": CONCEPT "Order"
+    "User": CONCEPT "Count"
+    "Amount": LIST DATE
+  }
+}

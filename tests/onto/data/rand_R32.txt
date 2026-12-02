@@ -1,0 +1,13 @@
+"Right" {
+  concept "Mail" {
+    "Order": INTEGER
+    "Point": CONCEPT "Mail"
+    "Center": CONCEPT "Mail"
+    "Client": LIST DATE
+    "Account": STRING
+  }
+  concept "Week" {
+    "Center": DOUBLE
+    "Purchase": DOUBLE
+  }
+}

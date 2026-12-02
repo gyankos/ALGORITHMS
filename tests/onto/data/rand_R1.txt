@@ -1,0 +1,21 @@
+"Right" {
+  concept "X" {
+    "Customer": LIST DAY
+    "Account": CONCEPT "X"
+    "Price": WEEK
+    "Month": WEEK
+    "Radius": MONTH
+  }
+  concept "Address" {
+    "Name": CONCEPT "Address"
+    "Friend": DAY
+    "Followee": LIST BOOLEAN
+    "Email": DOUBLE
+    "Code": MONTH
+  }
+  concept "Radius" {
+    "Follower": LIST CONCEPT "Address"
+    "Title": DOUBLE
+    "Price": MONTH
+  }
+}

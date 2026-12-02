@@ -1,0 +1,13 @@
+"Right" {
+  concept "Email" {
+    "Day": DOUBLE
+    "Title": STRING
+    "Center": CONCEPT "Email"
+    "Address": CONCEPT "Email"
+    "Customer": DAY
+  }
+  concept "Amount" {
+    "Title": WEEK
+    "Week": LIST DATE
+  }
+}

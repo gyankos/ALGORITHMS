@@ -1,0 +1,7 @@
+"Left" {
+  concept "Surname" {
+    "Order": DAY
+    "Surname": STRING
+    "Friend": STRING
+  }
+}

@@ -1,0 +1,20 @@
+"Right" {
+  concept "Mail" {
+    "Amount": MONTH
+    "Item": DAY
+    "Unit Price": CONCEPT "Mail"
+  }
+  concept "Flag" {
+    "Date": CONCEPT "Flag"
+    "Article": INTEGER
+    "Lon": CONCEPT "Mail"
+    "Order": CONCEPT "Flag"
+    "Account": CONCEPT "Mail"
+  }
+  concept "Center" {
+    "Item": LIST YEAR
+    "Y": DOUBLE
+    "Email": CONCEPT "Mail"
+    "Price": STRING
+  }
+}

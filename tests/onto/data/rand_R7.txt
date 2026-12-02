@@ -1,0 +1,13 @@
+"Right" {
+  concept "Follower" {
+    "Friend": BOOLEAN
+    "Followee": DOUBLE
+    "Customer": LIST CONCEPT "Follower"
+    "Id": BOOLEAN
+    "Year": STRING
+  }
+  concept "Center" {
+    "Point": CONCEPT "Follower"
+    "Town": BOOLEAN
+  }
+}

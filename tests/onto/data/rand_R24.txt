@@ -1,0 +1,22 @@
+"Right" {
+  concept "Followee" {
+    "Paid": LIST YEAR
+    "Birth Date": LIST CONCEPT "Followee"
+    "Title": LIST CONCEPT "Followee"
+  }
+  concept "Address" {
+    "Paid": INTEGER
+    "Centre": LIST CONCEPT "Followee"
+    "Day": CONCEPT "Address"
+    "Count": LIST BOOLEAN
+    "Month": DOUBLE
+  }
+  concept "Twitter Account" {
+    "Price": LIST CONCEPT "Address"
+  }
+  concept "Account" {
+    "Email": INTEGER
+    "Center": CONCEPT "Followee"
+    "Twitter Account": DATE
+  }
+}

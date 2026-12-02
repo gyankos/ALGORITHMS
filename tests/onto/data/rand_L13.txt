@@ -1,0 +1,24 @@
+"Left" {
+  concept "Quantity" {
+    "Radius": CONCEPT "Quantity"
+    "Full Name": LIST YEAR
+    "Followee": LIST CONCEPT "Quantity"
+    "Account": BOOLEAN
+    "Count": LIST CONCEPT "Quantity"
+  }
+  concept "Week" {
+    "Customer": CONCEPT "Week"
+    "Followee": STRING
+    "Label": WEEK
+    "Id": WEEK
+  }
+  concept "Day" {
+    "Order": DAY
+  }
+  concept "Birth Date" {
+    "Twitter Account": LIST CONCEPT "Day"
+    "Y": LIST MONTH
+    "Article": LIST INTEGER
+    "Product": DATE
+  }
+}

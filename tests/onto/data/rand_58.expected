@@ -1,0 +1,12 @@
+RUN refine=false before=false
+CONCEPT Left.Price -> Right.X 6.000000000
+FIELD Left.Price.Customer -> Right.X.Friend 1.000000000
+RUN refine=false before=true
+CONCEPT Left.Price -> Right.X 6.000000000
+FIELD Left.Price.Customer -> Right.X.Friend 1.000000000
+RUN refine=true before=false
+CONCEPT Left.Price -> Right.X 6.000000000
+FIELD Left.Price.Customer -> Right.X.Friend 1.000000000
+RUN refine=true before=true
+CONCEPT Left.Price -> Right.X 6.000000000
+FIELD Left.Price.Customer -> Right.X.Friend 1.000000000

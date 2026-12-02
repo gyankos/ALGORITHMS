@@ -1,0 +1,11 @@
+"Right" {
+  concept "Town" {
+    "Center": LIST DATE
+    "Twitter Account": LIST DATE
+  }
+  concept "Friend" {
+    "Y": DAY
+    "Lon": BOOLEAN
+    "Title": LIST DAY
+  }
+}

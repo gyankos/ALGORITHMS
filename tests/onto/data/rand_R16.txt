@@ -1,0 +1,12 @@
+"Right" {
+  concept "Code" {
+    "Week": LIST YEAR
+    "Followee": YEAR
+    "Surname": CONCEPT "Code"
+  }
+  concept "Quantity" {
+    "Purchase": YEAR
+    "Week": CONCEPT "Quantity"
+    "Client": MONTH
+  }
+}

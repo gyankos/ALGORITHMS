@@ -1,0 +1,9 @@
+"Right" {
+  concept "Unit Price" {
+    "Customer": LIST STRING
+    "User": CONCEPT "Unit Price"
+  }
+  concept "Month" {
+    "Twitter Account": CONCEPT "Month"
+  }
+}

@@ -1,0 +1,44 @@
+RUN refine=false before=false
+CONCEPT Left.Address -> Right.Mail 7.930769231
+CONCEPT Left.Date -> Right.Mail 7.600000000
+CONCEPT Left.Y -> Right.Mail 7.900000000
+FIELD Left.Address.Quantity -> Right.Mail.Account 0.930769231
+FIELD Left.Date.Article -> Right.Mail.Client 0.900000000
+FIELD Left.Date.Client -> Right.Mail.Account 0.900000000
+FIELD Left.Date.Client -> Right.Mail.Client 0.000000000
+FIELD Left.Y.Article -> Right.Mail.Client 0.900000000
+RUN refine=false before=true
+CONCEPT Left.Address -> Right.Mail 7.930769231
+CONCEPT Left.Date -> Right.Mail 7.600000000
+CONCEPT Left.Y -> Right.Mail 7.900000000
+FIELD Left.Address.Quantity -> Right.Mail.Account 0.930769231
+FIELD Left.Date.Article -> Right.Mail.Client 0.900000000
+FIELD Left.Date.Client -> Right.Mail.Account 0.900000000
+FIELD Left.Date.Client -> Right.Mail.Client 0.000000000
+FIELD Left.Y.Article -> Right.Mail.Client 0.900000000
+RUN refine=true before=false
+CONCEPT Left.Address -> Right.Mail 6.465384615
+CONCEPT Left.Date -> Right.Mail 5.160000000
+CONCEPT Left.Y -> Right.Mail 6.000000000
+FIELD Left.Address.Quantity -> Right.Mail.Account 0.930769231
+FIELD Left.Address.X -> Right.Mail.Order 2.000000000
+FIELD Left.Date.Article -> Right.Mail.Client 0.900000000
+FIELD Left.Date.Client -> Right.Mail.Account 0.900000000
+FIELD Left.Date.Client -> Right.Mail.Client 0.000000000
+FIELD Left.Date.Flag -> Right.Mail.Order 2.000000000
+FIELD Left.Date.Town -> Right.Mail.Order 2.000000000
+FIELD Left.Y.Article -> Right.Mail.Client 0.900000000
+FIELD Left.Y.Town -> Right.Mail.Account 1.100000000
+RUN refine=true before=true
+CONCEPT Left.Address -> Right.Mail 6.465384615
+CONCEPT Left.Date -> Right.Mail 5.160000000
+CONCEPT Left.Y -> Right.Mail 6.000000000
+FIELD Left.Address.Quantity -> Right.Mail.Account 0.930769231
+FIELD Left.Address.X -> Right.Mail.Order 2.000000000
+FIELD Left.Date.Article -> Right.Mail.Client 0.900000000
+FIELD Left.Date.Client -> Right.Mail.Account 0.900000000
+FIELD Left.Date.Client -> Right.Mail.Client 0.000000000
+FIELD Left.Date.Flag -> Right.Mail.Order 2.000000000
+FIELD Left.Date.Town -> Right.Mail.Order 2.000000000
+FIELD Left.Y.Article -> Right.Mail.Client 0.900000000
+FIELD Left.Y.Town -> Right.Mail.Account 1.100000000

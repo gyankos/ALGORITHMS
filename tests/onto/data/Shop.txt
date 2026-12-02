@@ -1,0 +1,18 @@
+"Shop" {
+  concept "Customer" {
+    "Name": STRING
+    "Email": STRING
+    "Birth Year": YEAR
+    "Orders": LIST CONCEPT "Order"
+  }
+  concept "Order" {
+    "Date": DATE
+    "Total": DOUBLE
+    "Items": LIST CONCEPT "Product"
+  }
+  concept "Product" {
+    "Title": STRING
+    "Price": DOUBLE
+    "Quantity": INTEGER
+  }
+}

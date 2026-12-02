@@ -1,0 +1,12 @@
+RUN refine=false before=false
+CONCEPT Left.Year -> Right.Account 3.000000000
+FIELD Left.Year.Account -> Right.Account.Friend 2.000000000
+RUN refine=false before=true
+CONCEPT Left.Year -> Right.Account 3.000000000
+FIELD Left.Year.Account -> Right.Account.Friend 2.000000000
+RUN refine=true before=false
+CONCEPT Left.Year -> Right.Account 3.000000000
+FIELD Left.Year.Account -> Right.Account.Friend 2.000000000
+RUN refine=true before=true
+CONCEPT Left.Year -> Right.Account 3.000000000
+FIELD Left.Year.Account -> Right.Account.Friend 2.000000000

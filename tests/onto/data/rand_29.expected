@@ -1,0 +1,28 @@
+RUN refine=false before=false
+CONCEPT Left.Point -> Right.Label 5.050000000
+CONCEPT Left.Week -> Right.Article 6.000000000
+FIELD Left.Point.Client -> Right.Label.X 1.000000000
+FIELD Left.Point.Item -> Right.Label.Total 1.100000000
+FIELD Left.Week.Paid -> Right.Article.Centre 1.000000000
+FIELD Left.Week.Paid -> Right.Article.Friend 1.000000000
+RUN refine=false before=true
+CONCEPT Left.Point -> Right.Label 5.050000000
+CONCEPT Left.Week -> Right.Article 6.000000000
+FIELD Left.Point.Client -> Right.Label.X 1.000000000
+FIELD Left.Point.Item -> Right.Label.Total 1.100000000
+FIELD Left.Week.Paid -> Right.Article.Centre 1.000000000
+FIELD Left.Week.Paid -> Right.Article.Friend 1.000000000
+RUN refine=true before=false
+CONCEPT Left.Point -> Right.Label 5.050000000
+CONCEPT Left.Week -> Right.Article 6.000000000
+FIELD Left.Point.Client -> Right.Label.X 1.000000000
+FIELD Left.Point.Item -> Right.Label.Total 1.100000000
+FIELD Left.Week.Paid -> Right.Article.Centre 1.000000000
+FIELD Left.Week.Paid -> Right.Article.Friend 1.000000000
+RUN refine=true before=true
+CONCEPT Left.Point -> Right.Label 5.050000000
+CONCEPT Left.Week -> Right.Article 6.000000000
+FIELD Left.Point.Client -> Right.Label.X 1.000000000
+FIELD Left.Point.Item -> Right.Label.Total 1.100000000
+FIELD Left.Week.Paid -> Right.Article.Centre 1.000000000
+FIELD Left.Week.Paid -> Right.Article.Friend 1.000000000

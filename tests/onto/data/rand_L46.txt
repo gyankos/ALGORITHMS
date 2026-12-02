@@ -1,0 +1,25 @@
+"Left" {
+  concept "Centre" {
+    "Year": INTEGER
+    "Unit Price": CONCEPT "Centre"
+    "Surname": BOOLEAN
+  }
+  concept "Title" {
+    "Mail": DOUBLE
+    "Year": CONCEPT "Title"
+    "Total": LIST CONCEPT "Centre"
+    "Price": CONCEPT "Title"
+  }
+  concept "User" {
+    "Followee": STRING
+    "City": BOOLEAN
+    "Flag": DATE
+  }
+  concept "Friend" {
+    "City": LIST WEEK
+    "Center": LIST YEAR
+    "Total": LIST DAY
+    "Email": CONCEPT "Friend"
+    "Week": LIST CONCEPT "Title"
+  }
+}

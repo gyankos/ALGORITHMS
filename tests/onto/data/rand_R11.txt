@@ -1,0 +1,9 @@
+"Right" {
+  concept "Lat" {
+    "Flag": LIST STRING
+    "Twitter Account": CONCEPT "Lat"
+  }
+  concept "Paid" {
+    "Centre": CONCEPT "Lat"
+  }
+}

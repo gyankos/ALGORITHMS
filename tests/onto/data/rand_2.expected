@@ -1,0 +1,34 @@
+RUN refine=false before=false
+CONCEPT Left.Price -> Right.Centre 7.577777778
+CONCEPT Left.Total -> Right.Centre 8.000000000
+CONCEPT Left.Unit Price -> Right.Centre 6.833333333
+FIELD Left.Price.Centre -> Right.Centre.Center 0.800000000
+FIELD Left.Total.Center -> Right.Centre.Center 0.000000000
+FIELD Left.Unit Price.Center -> Right.Centre.Center 0.000000000
+RUN refine=false before=true
+CONCEPT Left.Price -> Right.Centre 7.577777778
+CONCEPT Left.Total -> Right.Centre 8.000000000
+CONCEPT Left.Unit Price -> Right.Centre 6.833333333
+FIELD Left.Price.Centre -> Right.Centre.Center 0.800000000
+FIELD Left.Total.Center -> Right.Centre.Center 0.000000000
+FIELD Left.Unit Price.Center -> Right.Centre.Center 0.000000000
+RUN refine=true before=false
+CONCEPT Left.Price -> Right.Surname 4.830000000
+CONCEPT Left.Total -> Right.Centre 6.800000000
+CONCEPT Left.Unit Price -> Right.Centre 5.833333333
+FIELD Left.Price.Centre -> Right.Surname.Client 0.660000000
+FIELD Left.Price.Unit Price -> Right.Surname.Radius 1.000000000
+FIELD Left.Total.Center -> Right.Centre.Center 0.000000000
+FIELD Left.Total.Price -> Right.Centre.Article 1.600000000
+FIELD Left.Unit Price.Center -> Right.Centre.Center 0.000000000
+FIELD Left.Unit Price.User -> Right.Centre.Article 2.000000000
+RUN refine=true before=true
+CONCEPT Left.Price -> Right.Surname 4.830000000
+CONCEPT Left.Total -> Right.Centre 6.800000000
+CONCEPT Left.Unit Price -> Right.Centre 5.833333333
+FIELD Left.Price.Centre -> Right.Surname.Client 0.660000000
+FIELD Left.Price.Unit Price -> Right.Surname.Radius 1.000000000
+FIELD Left.Total.Center -> Right.Centre.Center 0.000000000
+FIELD Left.Total.Price -> Right.Centre.Article 1.600000000
+FIELD Left.Unit Price.Center -> Right.Centre.Center 0.000000000
+FIELD Left.Unit Price.User -> Right.Centre.Article 2.000000000

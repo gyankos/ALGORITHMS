@@ -1,0 +1,12 @@
+RUN refine=false before=false
+CONCEPT Left.Birth Date -> Right.Unit Price 3.000000000
+FIELD Left.Birth Date.Title -> Right.Unit Price.Title 0.000000000
+RUN refine=false before=true
+CONCEPT Left.Birth Date -> Right.Unit Price 3.000000000
+FIELD Left.Birth Date.Title -> Right.Unit Price.Title 0.000000000
+RUN refine=true before=false
+CONCEPT Left.Birth Date -> Right.Unit Price 3.000000000
+FIELD Left.Birth Date.Title -> Right.Unit Price.Title 0.000000000
+RUN refine=true before=true
+CONCEPT Left.Birth Date -> Right.Unit Price 3.000000000
+FIELD Left.Birth Date.Title -> Right.Unit Price.Title 0.000000000

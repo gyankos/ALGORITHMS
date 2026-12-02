@@ -1,0 +1,6 @@
+"Left" {
+  concept "Centre" {
+    "Product": CONCEPT "Centre"
+    "Month": DAY
+  }
+}

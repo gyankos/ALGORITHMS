@@ -1,0 +1,17 @@
+"Left" {
+  concept "Quantity" {
+    "Lat": WEEK
+    "City": CONCEPT "Quantity"
+  }
+  concept "Full Name" {
+    "Point": LIST YEAR
+    "Customer": CONCEPT "Quantity"
+    "Follower": WEEK
+    "Amount": DOUBLE
+  }
+  concept "Email" {
+    "City": INTEGER
+    "Total": INTEGER
+    "Quantity": CONCEPT "Quantity"
+  }
+}

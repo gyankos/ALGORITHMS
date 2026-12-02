@@ -1,0 +1,5 @@
+"Left" {
+  concept "Customer" {
+    "Paid": DAY
+  }
+}

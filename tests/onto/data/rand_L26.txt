@@ -1,0 +1,7 @@
+"Left" {
+  concept "Label" {
+    "Followee": LIST DAY
+    "Week": WEEK
+    "Quantity": CONCEPT "Label"
+  }
+}

@@ -1,0 +1,19 @@
+"Right" {
+  concept "Name" {
+    "Total": MONTH
+    "Y": YEAR
+    "Purchase": LIST WEEK
+    "City": DOUBLE
+    "Twitter Account": CONCEPT "Name"
+  }
+  concept "City" {
+    "Article": CONCEPT "City"
+    "Full Name": CONCEPT "City"
+    "Label": DOUBLE
+  }
+  concept "Amount" {
+    "Year": MONTH
+    "Email": LIST CONCEPT "Amount"
+    "Date": CONCEPT "City"
+  }
+}

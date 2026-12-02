@@ -1,0 +1,14 @@
+"Right" {
+  concept "Follower" {
+    "Full Name": CONCEPT "Follower"
+    "Month": LIST STRING
+    "Flag": LIST MONTH
+  }
+  concept "Surname" {
+    "Lat": LIST CONCEPT "Follower"
+    "Day": CONCEPT "Follower"
+    "Birth Date": CONCEPT "Follower"
+    "Address": LIST CONCEPT "Surname"
+    "Date": LIST BOOLEAN
+  }
+}

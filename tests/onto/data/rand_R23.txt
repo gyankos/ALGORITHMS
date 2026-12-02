@@ -1,0 +1,22 @@
+"Right" {
+  concept "Friend" {
+    "Order": CONCEPT "Friend"
+    "Lon": YEAR
+    "Town": LIST DAY
+  }
+  concept "Id" {
+    "Email": WEEK
+    "Month": MONTH
+    "Unit Price": DAY
+    "Full Name": YEAR
+    "Followee": YEAR
+  }
+  concept "Email" {
+    "Total": CONCEPT "Id"
+    "Month": BOOLEAN
+  }
+  concept "Month" {
+    "Month": CONCEPT "Month"
+    "Full Name": LIST CONCEPT "Id"
+  }
+}

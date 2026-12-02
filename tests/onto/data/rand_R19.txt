@@ -1,0 +1,15 @@
+"Right" {
+  concept "Flag" {
+    "Day": STRING
+    "Followee": LIST BOOLEAN
+    "Point": CONCEPT "Flag"
+    "Lat": WEEK
+  }
+  concept "Full Name" {
+    "Full Name": MONTH
+    "Point": LIST STRING
+    "Title": CONCEPT "Flag"
+    "Client": CONCEPT "Flag"
+    "Customer": DOUBLE
+  }
+}

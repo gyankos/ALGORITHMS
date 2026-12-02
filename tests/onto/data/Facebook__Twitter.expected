@@ -1,0 +1,24 @@
+RUN refine=false before=false
+CONCEPT Facebook.User -> X.User 3.777777778
+FIELD Facebook.User.Follower -> X.User.Follower 1.000000000
+FIELD Facebook.User.Friend -> X.User.Follower 1.000000000
+FIELD Facebook.User.Twitter Account -> X.User.Account 0.333333333
+RUN refine=false before=true
+CONCEPT Facebook.User -> X.User 3.777777778
+FIELD Facebook.User.Follower -> X.User.Follower 1.000000000
+FIELD Facebook.User.Friend -> X.User.Follower 1.000000000
+FIELD Facebook.User.Twitter Account -> X.User.Account 0.333333333
+RUN refine=true before=false
+CONCEPT Facebook.User -> X.User 2.600000000
+FIELD Facebook.User.Follower -> X.User.Follower 4.333333333
+FIELD Facebook.User.Friend -> X.User.Follower 4.333333333
+FIELD Facebook.User.Name -> X.User.Followee 2.000000000
+FIELD Facebook.User.Surname -> X.User.Followee 2.000000000
+FIELD Facebook.User.Twitter Account -> X.User.Account 0.333333333
+RUN refine=true before=true
+CONCEPT Facebook.User -> X.User 2.600000000
+FIELD Facebook.User.Follower -> X.User.Follower 4.333333333
+FIELD Facebook.User.Friend -> X.User.Follower 4.333333333
+FIELD Facebook.User.Name -> X.User.Followee 2.000000000
+FIELD Facebook.User.Surname -> X.User.Followee 2.000000000
+FIELD Facebook.User.Twitter Account -> X.User.Account 0.333333333

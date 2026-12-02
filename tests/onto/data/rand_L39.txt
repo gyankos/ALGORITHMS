@@ -1,0 +1,8 @@
+"Left" {
+  concept "Year" {
+    "Account": LIST MONTH
+  }
+  concept "Lon" {
+    "Date": CONCEPT "Year"
+  }
+}

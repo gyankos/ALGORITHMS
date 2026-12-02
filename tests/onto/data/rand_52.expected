@@ -1,0 +1,24 @@
+RUN refine=false before=false
+CONCEPT Left.Customer -> Right.Title 8.100000000
+CONCEPT Left.X -> Right.Point 7.000000000
+FIELD Left.Customer.Product -> Right.Title.Radius 1.100000000
+FIELD Left.X.Town -> Right.Point.Town 0.000000000
+RUN refine=false before=true
+CONCEPT Left.Customer -> Right.Title 8.100000000
+CONCEPT Left.X -> Right.Point 7.000000000
+FIELD Left.Customer.Product -> Right.Title.Radius 1.100000000
+FIELD Left.X.Town -> Right.Point.Town 0.000000000
+RUN refine=true before=false
+CONCEPT Left.Customer -> Right.Title 6.100000000
+CONCEPT Left.X -> Right.Point 6.000000000
+FIELD Left.Customer.Price -> Right.Title.Title 1.100000000
+FIELD Left.Customer.Product -> Right.Title.Radius 1.100000000
+FIELD Left.X.Title -> Right.Point.Purchase 2.000000000
+FIELD Left.X.Town -> Right.Point.Town 0.000000000
+RUN refine=true before=true
+CONCEPT Left.Customer -> Right.Title 6.100000000
+CONCEPT Left.X -> Right.Point 6.000000000
+FIELD Left.Customer.Price -> Right.Title.Title 1.100000000
+FIELD Left.Customer.Product -> Right.Title.Radius 1.100000000
+FIELD Left.X.Title -> Right.Point.Purchase 2.000000000
+FIELD Left.X.Town -> Right.Point.Town 0.000000000

@@ -1,0 +1,8 @@
+"Left" {
+  concept "City" {
+    "Lat": CONCEPT "City"
+    "Client": STRING
+    "Surname": STRING
+    "Full Name": MONTH
+  }
+}

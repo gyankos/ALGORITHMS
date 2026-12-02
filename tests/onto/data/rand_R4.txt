@@ -1,0 +1,15 @@
+"Right" {
+  concept "Item" {
+    "Price": CONCEPT "Item"
+    "Title": CONCEPT "Item"
+    "Quantity": MONTH
+    "Account": CONCEPT "Item"
+    "Amount": LIST INTEGER
+  }
+  concept "Purchase" {
+    "Amount": STRING
+  }
+  concept "Centre" {
+    "Week": LIST INTEGER
+  }
+}

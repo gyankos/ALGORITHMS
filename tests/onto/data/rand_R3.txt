@@ -1,0 +1,15 @@
+"Right" {
+  concept "Mail" {
+    "Followee": BOOLEAN
+    "Radius": LIST DATE
+    "Center": BOOLEAN
+    "City": WEEK
+    "Id": YEAR
+  }
+  concept "Article" {
+    "Name": CONCEPT "Article"
+    "Count": CONCEPT "Mail"
+    "Centre": INTEGER
+    "Amount": LIST DAY
+  }
+}

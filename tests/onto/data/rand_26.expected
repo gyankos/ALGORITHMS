@@ -1,0 +1,16 @@
+RUN refine=false before=false
+CONCEPT Left.Label -> Right.Purchase 4.100000000
+FIELD Left.Label.Followee -> Right.Purchase.Day 1.100000000
+FIELD Left.Label.Week -> Right.Purchase.Y 1.100000000
+RUN refine=false before=true
+CONCEPT Left.Label -> Right.Purchase 4.100000000
+FIELD Left.Label.Followee -> Right.Purchase.Day 1.100000000
+FIELD Left.Label.Week -> Right.Purchase.Y 1.100000000
+RUN refine=true before=false
+CONCEPT Left.Label -> Right.Purchase 4.100000000
+FIELD Left.Label.Followee -> Right.Purchase.Day 1.100000000
+FIELD Left.Label.Week -> Right.Purchase.Y 1.100000000
+RUN refine=true before=true
+CONCEPT Left.Label -> Right.Purchase 4.100000000
+FIELD Left.Label.Followee -> Right.Purchase.Day 1.100000000
+FIELD Left.Label.Week -> Right.Purchase.Y 1.100000000

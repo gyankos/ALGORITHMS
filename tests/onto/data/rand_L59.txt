@@ -1,0 +1,9 @@
+"Left" {
+  concept "Client" {
+    "Client": DATE
+    "Count": LIST STRING
+    "Center": CONCEPT "Client"
+    "Name": LIST DATE
+    "Email": LIST CONCEPT "Client"
+  }
+}

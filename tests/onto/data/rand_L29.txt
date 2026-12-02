@@ -1,0 +1,14 @@
+"Left" {
+  concept "Week" {
+    "Paid": MONTH
+    "Flag": CONCEPT "Week"
+  }
+  concept "Point" {
+    "Client": DAY
+    "Item": DOUBLE
+    "Friend": CONCEPT "Point"
+  }
+  concept "Code" {
+    "Week": LIST CONCEPT "Week"
+  }
+}

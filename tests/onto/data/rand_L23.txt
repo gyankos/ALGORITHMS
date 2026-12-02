@@ -1,0 +1,26 @@
+"Left" {
+  concept "Month" {
+    "Product": MONTH
+    "Name": CONCEPT "Month"
+    "Y": CONCEPT "Month"
+    "Email": LIST DOUBLE
+  }
+  concept "City" {
+    "Quantity": DAY
+    "Order": CONCEPT "Month"
+    "Town": DATE
+  }
+  concept "Label" {
+    "Code": CONCEPT "Label"
+    "Title": BOOLEAN
+    "Follower": STRING
+    "Town": DAY
+    "Radius": LIST WEEK
+  }
+  concept "Price" {
+    "Friend": WEEK
+    "Order": LIST YEAR
+    "Item": STRING
+    "Month": WEEK
+  }
+}

@@ -1,0 +1,22 @@
+"Right" {
+  concept "Week" {
+    "Week": DAY
+  }
+  concept "Paid" {
+    "Followee": LIST INTEGER
+    "Client": CONCEPT "Week"
+    "Name": CONCEPT "Week"
+  }
+  concept "Follower" {
+    "City": LIST WEEK
+    "Month": LIST STRING
+    "Follower": DATE
+    "Lat": CONCEPT "Week"
+    "Point": LIST YEAR
+  }
+  concept "Lon" {
+    "Month": LIST CONCEPT "Follower"
+    "Town": CONCEPT "Lon"
+    "Surname": LIST INTEGER
+  }
+}

@@ -1,0 +1,18 @@
+"Left" {
+  concept "Flag" {
+    "City": LIST DAY
+    "Paid": DATE
+    "Town": WEEK
+    "Mail": STRING
+  }
+  concept "Friend" {
+    "Lon": WEEK
+    "Paid": CONCEPT "Friend"
+  }
+  concept "Total" {
+    "Paid": LIST MONTH
+  }
+  concept "Day" {
+    "Item": CONCEPT "Total"
+  }
+}

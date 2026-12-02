@@ -1,0 +1,28 @@
+RUN refine=false before=false
+CONCEPT Left.Followee -> Right.Flag 9.846153846
+CONCEPT Left.Name -> Right.Flag 7.000000000
+FIELD Left.Followee.Birth Date -> Right.Flag.Article 0.846153846
+FIELD Left.Name.Article -> Right.Flag.Article 0.000000000
+RUN refine=false before=true
+CONCEPT Left.Followee -> Right.Flag 9.846153846
+CONCEPT Left.Name -> Right.Flag 7.000000000
+FIELD Left.Followee.Birth Date -> Right.Flag.Article 0.846153846
+FIELD Left.Name.Article -> Right.Flag.Article 0.000000000
+RUN refine=true before=false
+CONCEPT Left.Followee -> Right.Flag 5.815384615
+CONCEPT Left.Name -> Right.Flag 5.333333333
+FIELD Left.Followee.Birth Date -> Right.Flag.Article 0.846153846
+FIELD Left.Followee.Count -> Right.Flag.Account 0.400000000
+FIELD Left.Followee.Lat -> Right.Flag.Date 1.200000000
+FIELD Left.Name.Article -> Right.Flag.Article 0.000000000
+FIELD Left.Name.Email -> Right.Flag.Order 2.000000000
+FIELD Left.Name.X -> Right.Flag.Order 2.000000000
+RUN refine=true before=true
+CONCEPT Left.Followee -> Right.Flag 5.815384615
+CONCEPT Left.Name -> Right.Flag 5.333333333
+FIELD Left.Followee.Birth Date -> Right.Flag.Article 0.846153846
+FIELD Left.Followee.Count -> Right.Flag.Account 0.400000000
+FIELD Left.Followee.Lat -> Right.Flag.Date 1.200000000
+FIELD Left.Name.Article -> Right.Flag.Article 0.000000000
+FIELD Left.Name.Email -> Right.Flag.Order 2.000000000
+FIELD Left.Name.X -> Right.Flag.Order 2.000000000

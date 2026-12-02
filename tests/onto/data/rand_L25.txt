@@ -1,0 +1,9 @@
+"Left" {
+  concept "Account" {
+    "Follower": CONCEPT "Account"
+    "Total": DATE
+  }
+  concept "Surname" {
+    "Lon": LIST BOOLEAN
+  }
+}

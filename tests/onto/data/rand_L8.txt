@@ -1,0 +1,25 @@
+"Left" {
+  concept "Purchase" {
+    "Lat": CONCEPT "Purchase"
+  }
+  concept "User" {
+    "Follower": WEEK
+    "Lat": LIST CONCEPT "Purchase"
+    "Name": DOUBLE
+    "Paid": CONCEPT "Purchase"
+    "Order": DOUBLE
+  }
+  concept "Month" {
+    "Day": CONCEPT "User"
+    "City": MONTH
+    "Product": YEAR
+    "Purchase": WEEK
+  }
+  concept "Client" {
+    "Count": LIST CONCEPT "Client"
+    "Title": DAY
+    "Unit Price": LIST STRING
+    "Product": DOUBLE
+    "Account": STRING
+  }
+}

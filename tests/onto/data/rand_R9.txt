@@ -1,0 +1,16 @@
+"Right" {
+  concept "Month" {
+    "Follower": INTEGER
+    "Year": MONTH
+    "Quantity": CONCEPT "Month"
+    "Day": DAY
+    "Client": MONTH
+  }
+  concept "Count" {
+    "Paid": DOUBLE
+    "Friend": CONCEPT "Month"
+  }
+  concept "Code" {
+    "Radius": LIST DOUBLE
+  }
+}

@@ -1,0 +1,19 @@
+"Left" {
+  concept "Birth Date" {
+    "Lon": STRING
+    "Friend": DATE
+  }
+  concept "Radius" {
+    "Birth Date": LIST CONCEPT "Radius"
+    "Centre": MONTH
+    "Lat": DAY
+    "Followee": DATE
+    "Year": YEAR
+  }
+  concept "Month" {
+    "Account": CONCEPT "Month"
+    "Code": DAY
+    "Y": YEAR
+    "Friend": CONCEPT "Month"
+  }
+}

@@ -1,0 +1,19 @@
+"Store" {
+  concept "Client" {
+    "Full Name": STRING
+    "Mail": STRING
+    "Year of Birth": INTEGER
+    "Purchases": LIST CONCEPT "Purchase"
+  }
+  concept "Purchase" {
+    "Purchase Date": DATE
+    "Amount": DOUBLE
+    "Articles": LIST CONCEPT "Item"
+    "Paid": BOOLEAN
+  }
+  concept "Item" {
+    "Item Name": STRING
+    "Unit Price": DOUBLE
+    "Count": INTEGER
+  }
+}

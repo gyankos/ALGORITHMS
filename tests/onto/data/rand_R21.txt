@@ -1,0 +1,17 @@
+"Right" {
+  concept "Week" {
+    "Article": BOOLEAN
+    "Total": CONCEPT "Week"
+  }
+  concept "Name" {
+    "Centre": LIST CONCEPT "Week"
+    "Quantity": CONCEPT "Name"
+    "Mail": YEAR
+  }
+  concept "Flag" {
+    "Date": LIST DAY
+    "Item": WEEK
+    "Id": STRING
+    "Customer": LIST WEEK
+  }
+}

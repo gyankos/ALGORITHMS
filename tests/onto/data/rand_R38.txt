@@ -1,0 +1,8 @@
+"Right" {
+  concept "City" {
+    "Birth Date": YEAR
+    "Product": WEEK
+    "Label": LIST CONCEPT "City"
+    "Count": CONCEPT "City"
+  }
+}

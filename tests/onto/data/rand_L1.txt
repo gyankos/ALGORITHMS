@@ -1,0 +1,5 @@
+"Left" {
+  concept "Year" {
+    "Flag": MONTH
+  }
+}

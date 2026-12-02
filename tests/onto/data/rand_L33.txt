@@ -1,0 +1,15 @@
+"Left" {
+  concept "Day" {
+    "Twitter Account": CONCEPT "Day"
+    "X": LIST DOUBLE
+    "Lat": STRING
+    "Month": LIST DAY
+  }
+  concept "Item" {
+    "Town": DATE
+    "Surname": DATE
+    "Mail": CONCEPT "Day"
+    "X": WEEK
+    "Friend": YEAR
+  }
+}

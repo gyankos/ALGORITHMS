@@ -1,0 +1,30 @@
+RUN refine=false before=false
+CONCEPT Left.Friend -> Right.Year 8.000000000
+CONCEPT Left.User -> Right.Year 4.000000000
+FIELD Left.Friend.Total -> Right.Year.Total 0.000000000
+FIELD Left.User.Flag -> Right.Year.Flag 0.000000000
+FIELD Left.User.Followee -> Right.Year.Followee 0.000000000
+RUN refine=false before=true
+CONCEPT Left.Friend -> Right.Year 8.000000000
+CONCEPT Left.User -> Right.Year 4.000000000
+FIELD Left.Friend.Total -> Right.Year.Total 0.000000000
+FIELD Left.User.Flag -> Right.Year.Flag 0.000000000
+FIELD Left.User.Followee -> Right.Year.Followee 0.000000000
+RUN refine=true before=false
+CONCEPT Left.Friend -> Right.Year 5.733333333
+CONCEPT Left.User -> Right.Year 2.666666667
+FIELD Left.Friend.Center -> Right.Year.Followee 1.100000000
+FIELD Left.Friend.City -> Right.Year.Followee 1.100000000
+FIELD Left.Friend.Total -> Right.Year.Total 0.000000000
+FIELD Left.User.City -> Right.Year.Account 2.000000000
+FIELD Left.User.Flag -> Right.Year.Flag 0.000000000
+FIELD Left.User.Followee -> Right.Year.Followee 0.000000000
+RUN refine=true before=true
+CONCEPT Left.Friend -> Right.Year 5.733333333
+CONCEPT Left.User -> Right.Year 2.666666667
+FIELD Left.Friend.Center -> Right.Year.Followee 1.100000000
+FIELD Left.Friend.City -> Right.Year.Followee 1.100000000
+FIELD Left.Friend.Total -> Right.Year.Total 0.000000000
+FIELD Left.User.City -> Right.Year.Account 2.000000000
+FIELD Left.User.Flag -> Right.Year.Flag 0.000000000
+FIELD Left.User.Followee -> Right.Year.Followee 0.000000000

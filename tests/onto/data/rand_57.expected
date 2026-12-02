@@ -1,0 +1,20 @@
+RUN refine=false before=false
+CONCEPT Left.Email -> Right.Follower 6.855555556
+CONCEPT Left.Follower -> Right.Week 5.800000000
+FIELD Left.Email.Center -> Right.Follower.Month 0.855555556
+FIELD Left.Follower.Client -> Right.Week.Week 1.000000000
+RUN refine=false before=true
+CONCEPT Left.Email -> Right.Follower 6.855555556
+CONCEPT Left.Follower -> Right.Week 5.800000000
+FIELD Left.Email.Center -> Right.Follower.Month 0.855555556
+FIELD Left.Follower.Client -> Right.Week.Week 1.000000000
+RUN refine=true before=false
+CONCEPT Left.Email -> Right.Follower 6.855555556
+CONCEPT Left.Follower -> Right.Week 5.800000000
+FIELD Left.Email.Center -> Right.Follower.Month 0.855555556
+FIELD Left.Follower.Client -> Right.Week.Week 1.000000000
+RUN refine=true before=true
+CONCEPT Left.Email -> Right.Follower 6.855555556
+CONCEPT Left.Follower -> Right.Week 5.800000000
+FIELD Left.Email.Center -> Right.Follower.Month 0.855555556
+FIELD Left.Follower.Client -> Right.Week.Week 1.000000000

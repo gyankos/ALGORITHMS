@@ -1,0 +1,8 @@
+"Left" {
+  concept "Week" {
+    "Town": DAY
+    "Label": INTEGER
+    "Customer": CONCEPT "Week"
+    "Price": BOOLEAN
+  }
+}

@@ -1,0 +1,21 @@
+"Left" {
+  concept "Centre" {
+    "Town": STRING
+    "Follower": LIST DOUBLE
+  }
+  concept "Mail" {
+    "Radius": LIST CONCEPT "Mail"
+    "Twitter Account": INTEGER
+  }
+  concept "X" {
+    "Point": CONCEPT "X"
+    "Address": CONCEPT "Mail"
+    "Total": INTEGER
+  }
+  concept "Quantity" {
+    "Surname": INTEGER
+    "Item": CONCEPT "Mail"
+    "Week": DOUBLE
+    "Paid": CONCEPT "Quantity"
+  }
+}

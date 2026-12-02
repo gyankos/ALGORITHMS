@@ -1,0 +1,6 @@
+"Right" {
+  concept "Friend" {
+    "Twitter Account": WEEK
+    "Date": MONTH
+  }
+}

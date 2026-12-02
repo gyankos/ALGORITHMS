@@ -1,0 +1,9 @@
+"Left" {
+  concept "Address" {
+    "Date": DOUBLE
+    "Y": CONCEPT "Address"
+    "Year": LIST INTEGER
+    "City": LIST DATE
+    "Id": MONTH
+  }
+}

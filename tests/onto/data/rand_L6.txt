@@ -1,0 +1,12 @@
+"Left" {
+  concept "Account" {
+    "Amount": STRING
+  }
+  concept "Total" {
+    "Code": MONTH
+    "Product": DATE
+  }
+  concept "City" {
+    "Product": STRING
+  }
+}

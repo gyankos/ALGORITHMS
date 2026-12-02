@@ -1,0 +1,5 @@
+"Left" {
+  concept "X" {
+    "User": LIST CONCEPT "X"
+  }
+}

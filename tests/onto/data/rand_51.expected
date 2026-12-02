@@ -1,0 +1,12 @@
+RUN refine=false before=false
+CONCEPT Left.Lon -> Right.Unit Price 3.100000000
+FIELD Left.Lon.Item -> Right.Unit Price.Customer 1.100000000
+RUN refine=false before=true
+CONCEPT Left.Lon -> Right.Unit Price 3.100000000
+FIELD Left.Lon.Item -> Right.Unit Price.Customer 1.100000000
+RUN refine=true before=false
+CONCEPT Left.Lon -> Right.Unit Price 3.100000000
+FIELD Left.Lon.Item -> Right.Unit Price.Customer 1.100000000
+RUN refine=true before=true
+CONCEPT Left.Lon -> Right.Unit Price 3.100000000
+FIELD Left.Lon.Item -> Right.Unit Price.Customer 1.100000000

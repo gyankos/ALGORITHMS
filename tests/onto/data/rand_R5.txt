@@ -1,0 +1,13 @@
+"Right" {
+  concept "Year" {
+    "City": CONCEPT "Year"
+    "Title": LIST INTEGER
+  }
+  concept "Account" {
+    "Surname": LIST BOOLEAN
+    "Client": LIST DAY
+    "Price": YEAR
+    "Unit Price": INTEGER
+    "Town": DOUBLE
+  }
+}

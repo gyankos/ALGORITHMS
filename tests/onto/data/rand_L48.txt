@@ -1,0 +1,17 @@
+"Left" {
+  concept "Item" {
+    "Lat": LIST CONCEPT "Item"
+  }
+  concept "Date" {
+    "Mail": LIST CONCEPT "Item"
+    "Amount": BOOLEAN
+    "User": CONCEPT "Item"
+    "Email": DOUBLE
+  }
+  concept "Amount" {
+    "Birth Date": DATE
+    "Title": LIST DATE
+    "Count": CONCEPT "Item"
+    "Quantity": CONCEPT "Date"
+  }
+}

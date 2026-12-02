@@ -1,0 +1,4 @@
+RUN refine=false before=false
+RUN refine=false before=true
+RUN refine=true before=false
+RUN refine=true before=true

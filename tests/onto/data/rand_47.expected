@@ -1,0 +1,20 @@
+RUN refine=false before=false
+CONCEPT Left.Quantity -> Right.Friend 5.043589744
+FIELD Left.Quantity.Label -> Right.Friend.Total 1.100000000
+FIELD Left.Quantity.Mail -> Right.Friend.Total 1.100000000
+FIELD Left.Quantity.Quantity -> Right.Friend.Article 0.930769231
+RUN refine=false before=true
+CONCEPT Left.Quantity -> Right.Friend 5.043589744
+FIELD Left.Quantity.Label -> Right.Friend.Total 1.100000000
+FIELD Left.Quantity.Mail -> Right.Friend.Total 1.100000000
+FIELD Left.Quantity.Quantity -> Right.Friend.Article 0.930769231
+RUN refine=true before=false
+CONCEPT Left.Quantity -> Right.Friend 5.043589744
+FIELD Left.Quantity.Label -> Right.Friend.Total 1.100000000
+FIELD Left.Quantity.Mail -> Right.Friend.Total 1.100000000
+FIELD Left.Quantity.Quantity -> Right.Friend.Article 0.930769231
+RUN refine=true before=true
+CONCEPT Left.Quantity -> Right.Friend 5.043589744
+FIELD Left.Quantity.Label -> Right.Friend.Total 1.100000000
+FIELD Left.Quantity.Mail -> Right.Friend.Total 1.100000000
+FIELD Left.Quantity.Quantity -> Right.Friend.Article 0.930769231

@@ -1,0 +1,9 @@
+"Right" {
+  concept "Lon" {
+    "User": CONCEPT "Lon"
+    "Id": BOOLEAN
+  }
+  concept "Y" {
+    "Order": LIST DAY
+  }
+}

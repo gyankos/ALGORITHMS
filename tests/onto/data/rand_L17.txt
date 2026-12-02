@@ -1,0 +1,21 @@
+"Left" {
+  concept "X" {
+    "Product": STRING
+    "Client": WEEK
+    "Article": YEAR
+  }
+  concept "Address" {
+    "Flag": DOUBLE
+    "Day": CONCEPT "X"
+    "Town": INTEGER
+  }
+  concept "Year" {
+    "Year": LIST MONTH
+    "Item": CONCEPT "Address"
+    "Unit Price": CONCEPT "Year"
+    "Radius": WEEK
+  }
+  concept "Client" {
+    "Mail": CONCEPT "Client"
+  }
+}

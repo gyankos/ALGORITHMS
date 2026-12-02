@@ -1,0 +1,12 @@
+RUN refine=false before=false
+CONCEPT Left.Customer -> Right.Order 1.918181818
+FIELD Left.Customer.Paid -> Right.Order.Code 1.100000000
+RUN refine=false before=true
+CONCEPT Left.Customer -> Right.Order 1.918181818
+FIELD Left.Customer.Paid -> Right.Order.Code 1.100000000
+RUN refine=true before=false
+CONCEPT Left.Customer -> Right.Order 1.918181818
+FIELD Left.Customer.Paid -> Right.Order.Code 1.100000000
+RUN refine=true before=true
+CONCEPT Left.Customer -> Right.Order 1.918181818
+FIELD Left.Customer.Paid -> Right.Order.Code 1.100000000

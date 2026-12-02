@@ -1,0 +1,7 @@
+"Left" {
+  concept "Birth Date" {
+    "Year": WEEK
+    "Follower": DAY
+    "Title": LIST MONTH
+  }
+}

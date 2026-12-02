@@ -1,0 +1,16 @@
+RUN refine=false before=false
+CONCEPT Left.Follower -> Right.Month 7.833333333
+FIELD Left.Follower.Amount -> Right.Month.Order 2.000000000
+FIELD Left.Follower.Amount -> Right.Month.Unit Price 1.666666667
+RUN refine=false before=true
+CONCEPT Left.Follower -> Right.Month 7.833333333
+FIELD Left.Follower.Amount -> Right.Month.Order 2.000000000
+FIELD Left.Follower.Amount -> Right.Month.Unit Price 1.666666667
+RUN refine=true before=false
+CONCEPT Left.Follower -> Right.Month 7.833333333
+FIELD Left.Follower.Amount -> Right.Month.Order 2.000000000
+FIELD Left.Follower.Amount -> Right.Month.Unit Price 1.666666667
+RUN refine=true before=true
+CONCEPT Left.Follower -> Right.Month 7.833333333
+FIELD Left.Follower.Amount -> Right.Month.Order 2.000000000
+FIELD Left.Follower.Amount -> Right.Month.Unit Price 1.666666667

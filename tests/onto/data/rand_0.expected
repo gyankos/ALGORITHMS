@@ -1,0 +1,22 @@
+RUN refine=false before=false
+CONCEPT Left.Follower -> Right.Friend 4.733333333
+CONCEPT Left.Mail -> Right.Friend 5.000000000
+FIELD Left.Follower.Paid -> Right.Friend.Mail 0.733333333
+FIELD Left.Mail.Surname -> Right.Friend.Surname 0.000000000
+RUN refine=false before=true
+CONCEPT Left.Follower -> Right.Friend 4.733333333
+CONCEPT Left.Mail -> Right.Friend 5.000000000
+FIELD Left.Follower.Paid -> Right.Friend.Mail 0.733333333
+FIELD Left.Mail.Surname -> Right.Friend.Surname 0.000000000
+RUN refine=true before=false
+CONCEPT Left.Follower -> Right.Friend 4.733333333
+CONCEPT Left.Mail -> Right.Friend 3.550000000
+FIELD Left.Follower.Paid -> Right.Friend.Mail 0.733333333
+FIELD Left.Mail.Lon -> Right.Friend.Mail 1.100000000
+FIELD Left.Mail.Surname -> Right.Friend.Surname 0.000000000
+RUN refine=true before=true
+CONCEPT Left.Follower -> Right.Friend 4.733333333
+CONCEPT Left.Mail -> Right.Friend 3.550000000
+FIELD Left.Follower.Paid -> Right.Friend.Mail 0.733333333
+FIELD Left.Mail.Lon -> Right.Friend.Mail 1.100000000
+FIELD Left.Mail.Surname -> Right.Friend.Surname 0.000000000

@@ -1,0 +1,20 @@
+RUN refine=false before=false
+CONCEPT X.User -> Facebook.User 3.276524645
+FIELD X.User.Account -> Facebook.User.Twitter Account 0.333333333
+FIELD X.User.Followee -> Facebook.User.Follower 0.248120301
+FIELD X.User.Follower -> Facebook.User.Follower 0.248120301
+RUN refine=false before=true
+CONCEPT X.User -> Facebook.User 3.276524645
+FIELD X.User.Account -> Facebook.User.Twitter Account 0.333333333
+FIELD X.User.Followee -> Facebook.User.Follower 0.248120301
+FIELD X.User.Follower -> Facebook.User.Follower 0.248120301
+RUN refine=true before=false
+CONCEPT X.User -> Facebook.User 3.333333333
+FIELD X.User.Account -> Facebook.User.Twitter Account 0.333333333
+FIELD X.User.Followee -> Facebook.User.Follower 0.333333333
+FIELD X.User.Follower -> Facebook.User.Follower 0.333333333
+RUN refine=true before=true
+CONCEPT X.User -> Facebook.User 3.333333333
+FIELD X.User.Account -> Facebook.User.Twitter Account 0.333333333
+FIELD X.User.Followee -> Facebook.User.Follower 0.333333333
+FIELD X.User.Follower -> Facebook.User.Follower 0.333333333

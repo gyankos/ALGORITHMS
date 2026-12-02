@@ -1,0 +1,8 @@
+"Left" {
+  concept "Full Name" {
+    "Mail": YEAR
+    "Center": DATE
+    "Birth Date": CONCEPT "Full Name"
+    "Article": LIST INTEGER
+  }
+}

@@ -1,0 +1,24 @@
+RUN refine=false before=false
+CONCEPT Left.Amount -> Right.Centre 6.577777778
+CONCEPT Left.Date -> Right.Name 8.000000000
+FIELD Left.Amount.Birth Date -> Right.Centre.Lat 0.777777778
+FIELD Left.Date.Email -> Right.Name.Email 0.000000000
+RUN refine=false before=true
+CONCEPT Left.Amount -> Right.Centre 6.577777778
+CONCEPT Left.Date -> Right.Name 8.000000000
+FIELD Left.Amount.Birth Date -> Right.Centre.Lat 0.777777778
+FIELD Left.Date.Email -> Right.Name.Email 0.000000000
+RUN refine=true before=false
+CONCEPT Left.Amount -> Right.Point 5.177777778
+CONCEPT Left.Date -> Right.Name 6.833333333
+FIELD Left.Amount.Birth Date -> Right.Point.Date 0.800000000
+FIELD Left.Amount.Title -> Right.Point.Total 2.000000000
+FIELD Left.Date.Amount -> Right.Name.Unit Price 1.666666667
+FIELD Left.Date.Email -> Right.Name.Email 0.000000000
+RUN refine=true before=true
+CONCEPT Left.Amount -> Right.Point 5.177777778
+CONCEPT Left.Date -> Right.Name 6.833333333
+FIELD Left.Amount.Birth Date -> Right.Point.Date 0.800000000
+FIELD Left.Amount.Title -> Right.Point.Total 2.000000000
+FIELD Left.Date.Amount -> Right.Name.Unit Price 1.666666667
+FIELD Left.Date.Email -> Right.Name.Email 0.000000000

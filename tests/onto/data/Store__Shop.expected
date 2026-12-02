@@ -1,0 +1,44 @@
+RUN refine=false before=false
+CONCEPT Store.Client -> Shop.Customer 3.203174603
+CONCEPT Store.Item -> Shop.Customer 6.333333333
+CONCEPT Store.Purchase -> Shop.Order 6.538461538
+FIELD Store.Client.Full Name -> Shop.Customer.Name 0.333333333
+FIELD Store.Client.Mail -> Shop.Customer.Email 0.142857143
+FIELD Store.Client.Year of Birth -> Shop.Customer.Birth Year 0.133333333
+FIELD Store.Item.Item Name -> Shop.Customer.Name 0.333333333
+FIELD Store.Purchase.Purchase Date -> Shop.Order.Date 0.538461538
+RUN refine=false before=true
+CONCEPT Store.Client -> Shop.Customer 3.203174603
+CONCEPT Store.Item -> Shop.Customer 6.333333333
+CONCEPT Store.Purchase -> Shop.Order 6.538461538
+FIELD Store.Client.Full Name -> Shop.Customer.Name 0.333333333
+FIELD Store.Client.Mail -> Shop.Customer.Email 0.142857143
+FIELD Store.Client.Year of Birth -> Shop.Customer.Birth Year 0.133333333
+FIELD Store.Item.Item Name -> Shop.Customer.Name 0.333333333
+FIELD Store.Purchase.Purchase Date -> Shop.Order.Date 0.538461538
+RUN refine=true before=false
+CONCEPT Store.Client -> Shop.Customer 3.203174603
+CONCEPT Store.Item -> Shop.Product 1.630303030
+CONCEPT Store.Purchase -> Shop.Order 3.879487179
+FIELD Store.Client.Full Name -> Shop.Customer.Name 0.333333333
+FIELD Store.Client.Mail -> Shop.Customer.Email 0.142857143
+FIELD Store.Client.Year of Birth -> Shop.Customer.Birth Year 0.133333333
+FIELD Store.Item.Count -> Shop.Product.Quantity 0.818181818
+FIELD Store.Item.Item Name -> Shop.Product.Title 0.800000000
+FIELD Store.Item.Unit Price -> Shop.Product.Price 0.272727273
+FIELD Store.Purchase.Amount -> Shop.Order.Total 1.000000000
+FIELD Store.Purchase.Paid -> Shop.Order.Total 1.100000000
+FIELD Store.Purchase.Purchase Date -> Shop.Order.Date 0.538461538
+RUN refine=true before=true
+CONCEPT Store.Client -> Shop.Customer 3.203174603
+CONCEPT Store.Item -> Shop.Product 1.630303030
+CONCEPT Store.Purchase -> Shop.Order 3.879487179
+FIELD Store.Client.Full Name -> Shop.Customer.Name 0.333333333
+FIELD Store.Client.Mail -> Shop.Customer.Email 0.142857143
+FIELD Store.Client.Year of Birth -> Shop.Customer.Birth Year 0.133333333
+FIELD Store.Item.Count -> Shop.Product.Quantity 0.818181818
+FIELD Store.Item.Item Name -> Shop.Product.Title 0.800000000
+FIELD Store.Item.Unit Price -> Shop.Product.Price 0.272727273
+FIELD Store.Purchase.Amount -> Shop.Order.Total 1.000000000
+FIELD Store.Purchase.Paid -> Shop.Order.Total 1.100000000
+FIELD Store.Purchase.Purchase Date -> Shop.Order.Date 0.538461538

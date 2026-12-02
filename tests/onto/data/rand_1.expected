@@ -1,0 +1,12 @@
+RUN refine=false before=false
+CONCEPT Left.Year -> Right.Radius 4.000000000
+FIELD Left.Year.Flag -> Right.Radius.Price 1.000000000
+RUN refine=false before=true
+CONCEPT Left.Year -> Right.Radius 4.000000000
+FIELD Left.Year.Flag -> Right.Radius.Price 1.000000000
+RUN refine=true before=false
+CONCEPT Left.Year -> Right.Radius 4.000000000
+FIELD Left.Year.Flag -> Right.Radius.Price 1.000000000
+RUN refine=true before=true
+CONCEPT Left.Year -> Right.Radius 4.000000000
+FIELD Left.Year.Flag -> Right.Radius.Price 1.000000000

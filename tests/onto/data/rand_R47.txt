@@ -1,0 +1,13 @@
+"Right" {
+  concept "Center" {
+    "Week": WEEK
+    "Purchase": LIST CONCEPT "Center"
+    "Y": DOUBLE
+  }
+  concept "Friend" {
+    "Total": STRING
+    "Code": STRING
+    "Friend": INTEGER
+    "Article": LIST STRING
+  }
+}

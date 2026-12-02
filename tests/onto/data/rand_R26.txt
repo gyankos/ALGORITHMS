@@ -1,0 +1,13 @@
+"Right" {
+  concept "Id" {
+    "Purchase": DOUBLE
+    "Id": CONCEPT "Id"
+    "Month": LIST YEAR
+    "Customer": LIST INTEGER
+  }
+  concept "Purchase" {
+    "Day": STRING
+    "Followee": CONCEPT "Id"
+    "Y": DATE
+  }
+}

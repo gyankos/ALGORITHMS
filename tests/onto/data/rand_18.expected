@@ -1,0 +1,26 @@
+RUN refine=false before=false
+CONCEPT Left.Mail -> Right.Week 5.930769231
+CONCEPT Left.Month -> Right.Week 6.000000000
+FIELD Left.Mail.Birth Date -> Right.Week.Article 0.930769231
+FIELD Left.Month.Friend -> Right.Week.Article 1.000000000
+RUN refine=false before=true
+CONCEPT Left.Mail -> Right.Week 5.930769231
+CONCEPT Left.Month -> Right.Week 6.000000000
+FIELD Left.Mail.Birth Date -> Right.Week.Article 0.930769231
+FIELD Left.Month.Friend -> Right.Week.Article 1.000000000
+RUN refine=true before=false
+CONCEPT Left.Mail -> Right.Week 3.343589744
+CONCEPT Left.Month -> Right.Week 4.500000000
+FIELD Left.Mail.Birth Date -> Right.Week.Article 0.930769231
+FIELD Left.Mail.Lon -> Right.Week.Id 1.100000000
+FIELD Left.Mail.Unit Price -> Right.Week.Id 2.000000000
+FIELD Left.Month.Friend -> Right.Week.Article 1.000000000
+FIELD Left.Month.Name -> Right.Week.Id 2.000000000
+RUN refine=true before=true
+CONCEPT Left.Mail -> Right.Week 3.343589744
+CONCEPT Left.Month -> Right.Week 4.500000000
+FIELD Left.Mail.Birth Date -> Right.Week.Article 0.930769231
+FIELD Left.Mail.Lon -> Right.Week.Id 1.100000000
+FIELD Left.Mail.Unit Price -> Right.Week.Id 2.000000000
+FIELD Left.Month.Friend -> Right.Week.Article 1.000000000
+FIELD Left.Month.Name -> Right.Week.Id 2.000000000

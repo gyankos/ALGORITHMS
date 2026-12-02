@@ -1,0 +1,38 @@
+RUN refine=false before=false
+CONCEPT Left.Flag -> Right.Article 8.000000000
+CONCEPT Left.Friend -> Right.Mail 6.050000000
+CONCEPT Left.Total -> Right.Mail 6.000000000
+FIELD Left.Flag.City -> Right.Article.Amount 1.000000000
+FIELD Left.Friend.Lon -> Right.Mail.City 1.000000000
+FIELD Left.Friend.Lon -> Right.Mail.Radius 1.100000000
+FIELD Left.Total.Paid -> Right.Mail.Id 1.000000000
+RUN refine=false before=true
+CONCEPT Left.Flag -> Right.Article 8.000000000
+CONCEPT Left.Friend -> Right.Mail 6.050000000
+CONCEPT Left.Total -> Right.Mail 6.000000000
+FIELD Left.Flag.City -> Right.Article.Amount 1.000000000
+FIELD Left.Friend.Lon -> Right.Mail.City 1.000000000
+FIELD Left.Friend.Lon -> Right.Mail.Radius 1.100000000
+FIELD Left.Total.Paid -> Right.Mail.Id 1.000000000
+RUN refine=true before=false
+CONCEPT Left.Flag -> Right.Mail 4.000000000
+CONCEPT Left.Friend -> Right.Mail 6.050000000
+CONCEPT Left.Total -> Right.Mail 6.000000000
+FIELD Left.Flag.City -> Right.Mail.City 0.000000000
+FIELD Left.Flag.Mail -> Right.Mail.Radius 2.000000000
+FIELD Left.Flag.Paid -> Right.Mail.Id 1.000000000
+FIELD Left.Flag.Town -> Right.Mail.City 1.000000000
+FIELD Left.Friend.Lon -> Right.Mail.City 1.000000000
+FIELD Left.Friend.Lon -> Right.Mail.Radius 1.100000000
+FIELD Left.Total.Paid -> Right.Mail.Id 1.000000000
+RUN refine=true before=true
+CONCEPT Left.Flag -> Right.Mail 4.000000000
+CONCEPT Left.Friend -> Right.Mail 6.050000000
+CONCEPT Left.Total -> Right.Mail 6.000000000
+FIELD Left.Flag.City -> Right.Mail.City 0.000000000
+FIELD Left.Flag.Mail -> Right.Mail.Radius 2.000000000
+FIELD Left.Flag.Paid -> Right.Mail.Id 1.000000000
+FIELD Left.Flag.Town -> Right.Mail.City 1.000000000
+FIELD Left.Friend.Lon -> Right.Mail.City 1.000000000
+FIELD Left.Friend.Lon -> Right.Mail.Radius 1.100000000
+FIELD Left.Total.Paid -> Right.Mail.Id 1.000000000

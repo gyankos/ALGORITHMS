@@ -1,0 +1,13 @@
+"Left" {
+  concept "Email" {
+    "Total": CONCEPT "Email"
+    "Center": LIST DAY
+  }
+  concept "Follower" {
+    "Centre": LIST DOUBLE
+    "Order": CONCEPT "Email"
+    "Account": WEEK
+    "Count": INTEGER
+    "Client": DAY
+  }
+}

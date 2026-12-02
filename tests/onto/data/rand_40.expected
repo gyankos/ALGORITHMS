@@ -1,0 +1,12 @@
+RUN refine=false before=false
+CONCEPT Left.Radius -> Right.Email 5.285714286
+FIELD Left.Radius.Followee -> Right.Email.Follower 0.285714286
+RUN refine=false before=true
+CONCEPT Left.Radius -> Right.Email 5.285714286
+FIELD Left.Radius.Followee -> Right.Email.Follower 0.285714286
+RUN refine=true before=false
+CONCEPT Left.Radius -> Right.Email 5.285714286
+FIELD Left.Radius.Followee -> Right.Email.Follower 0.285714286
+RUN refine=true before=true
+CONCEPT Left.Radius -> Right.Email 5.285714286
+FIELD Left.Radius.Followee -> Right.Email.Follower 0.285714286

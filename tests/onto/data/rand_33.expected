@@ -1,0 +1,34 @@
+RUN refine=false before=false
+CONCEPT Left.Day -> Right.Month 8.000000000
+CONCEPT Left.Item -> Right.Product 7.133333333
+FIELD Left.Day.Lat -> Right.Month.Lat 0.000000000
+FIELD Left.Item.Friend -> Right.Product.Client 1.200000000
+FIELD Left.Item.Friend -> Right.Product.Code 1.100000000
+FIELD Left.Item.X -> Right.Product.Code 1.100000000
+RUN refine=false before=true
+CONCEPT Left.Day -> Right.Month 8.000000000
+CONCEPT Left.Item -> Right.Product 7.133333333
+FIELD Left.Day.Lat -> Right.Month.Lat 0.000000000
+FIELD Left.Item.Friend -> Right.Product.Client 1.200000000
+FIELD Left.Item.Friend -> Right.Product.Code 1.100000000
+FIELD Left.Item.X -> Right.Product.Code 1.100000000
+RUN refine=true before=false
+CONCEPT Left.Day -> Right.Month 6.333333333
+CONCEPT Left.Item -> Right.Month 7.100000000
+FIELD Left.Day.Lat -> Right.Month.Lat 0.000000000
+FIELD Left.Day.Month -> Right.Month.Article 2.000000000
+FIELD Left.Day.X -> Right.Month.Article 2.000000000
+FIELD Left.Item.Friend -> Right.Month.Lat 1.100000000
+FIELD Left.Item.Surname -> Right.Month.Lat 1.100000000
+FIELD Left.Item.Town -> Right.Month.Lat 1.100000000
+FIELD Left.Item.X -> Right.Month.Lat 1.100000000
+RUN refine=true before=true
+CONCEPT Left.Day -> Right.Month 6.333333333
+CONCEPT Left.Item -> Right.Month 7.100000000
+FIELD Left.Day.Lat -> Right.Month.Lat 0.000000000
+FIELD Left.Day.Month -> Right.Month.Article 2.000000000
+FIELD Left.Day.X -> Right.Month.Article 2.000000000
+FIELD Left.Item.Friend -> Right.Month.Lat 1.100000000
+FIELD Left.Item.Surname -> Right.Month.Lat 1.100000000
+FIELD Left.Item.Town -> Right.Month.Lat 1.100000000
+FIELD Left.Item.X -> Right.Month.Lat 1.100000000

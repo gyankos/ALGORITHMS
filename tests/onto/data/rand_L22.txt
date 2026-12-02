@@ -1,0 +1,12 @@
+"Left" {
+  concept "Email" {
+    "User": CONCEPT "Email"
+    "Mail": LIST CONCEPT "Email"
+    "Paid": CONCEPT "Email"
+  }
+  concept "Centre" {
+    "Customer": STRING
+    "Unit Price": LIST STRING
+    "Mail": INTEGER
+  }
+}

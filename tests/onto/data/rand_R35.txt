@@ -1,0 +1,5 @@
+"Right" {
+  concept "Product" {
+    "Email": BOOLEAN
+  }
+}

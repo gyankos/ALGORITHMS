@@ -1,0 +1,12 @@
+RUN refine=false before=false
+CONCEPT Left.Surname -> Right.Count 5.000000000
+FIELD Left.Surname.Surname -> Right.Count.Surname 0.000000000
+RUN refine=false before=true
+CONCEPT Left.Surname -> Right.Count 5.000000000
+FIELD Left.Surname.Surname -> Right.Count.Surname 0.000000000
+RUN refine=true before=false
+CONCEPT Left.Surname -> Right.City 5.000000000
+FIELD Left.Surname.Order -> Right.City.Item 2.000000000
+RUN refine=true before=true
+CONCEPT Left.Surname -> Right.City 5.000000000
+FIELD Left.Surname.Order -> Right.City.Item 2.000000000

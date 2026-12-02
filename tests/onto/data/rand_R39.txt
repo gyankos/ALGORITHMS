@@ -1,0 +1,5 @@
+"Right" {
+  concept "Account" {
+    "Friend": WEEK
+  }
+}

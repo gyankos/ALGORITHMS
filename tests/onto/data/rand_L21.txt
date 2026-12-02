@@ -1,0 +1,12 @@
+"Left" {
+  concept "Radius" {
+    "Paid": DOUBLE
+    "Email": LIST INTEGER
+    "Centre": STRING
+  }
+  concept "Count" {
+    "Y": DAY
+    "Name": LIST MONTH
+    "Total": STRING
+  }
+}

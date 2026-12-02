@@ -1,0 +1,30 @@
+RUN refine=false before=false
+CONCEPT Left.Count -> Right.Flag 5.050000000
+CONCEPT Left.Radius -> Right.Name 5.285714286
+FIELD Left.Count.Total -> Right.Flag.Id 1.000000000
+FIELD Left.Count.Y -> Right.Flag.Date 1.100000000
+FIELD Left.Radius.Email -> Right.Name.Mail 0.285714286
+RUN refine=false before=true
+CONCEPT Left.Count -> Right.Flag 5.050000000
+CONCEPT Left.Radius -> Right.Name 5.285714286
+FIELD Left.Count.Total -> Right.Flag.Id 1.000000000
+FIELD Left.Count.Y -> Right.Flag.Date 1.100000000
+FIELD Left.Radius.Email -> Right.Name.Mail 0.285714286
+RUN refine=true before=false
+CONCEPT Left.Count -> Right.Flag 3.233333333
+CONCEPT Left.Radius -> Right.Name 1.761904762
+FIELD Left.Count.Name -> Right.Flag.Customer 1.600000000
+FIELD Left.Count.Total -> Right.Flag.Id 1.000000000
+FIELD Left.Count.Y -> Right.Flag.Date 1.100000000
+FIELD Left.Radius.Centre -> Right.Name.Centre 0.000000000
+FIELD Left.Radius.Email -> Right.Name.Mail 0.285714286
+FIELD Left.Radius.Paid -> Right.Name.Quantity 2.000000000
+RUN refine=true before=true
+CONCEPT Left.Count -> Right.Flag 3.233333333
+CONCEPT Left.Radius -> Right.Name 1.761904762
+FIELD Left.Count.Name -> Right.Flag.Customer 1.600000000
+FIELD Left.Count.Total -> Right.Flag.Id 1.000000000
+FIELD Left.Count.Y -> Right.Flag.Date 1.100000000
+FIELD Left.Radius.Centre -> Right.Name.Centre 0.000000000
+FIELD Left.Radius.Email -> Right.Name.Mail 0.285714286
+FIELD Left.Radius.Paid -> Right.Name.Quantity 2.000000000

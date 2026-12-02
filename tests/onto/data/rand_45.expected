@@ -1,0 +1,22 @@
+RUN refine=false before=false
+CONCEPT Left.Week -> Right.Name 6.026666667
+FIELD Left.Week.Price -> Right.Name.Customer 1.100000000
+FIELD Left.Week.Town -> Right.Name.City 1.100000000
+FIELD Left.Week.Town -> Right.Name.Customer 0.880000000
+RUN refine=false before=true
+CONCEPT Left.Week -> Right.Name 6.026666667
+FIELD Left.Week.Price -> Right.Name.Customer 1.100000000
+FIELD Left.Week.Town -> Right.Name.City 1.100000000
+FIELD Left.Week.Town -> Right.Name.Customer 0.880000000
+RUN refine=true before=false
+CONCEPT Left.Week -> Right.Name 4.270000000
+FIELD Left.Week.Label -> Right.Name.X 2.000000000
+FIELD Left.Week.Price -> Right.Name.Customer 1.100000000
+FIELD Left.Week.Town -> Right.Name.City 1.100000000
+FIELD Left.Week.Town -> Right.Name.Customer 0.880000000
+RUN refine=true before=true
+CONCEPT Left.Week -> Right.Name 4.270000000
+FIELD Left.Week.Label -> Right.Name.X 2.000000000
+FIELD Left.Week.Price -> Right.Name.Customer 1.100000000
+FIELD Left.Week.Town -> Right.Name.City 1.100000000
+FIELD Left.Week.Town -> Right.Name.Customer 0.880000000

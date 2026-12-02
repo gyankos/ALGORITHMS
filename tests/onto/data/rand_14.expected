@@ -1,0 +1,16 @@
+RUN refine=false before=false
+CONCEPT Left.Count -> Right.Count 4.100000000
+FIELD Left.Count.Address -> Right.Count.Year 1.100000000
+FIELD Left.Count.Surname -> Right.Count.Year 1.100000000
+RUN refine=false before=true
+CONCEPT Left.Count -> Right.Count 4.100000000
+FIELD Left.Count.Address -> Right.Count.Year 1.100000000
+FIELD Left.Count.Surname -> Right.Count.Year 1.100000000
+RUN refine=true before=false
+CONCEPT Left.Count -> Right.Count 4.100000000
+FIELD Left.Count.Address -> Right.Count.Year 1.100000000
+FIELD Left.Count.Surname -> Right.Count.Year 1.100000000
+RUN refine=true before=true
+CONCEPT Left.Count -> Right.Count 4.100000000
+FIELD Left.Count.Address -> Right.Count.Year 1.100000000
+FIELD Left.Count.Surname -> Right.Count.Year 1.100000000

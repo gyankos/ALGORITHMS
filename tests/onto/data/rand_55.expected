@@ -1,0 +1,22 @@
+RUN refine=false before=false
+CONCEPT Left.Client -> Right.Code 3.611111111
+FIELD Left.Client.Amount -> Right.Code.Quantity 0.833333333
+FIELD Left.Client.Amount -> Right.Code.Radius 1.000000000
+FIELD Left.Client.Radius -> Right.Code.Radius 0.000000000
+RUN refine=false before=true
+CONCEPT Left.Client -> Right.Code 3.611111111
+FIELD Left.Client.Amount -> Right.Code.Quantity 0.833333333
+FIELD Left.Client.Amount -> Right.Code.Radius 1.000000000
+FIELD Left.Client.Radius -> Right.Code.Radius 0.000000000
+RUN refine=true before=false
+CONCEPT Left.Client -> Right.Code 1.958333333
+FIELD Left.Client.Amount -> Right.Code.Quantity 0.833333333
+FIELD Left.Client.Amount -> Right.Code.Radius 1.000000000
+FIELD Left.Client.Radius -> Right.Code.Radius 0.000000000
+FIELD Left.Client.X -> Right.Code.Count 2.000000000
+RUN refine=true before=true
+CONCEPT Left.Client -> Right.Code 1.958333333
+FIELD Left.Client.Amount -> Right.Code.Quantity 0.833333333
+FIELD Left.Client.Amount -> Right.Code.Radius 1.000000000
+FIELD Left.Client.Radius -> Right.Code.Radius 0.000000000
+FIELD Left.Client.X -> Right.Code.Count 2.000000000

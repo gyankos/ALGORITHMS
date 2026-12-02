@@ -1,0 +1,38 @@
+RUN refine=false before=false
+CONCEPT Left.Birth Date -> Right.Radius 6.000000000
+CONCEPT Left.Quantity -> Right.Id 9.000000000
+CONCEPT Left.Week -> Right.Id 7.000000000
+FIELD Left.Birth Date.Product -> Right.Radius.Purchase 1.000000000
+FIELD Left.Quantity.Account -> Right.Id.Label 1.000000000
+FIELD Left.Week.Label -> Right.Id.Label 0.000000000
+RUN refine=false before=true
+CONCEPT Left.Birth Date -> Right.Radius 6.000000000
+CONCEPT Left.Quantity -> Right.Id 9.000000000
+CONCEPT Left.Week -> Right.Id 7.000000000
+FIELD Left.Birth Date.Product -> Right.Radius.Purchase 1.000000000
+FIELD Left.Quantity.Account -> Right.Id.Label 1.000000000
+FIELD Left.Week.Label -> Right.Id.Label 0.000000000
+RUN refine=true before=false
+CONCEPT Left.Birth Date -> Right.Radius 3.666666667
+CONCEPT Left.Quantity -> Right.Id 7.500000000
+CONCEPT Left.Week -> Right.Id 4.000000000
+FIELD Left.Birth Date.Article -> Right.Radius.Day 2.000000000
+FIELD Left.Birth Date.Product -> Right.Radius.Purchase 1.000000000
+FIELD Left.Birth Date.Y -> Right.Radius.Day 2.000000000
+FIELD Left.Quantity.Account -> Right.Id.Label 1.000000000
+FIELD Left.Quantity.Full Name -> Right.Id.Friend 2.000000000
+FIELD Left.Week.Followee -> Right.Id.Friend 2.000000000
+FIELD Left.Week.Id -> Right.Id.Paid 1.000000000
+FIELD Left.Week.Label -> Right.Id.Label 0.000000000
+RUN refine=true before=true
+CONCEPT Left.Birth Date -> Right.Radius 3.666666667
+CONCEPT Left.Quantity -> Right.Id 7.500000000
+CONCEPT Left.Week -> Right.Id 4.000000000
+FIELD Left.Birth Date.Article -> Right.Radius.Day 2.000000000
+FIELD Left.Birth Date.Product -> Right.Radius.Purchase 1.000000000
+FIELD Left.Birth Date.Y -> Right.Radius.Day 2.000000000
+FIELD Left.Quantity.Account -> Right.Id.Label 1.000000000
+FIELD Left.Quantity.Full Name -> Right.Id.Friend 2.000000000
+FIELD Left.Week.Followee -> Right.Id.Friend 2.000000000
+FIELD Left.Week.Id -> Right.Id.Paid 1.000000000
+FIELD Left.Week.Label -> Right.Id.Label 0.000000000

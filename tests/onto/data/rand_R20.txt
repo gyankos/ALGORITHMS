@@ -1,0 +1,22 @@
+"Right" {
+  concept "Center" {
+    "Radius": BOOLEAN
+    "Twitter Account": MONTH
+    "Account": WEEK
+  }
+  concept "Code" {
+    "Address": MONTH
+    "Lat": CONCEPT "Center"
+  }
+  concept "Radius" {
+    "Twitter Account": LIST BOOLEAN
+    "Lon": MONTH
+    "Count": CONCEPT "Radius"
+    "Radius": MONTH
+    "Flag": YEAR
+  }
+  concept "Lon" {
+    "Article": LIST STRING
+    "Address": MONTH
+  }
+}

@@ -1,0 +1,16 @@
+RUN refine=false before=false
+CONCEPT Left.Purchase -> Right.Full Name 5.840277778
+FIELD Left.Purchase.Client -> Right.Full Name.Point 0.855555556
+FIELD Left.Purchase.Count -> Right.Full Name.Point 0.825000000
+RUN refine=false before=true
+CONCEPT Left.Purchase -> Right.Full Name 5.840277778
+FIELD Left.Purchase.Client -> Right.Full Name.Point 0.855555556
+FIELD Left.Purchase.Count -> Right.Full Name.Point 0.825000000
+RUN refine=true before=false
+CONCEPT Left.Purchase -> Right.Full Name 5.840277778
+FIELD Left.Purchase.Client -> Right.Full Name.Point 0.855555556
+FIELD Left.Purchase.Count -> Right.Full Name.Point 0.825000000
+RUN refine=true before=true
+CONCEPT Left.Purchase -> Right.Full Name 5.840277778
+FIELD Left.Purchase.Client -> Right.Full Name.Point 0.855555556
+FIELD Left.Purchase.Count -> Right.Full Name.Point 0.825000000

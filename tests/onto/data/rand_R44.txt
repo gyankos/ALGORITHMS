@@ -1,0 +1,11 @@
+"Right" {
+  concept "Month" {
+    "Order": WEEK
+    "Amount": CONCEPT "Month"
+    "Paid": CONCEPT "Month"
+    "Unit Price": WEEK
+  }
+  concept "Lon" {
+    "Date": CONCEPT "Month"
+  }
+}

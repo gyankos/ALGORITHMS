@@ -1,0 +1,8 @@
+"Right" {
+  concept "Year" {
+    "Total": MONTH
+    "Followee": LIST STRING
+    "Flag": INTEGER
+    "Account": LIST CONCEPT "Year"
+  }
+}

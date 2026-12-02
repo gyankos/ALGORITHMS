@@ -1,0 +1,19 @@
+"Left" {
+  concept "Week" {
+    "Surname": LIST STRING
+  }
+  concept "Day" {
+    "Purchase": CONCEPT "Day"
+    "Point": INTEGER
+    "Client": CONCEPT "Day"
+  }
+  concept "Lat" {
+    "Amount": LIST CONCEPT "Week"
+    "Quantity": CONCEPT "Day"
+    "Order": WEEK
+  }
+  concept "User" {
+    "Full Name": CONCEPT "Lat"
+    "Town": STRING
+  }
+}

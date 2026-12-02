@@ -1,0 +1,7 @@
+"Left" {
+  concept "Twitter Account" {
+    "Unit Price": DAY
+    "Customer": CONCEPT "Twitter Account"
+    "Friend": CONCEPT "Twitter Account"
+  }
+}

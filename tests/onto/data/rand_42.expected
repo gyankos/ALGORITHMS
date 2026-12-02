@@ -1,0 +1,20 @@
+RUN refine=false before=false
+CONCEPT Left.Follower -> Right.Code 4.000000000
+CONCEPT Left.Unit Price -> Right.Surname 3.000000000
+FIELD Left.Follower.Date -> Right.Code.Town 1.000000000
+FIELD Left.Unit Price.Purchase -> Right.Surname.Title 1.000000000
+RUN refine=false before=true
+CONCEPT Left.Follower -> Right.Code 4.000000000
+CONCEPT Left.Unit Price -> Right.Surname 3.000000000
+FIELD Left.Follower.Date -> Right.Code.Town 1.000000000
+FIELD Left.Unit Price.Purchase -> Right.Surname.Title 1.000000000
+RUN refine=true before=false
+CONCEPT Left.Follower -> Right.Code 4.000000000
+CONCEPT Left.Unit Price -> Right.Surname 3.000000000
+FIELD Left.Follower.Date -> Right.Code.Town 1.000000000
+FIELD Left.Unit Price.Purchase -> Right.Surname.Title 1.000000000
+RUN refine=true before=true
+CONCEPT Left.Follower -> Right.Code 4.000000000
+CONCEPT Left.Unit Price -> Right.Surname 3.000000000
+FIELD Left.Follower.Date -> Right.Code.Town 1.000000000
+FIELD Left.Unit Price.Purchase -> Right.Surname.Title 1.000000000

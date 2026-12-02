@@ -1,0 +1,20 @@
+"Right" {
+  concept "Radius" {
+    "Paid": LIST INTEGER
+    "Purchase": DATE
+    "Total": INTEGER
+    "Quantity": CONCEPT "Radius"
+    "Month": LIST CONCEPT "Radius"
+  }
+  concept "Client" {
+    "Name": DOUBLE
+    "Purchase": LIST MONTH
+  }
+  concept "Centre" {
+    "Quantity": STRING
+    "Id": WEEK
+  }
+  concept "Unit Price" {
+    "Title": LIST STRING
+  }
+}

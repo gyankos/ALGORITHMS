@@ -1,0 +1,20 @@
+"Right" {
+  concept "Month" {
+    "Surname": CONCEPT "Month"
+    "Purchase": LIST MONTH
+    "Email": CONCEPT "Month"
+    "Week": LIST WEEK
+  }
+  concept "Item" {
+    "City": DATE
+    "Friend": CONCEPT "Month"
+    "Title": WEEK
+    "Mail": CONCEPT "Item"
+    "Price": DATE
+  }
+  concept "Id" {
+    "Item": INTEGER
+    "Week": MONTH
+    "Customer": BOOLEAN
+  }
+}

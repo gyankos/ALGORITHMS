@@ -1,0 +1,9 @@
+"Left" {
+  concept "Unit Price" {
+    "Purchase": DATE
+  }
+  concept "Follower" {
+    "Label": CONCEPT "Follower"
+    "Date": YEAR
+  }
+}

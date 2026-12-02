@@ -90,10 +90,41 @@ if(NOT MSVC)
   target_compile_options(ambient_lib PRIVATE -Wall -Wextra -Wpedantic)
 endif()
 
+# --------------------------------------------------------------------------
+# Ontologies and their alignment (port of datagram-db/simple-ontology-alignment)
+# --------------------------------------------------------------------------
+find_package(Eigen3 3.3 REQUIRED NO_MODULE)
+find_package(ZLIB REQUIRED)
+find_package(PkgConfig)
+if(PkgConfig_FOUND)
+  pkg_check_modules(SERD IMPORTED_TARGET serd-0)
+endif()
+add_library(onto_lib src/onto/java_order.cpp src/onto/schema.cpp src/onto/similarity.cpp src/onto/alignment.cpp)
+target_include_directories(onto_lib PUBLIC $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>)
+target_compile_features(onto_lib PUBLIC cxx_std_20)
+target_link_libraries(onto_lib PUBLIC Eigen3::Eigen PRIVATE ZLIB::ZLIB)
+if(SERD_FOUND)
+  target_link_libraries(onto_lib PRIVATE PkgConfig::SERD)
+  target_compile_definitions(onto_lib PRIVATE FORMALLOGIC_HAVE_SERD)
+  message(STATUS "serd found: OWL/RDF import enabled")
+else()
+  message(STATUS "serd not found: OWL/RDF import disabled")
+endif()
+add_library(services_lib src/onto/services.cpp)
+target_link_libraries(services_lib PUBLIC onto_lib ambient_lib)
+if(NOT MSVC)
+  target_compile_options(onto_lib PRIVATE -Wall -Wextra -Wpedantic)
+  target_compile_options(services_lib PRIVATE -Wall -Wextra -Wpedantic)
+endif()
+
 add_executable(ccs examples/main_ccs.cpp)
 target_link_libraries(ccs ccslib)
 
 if(MDF_BUILD_EXAMPLES)
+  add_executable(services examples/services.cpp)
+  target_link_libraries(services PRIVATE services_lib)
+  add_executable(onto_align examples/onto_align.cpp)
+  target_link_libraries(onto_align PRIVATE onto_lib)
   add_executable(ambients examples/ambients.cpp)
   target_link_libraries(ambients PRIVATE ambient_lib mdf_lts)
   foreach(example all_lib compare program_graph numeric sos contracts)
@@ -137,6 +168,11 @@ if(MDF_BUILD_TESTS)
   add_executable(fra_tests tests/test_fra.cpp)
   target_link_libraries(fra_tests PRIVATE fra_lib)
   add_test(NAME fra_tests COMMAND fra_tests)
+
+  add_executable(onto_tests tests/test_onto.cpp)
+  target_link_libraries(onto_tests PRIVATE services_lib)
+  target_compile_definitions(onto_tests PRIVATE ONTO_DATA_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests/onto/data")
+  add_test(NAME onto_tests COMMAND onto_tests)
 
   add_executable(ambient_tests tests/test_ambient.cpp)
   target_link_libraries(ambient_tests PRIVATE ambient_lib mdf_lts)
@@ -184,10 +220,11 @@ install(TARGETS matita_dataflow lattice_lib fra_lib EXPORT matita_dataflowTarget
         LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR})
 install(DIRECTORY include/mdf include/lattice include/fra DESTINATION ${CMAKE_INSTALL_INCLUDEDIR})
 # The ambient calculus and its dependencies (HML, COtt), as plain libraries and headers.
-install(TARGETS hmllib ambient_lib
+install(TARGETS hmllib ambient_lib onto_lib services_lib
         ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR}
         LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR})
-install(DIRECTORY include/ambient include/hml include/operational_semantics DESTINATION ${CMAKE_INSTALL_INCLUDEDIR})
+install(DIRECTORY include/ambient include/hml include/operational_semantics include/onto
+        DESTINATION ${CMAKE_INSTALL_INCLUDEDIR})
 install(EXPORT matita_dataflowTargets
         NAMESPACE matita_dataflow::
         DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/matita_dataflow)

@@ -1,0 +1,24 @@
+"Left" {
+  concept "Y" {
+    "Center": LIST WEEK
+    "Order": DOUBLE
+  }
+  concept "Mail" {
+    "Paid": CONCEPT "Mail"
+    "Lon": MONTH
+    "Birth Date": BOOLEAN
+    "Unit Price": LIST YEAR
+  }
+  concept "Month" {
+    "Title": CONCEPT "Y"
+    "Quantity": CONCEPT "Y"
+    "Name": STRING
+    "Friend": LIST INTEGER
+  }
+  concept "Client" {
+    "Date": CONCEPT "Mail"
+    "Full Name": LIST CONCEPT "Client"
+    "Price": STRING
+    "Product": DAY
+  }
+}

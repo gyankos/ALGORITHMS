@@ -1,0 +1,54 @@
+RUN refine=false before=false
+CONCEPT Left.City -> Right.Friend 5.000000000
+CONCEPT Left.Label -> Right.Friend 7.000000000
+CONCEPT Left.Month -> Right.Id 6.500000000
+CONCEPT Left.Price -> Right.Email 5.000000000
+FIELD Left.City.Town -> Right.Friend.Town 0.000000000
+FIELD Left.Label.Town -> Right.Friend.Town 0.000000000
+FIELD Left.Month.Email -> Right.Id.Email 0.000000000
+FIELD Left.Month.Product -> Right.Id.Month 1.000000000
+FIELD Left.Price.Month -> Right.Email.Month 0.000000000
+RUN refine=false before=true
+CONCEPT Left.City -> Right.Friend 5.000000000
+CONCEPT Left.Label -> Right.Friend 7.000000000
+CONCEPT Left.Month -> Right.Id 6.500000000
+CONCEPT Left.Price -> Right.Email 5.000000000
+FIELD Left.City.Town -> Right.Friend.Town 0.000000000
+FIELD Left.Label.Town -> Right.Friend.Town 0.000000000
+FIELD Left.Month.Email -> Right.Id.Email 0.000000000
+FIELD Left.Month.Product -> Right.Id.Month 1.000000000
+FIELD Left.Price.Month -> Right.Email.Month 0.000000000
+RUN refine=true before=false
+CONCEPT Left.City -> Right.Friend 4.000000000
+CONCEPT Left.Label -> Right.Id 4.980519481
+CONCEPT Left.Month -> Right.Id 6.500000000
+CONCEPT Left.Price -> Right.Id 5.107142857
+FIELD Left.City.Quantity -> Right.Friend.Lon 2.000000000
+FIELD Left.City.Town -> Right.Friend.Town 0.000000000
+FIELD Left.Label.Follower -> Right.Id.Followee 0.285714286
+FIELD Left.Label.Radius -> Right.Id.Email 1.000000000
+FIELD Left.Label.Title -> Right.Id.Unit Price 1.636363636
+FIELD Left.Label.Town -> Right.Id.Unit Price 1.000000000
+FIELD Left.Month.Email -> Right.Id.Email 0.000000000
+FIELD Left.Month.Product -> Right.Id.Month 1.000000000
+FIELD Left.Price.Friend -> Right.Id.Email 1.000000000
+FIELD Left.Price.Item -> Right.Id.Email 1.428571429
+FIELD Left.Price.Month -> Right.Id.Month 0.000000000
+FIELD Left.Price.Order -> Right.Id.Email 2.000000000
+RUN refine=true before=true
+CONCEPT Left.City -> Right.Friend 4.000000000
+CONCEPT Left.Label -> Right.Id 4.980519481
+CONCEPT Left.Month -> Right.Id 6.500000000
+CONCEPT Left.Price -> Right.Id 5.107142857
+FIELD Left.City.Quantity -> Right.Friend.Lon 2.000000000
+FIELD Left.City.Town -> Right.Friend.Town 0.000000000
+FIELD Left.Label.Follower -> Right.Id.Followee 0.285714286
+FIELD Left.Label.Radius -> Right.Id.Email 1.000000000
+FIELD Left.Label.Title -> Right.Id.Unit Price 1.636363636
+FIELD Left.Label.Town -> Right.Id.Unit Price 1.000000000
+FIELD Left.Month.Email -> Right.Id.Email 0.000000000
+FIELD Left.Month.Product -> Right.Id.Month 1.000000000
+FIELD Left.Price.Friend -> Right.Id.Email 1.000000000
+FIELD Left.Price.Item -> Right.Id.Email 1.428571429
+FIELD Left.Price.Month -> Right.Id.Month 0.000000000
+FIELD Left.Price.Order -> Right.Id.Email 2.000000000

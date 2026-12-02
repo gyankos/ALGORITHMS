@@ -1,0 +1,5 @@
+"Left" {
+  concept "Code" {
+    "Centre": CONCEPT "Code"
+  }
+}

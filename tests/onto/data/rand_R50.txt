@@ -1,0 +1,8 @@
+"Right" {
+  concept "Client" {
+    "Radius": YEAR
+    "Town": DATE
+    "Year": CONCEPT "Client"
+    "Code": YEAR
+  }
+}

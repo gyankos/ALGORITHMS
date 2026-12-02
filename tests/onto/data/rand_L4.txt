@@ -1,0 +1,23 @@
+"Left" {
+  concept "Client" {
+    "X": LIST INTEGER
+    "Year": WEEK
+    "Amount": LIST CONCEPT "Client"
+    "Purchase": LIST CONCEPT "Client"
+    "Y": CONCEPT "Client"
+  }
+  concept "Day" {
+    "Label": CONCEPT "Day"
+  }
+  concept "Point" {
+    "Full Name": CONCEPT "Client"
+    "Count": DAY
+    "Week": INTEGER
+    "Followee": LIST CONCEPT "Day"
+    "Article": LIST CONCEPT "Day"
+  }
+  concept "Paid" {
+    "Paid": INTEGER
+    "Follower": DAY
+  }
+}

@@ -1,0 +1,21 @@
+"Right" {
+  concept "Month" {
+    "Paid": LIST BOOLEAN
+    "Unit Price": CONCEPT "Month"
+    "Article": INTEGER
+    "Lat": LIST DATE
+    "Flag": CONCEPT "Month"
+  }
+  concept "Product" {
+    "Date": DAY
+    "Client": DAY
+    "Article": CONCEPT "Month"
+    "Code": DOUBLE
+  }
+  concept "Point" {
+    "Account": BOOLEAN
+    "Flag": LIST CONCEPT "Point"
+    "Date": INTEGER
+    "Centre": BOOLEAN
+  }
+}

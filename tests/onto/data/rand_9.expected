@@ -1,0 +1,20 @@
+RUN refine=false before=false
+CONCEPT Left.Name -> Right.Month 6.000000000
+CONCEPT Left.Title -> Right.Code 5.825000000
+FIELD Left.Name.Code -> Right.Month.Follower 1.000000000
+FIELD Left.Title.User -> Right.Code.Radius 0.825000000
+RUN refine=false before=true
+CONCEPT Left.Name -> Right.Month 6.000000000
+CONCEPT Left.Title -> Right.Code 5.825000000
+FIELD Left.Name.Code -> Right.Month.Follower 1.000000000
+FIELD Left.Title.User -> Right.Code.Radius 0.825000000
+RUN refine=true before=false
+CONCEPT Left.Name -> Right.Month 6.000000000
+CONCEPT Left.Title -> Right.Code 5.825000000
+FIELD Left.Name.Code -> Right.Month.Follower 1.000000000
+FIELD Left.Title.User -> Right.Code.Radius 0.825000000
+RUN refine=true before=true
+CONCEPT Left.Name -> Right.Month 6.000000000
+CONCEPT Left.Title -> Right.Code 5.825000000
+FIELD Left.Name.Code -> Right.Month.Follower 1.000000000
+FIELD Left.Title.User -> Right.Code.Radius 0.825000000

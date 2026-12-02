@@ -1,0 +1,16 @@
+"Left" {
+  concept "Lat" {
+    "Town": LIST MONTH
+  }
+  concept "Client" {
+    "Total": LIST BOOLEAN
+    "Lat": DAY
+  }
+  concept "Mail" {
+    "Surname": DAY
+    "Lon": BOOLEAN
+  }
+  concept "Follower" {
+    "Paid": BOOLEAN
+  }
+}

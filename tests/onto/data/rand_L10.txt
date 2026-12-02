@@ -1,0 +1,15 @@
+"Left" {
+  concept "Paid" {
+    "Address": BOOLEAN
+    "Email": LIST WEEK
+    "Date": CONCEPT "Paid"
+    "Unit Price": YEAR
+  }
+  concept "User" {
+    "Twitter Account": INTEGER
+    "Name": STRING
+    "Code": LIST STRING
+    "Flag": STRING
+    "Article": LIST CONCEPT "Paid"
+  }
+}

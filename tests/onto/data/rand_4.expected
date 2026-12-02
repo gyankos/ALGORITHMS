@@ -1,0 +1,22 @@
+RUN refine=false before=false
+CONCEPT Left.Client -> Right.Item 10.000000000
+CONCEPT Left.Point -> Right.Centre 4.777777778
+FIELD Left.Client.X -> Right.Item.Amount 1.000000000
+FIELD Left.Point.Week -> Right.Centre.Week 0.000000000
+RUN refine=false before=true
+CONCEPT Left.Client -> Right.Item 10.000000000
+CONCEPT Left.Point -> Right.Centre 4.777777778
+FIELD Left.Client.X -> Right.Item.Amount 1.000000000
+FIELD Left.Point.Week -> Right.Centre.Week 0.000000000
+RUN refine=true before=false
+CONCEPT Left.Client -> Right.Item 8.500000000
+CONCEPT Left.Point -> Right.Centre 4.777777778
+FIELD Left.Client.X -> Right.Item.Amount 1.000000000
+FIELD Left.Client.Year -> Right.Item.Account 2.000000000
+FIELD Left.Point.Week -> Right.Centre.Week 0.000000000
+RUN refine=true before=true
+CONCEPT Left.Client -> Right.Item 8.500000000
+CONCEPT Left.Point -> Right.Centre 4.777777778
+FIELD Left.Client.X -> Right.Item.Amount 1.000000000
+FIELD Left.Client.Year -> Right.Item.Account 2.000000000
+FIELD Left.Point.Week -> Right.Centre.Week 0.000000000

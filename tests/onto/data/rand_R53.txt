@@ -1,0 +1,12 @@
+"Right" {
+  concept "Point" {
+    "Surname": CONCEPT "Point"
+    "Month": CONCEPT "Point"
+    "Date": CONCEPT "Point"
+    "Y": LIST INTEGER
+  }
+  concept "Month" {
+    "User": LIST BOOLEAN
+    "Name": CONCEPT "Month"
+  }
+}

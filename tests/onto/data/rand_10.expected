@@ -1,0 +1,32 @@
+RUN refine=false before=false
+CONCEPT Left.Paid -> Right.City 6.100000000
+CONCEPT Left.User -> Right.Name 9.953333333
+FIELD Left.Paid.Address -> Right.City.Label 1.100000000
+FIELD Left.Paid.Email -> Right.City.Label 1.100000000
+FIELD Left.User.Twitter Account -> Right.Name.City 0.953333333
+RUN refine=false before=true
+CONCEPT Left.Paid -> Right.City 6.100000000
+CONCEPT Left.User -> Right.Name 9.953333333
+FIELD Left.Paid.Address -> Right.City.Label 1.100000000
+FIELD Left.Paid.Email -> Right.City.Label 1.100000000
+FIELD Left.User.Twitter Account -> Right.Name.City 0.953333333
+RUN refine=true before=false
+CONCEPT Left.Paid -> Right.City 4.297435897
+CONCEPT Left.User -> Right.Name 5.671666667
+FIELD Left.Paid.Address -> Right.City.Label 1.100000000
+FIELD Left.Paid.Email -> Right.City.Label 1.100000000
+FIELD Left.Paid.Unit Price -> Right.City.Article 1.692307692
+FIELD Left.User.Code -> Right.Name.Twitter Account 1.733333333
+FIELD Left.User.Flag -> Right.Name.Purchase 2.000000000
+FIELD Left.User.Name -> Right.Name.Purchase 2.000000000
+FIELD Left.User.Twitter Account -> Right.Name.City 0.953333333
+RUN refine=true before=true
+CONCEPT Left.Paid -> Right.City 4.297435897
+CONCEPT Left.User -> Right.Name 5.671666667
+FIELD Left.Paid.Address -> Right.City.Label 1.100000000
+FIELD Left.Paid.Email -> Right.City.Label 1.100000000
+FIELD Left.Paid.Unit Price -> Right.City.Article 1.692307692
+FIELD Left.User.Code -> Right.Name.Twitter Account 1.733333333
+FIELD Left.User.Flag -> Right.Name.Purchase 2.000000000
+FIELD Left.User.Name -> Right.Name.Purchase 2.000000000
+FIELD Left.User.Twitter Account -> Right.Name.City 0.953333333

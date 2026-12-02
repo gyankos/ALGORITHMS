@@ -1,0 +1,23 @@
+"Right" {
+  concept "X" {
+    "Purchase": STRING
+    "Date": MONTH
+    "Friend": LIST DOUBLE
+    "Lon": BOOLEAN
+    "Followee": CONCEPT "X"
+  }
+  concept "Total" {
+    "Email": STRING
+    "Name": CONCEPT "X"
+    "Centre": CONCEPT "X"
+    "Client": YEAR
+    "Order": LIST YEAR
+  }
+  concept "Count" {
+    "City": LIST CONCEPT "Count"
+    "Order": LIST YEAR
+    "Lon": WEEK
+    "Unit Price": LIST CONCEPT "Total"
+    "Address": LIST BOOLEAN
+  }
+}

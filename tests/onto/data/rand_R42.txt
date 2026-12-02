@@ -1,0 +1,10 @@
+"Right" {
+  concept "Code" {
+    "Client": LIST CONCEPT "Code"
+    "Town": YEAR
+  }
+  concept "Surname" {
+    "Title": DATE
+    "Month": LIST CONCEPT "Code"
+  }
+}

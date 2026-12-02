@@ -1,0 +1,16 @@
+RUN refine=false before=false
+CONCEPT Left.Product -> Right.Label 5.000000000
+FIELD Left.Product.Mail -> Right.Label.Name 2.000000000
+FIELD Left.Product.Month -> Right.Label.Name 2.000000000
+RUN refine=false before=true
+CONCEPT Left.Product -> Right.Label 5.000000000
+FIELD Left.Product.Mail -> Right.Label.Name 2.000000000
+FIELD Left.Product.Month -> Right.Label.Name 2.000000000
+RUN refine=true before=false
+CONCEPT Left.Product -> Right.Label 5.000000000
+FIELD Left.Product.Mail -> Right.Label.Name 2.000000000
+FIELD Left.Product.Month -> Right.Label.Name 2.000000000
+RUN refine=true before=true
+CONCEPT Left.Product -> Right.Label 5.000000000
+FIELD Left.Product.Mail -> Right.Label.Name 2.000000000
+FIELD Left.Product.Month -> Right.Label.Name 2.000000000

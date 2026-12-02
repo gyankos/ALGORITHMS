@@ -1,0 +1,8 @@
+"Left" {
+  concept "Label" {
+    "Order": YEAR
+    "Code": INTEGER
+    "Client": CONCEPT "Label"
+    "City": WEEK
+  }
+}

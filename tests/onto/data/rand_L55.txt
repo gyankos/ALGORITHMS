@@ -1,0 +1,7 @@
+"Left" {
+  concept "Client" {
+    "Radius": MONTH
+    "X": DATE
+    "Amount": WEEK
+  }
+}

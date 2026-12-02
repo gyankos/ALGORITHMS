@@ -1,0 +1,15 @@
+"Right" {
+  concept "Id" {
+    "Label": BOOLEAN
+    "Paid": CONCEPT "Id"
+    "Friend": LIST CONCEPT "Id"
+    "City": DOUBLE
+  }
+  concept "City" {
+    "Lat": LIST CONCEPT "Id"
+  }
+  concept "Radius" {
+    "Purchase": DATE
+    "Day": CONCEPT "Radius"
+  }
+}

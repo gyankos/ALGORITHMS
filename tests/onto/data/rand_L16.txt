@@ -1,0 +1,19 @@
+"Left" {
+  concept "Day" {
+    "Day": YEAR
+    "Flag": CONCEPT "Day"
+    "Date": INTEGER
+  }
+  concept "Followee" {
+    "Title": YEAR
+    "Birth Date": CONCEPT "Followee"
+    "Client": DAY
+    "Center": LIST CONCEPT "Followee"
+    "Item": INTEGER
+  }
+  concept "Paid" {
+    "Purchase": WEEK
+    "Follower": BOOLEAN
+    "Lon": CONCEPT "Paid"
+  }
+}

@@ -1,0 +1,13 @@
+"Right" {
+  concept "User" {
+    "Friend": STRING
+  }
+  concept "Town" {
+    "Quantity": CONCEPT "Town"
+  }
+  concept "Count" {
+    "Email": DATE
+    "Follower": CONCEPT "Count"
+    "Title": BOOLEAN
+  }
+}

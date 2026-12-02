@@ -1,0 +1,18 @@
+"Left" {
+  concept "Date" {
+    "Centre": MONTH
+    "Full Name": CONCEPT "Date"
+  }
+  concept "Unit Price" {
+    "Email": BOOLEAN
+    "Name": YEAR
+    "Mail": CONCEPT "Unit Price"
+    "Town": INTEGER
+  }
+  concept "Mail" {
+    "X": LIST CONCEPT "Date"
+    "Paid": DOUBLE
+    "Article": CONCEPT "Mail"
+    "Total": LIST BOOLEAN
+  }
+}

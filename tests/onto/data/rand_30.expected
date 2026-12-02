@@ -1,0 +1,18 @@
+RUN refine=false before=false
+CONCEPT Left.Address -> Right.Id 9.100000000
+FIELD Left.Address.Id -> Right.Id.Week 1.100000000
+RUN refine=false before=true
+CONCEPT Left.Address -> Right.Id 9.100000000
+FIELD Left.Address.Id -> Right.Id.Week 1.100000000
+RUN refine=true before=false
+CONCEPT Left.Address -> Right.Center 6.026666667
+FIELD Left.Address.City -> Right.Center.Twitter Account 0.953333333
+FIELD Left.Address.Date -> Right.Center.Twitter Account 0.953333333
+FIELD Left.Address.Id -> Right.Center.Twitter Account 1.100000000
+FIELD Left.Address.Year -> Right.Center.Twitter Account 1.100000000
+RUN refine=true before=true
+CONCEPT Left.Address -> Right.Center 6.026666667
+FIELD Left.Address.City -> Right.Center.Twitter Account 0.953333333
+FIELD Left.Address.Date -> Right.Center.Twitter Account 0.953333333
+FIELD Left.Address.Id -> Right.Center.Twitter Account 1.100000000
+FIELD Left.Address.Year -> Right.Center.Twitter Account 1.100000000

@@ -1,0 +1,11 @@
+"Right" {
+  concept "Name" {
+    "Customer": DOUBLE
+    "City": LIST DOUBLE
+    "Paid": CONCEPT "Name"
+    "X": CONCEPT "Name"
+  }
+  concept "Price" {
+    "Purchase": MONTH
+  }
+}

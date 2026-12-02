@@ -1,0 +1,19 @@
+"Left" {
+  concept "Point" {
+    "User": CONCEPT "Point"
+    "Account": MONTH
+    "Date": LIST CONCEPT "Point"
+  }
+  concept "Email" {
+    "City": BOOLEAN
+    "Email": YEAR
+    "Friend": DATE
+    "Order": INTEGER
+  }
+  concept "City" {
+    "Center": DATE
+    "Follower": YEAR
+    "Twitter Account": INTEGER
+    "Mail": DATE
+  }
+}

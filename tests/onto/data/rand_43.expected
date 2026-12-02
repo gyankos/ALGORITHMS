@@ -1,0 +1,12 @@
+RUN refine=false before=false
+CONCEPT Left.Label -> Right.Name 4.428571429
+FIELD Left.Label.User -> Right.Name.Order 1.428571429
+RUN refine=false before=true
+CONCEPT Left.Label -> Right.Name 4.428571429
+FIELD Left.Label.User -> Right.Name.Order 1.428571429
+RUN refine=true before=false
+CONCEPT Left.Label -> Right.Name 4.428571429
+FIELD Left.Label.User -> Right.Name.Order 1.428571429
+RUN refine=true before=true
+CONCEPT Left.Label -> Right.Name 4.428571429
+FIELD Left.Label.User -> Right.Name.Order 1.428571429

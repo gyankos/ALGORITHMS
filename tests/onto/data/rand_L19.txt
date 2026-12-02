@@ -1,0 +1,6 @@
+"Left" {
+  concept "Purchase" {
+    "Client": BOOLEAN
+    "Count": MONTH
+  }
+}

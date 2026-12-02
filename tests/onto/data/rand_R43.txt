@@ -1,0 +1,15 @@
+"Right" {
+  concept "Town" {
+    "User": CONCEPT "Town"
+    "Mail": CONCEPT "Town"
+  }
+  concept "Radius" {
+    "Item": DOUBLE
+    "Friend": CONCEPT "Town"
+    "Y": CONCEPT "Town"
+    "Email": CONCEPT "Radius"
+  }
+  concept "Name" {
+    "Order": DOUBLE
+  }
+}

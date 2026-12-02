@@ -1,0 +1,26 @@
+"Left" {
+  concept "Account" {
+    "Quantity": LIST DOUBLE
+    "Center": LIST CONCEPT "Account"
+    "Birth Date": MONTH
+    "Account": STRING
+    "Name": DOUBLE
+  }
+  concept "Count" {
+    "Title": MONTH
+    "Amount": YEAR
+    "Customer": CONCEPT "Account"
+    "Day": LIST MONTH
+    "Friend": CONCEPT "Count"
+  }
+  concept "Label" {
+    "Full Name": LIST DATE
+    "Item": LIST STRING
+    "Date": WEEK
+    "Code": DOUBLE
+    "Product": LIST YEAR
+  }
+  concept "Purchase" {
+    "Radius": BOOLEAN
+  }
+}

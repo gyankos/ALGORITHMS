@@ -1,0 +1,14 @@
+"Left" {
+  concept "Follower" {
+    "Centre": LIST CONCEPT "Follower"
+    "Surname": CONCEPT "Follower"
+    "Amount": DATE
+    "Week": CONCEPT "Follower"
+  }
+  concept "City" {
+    "Year": CONCEPT "City"
+    "Date": CONCEPT "Follower"
+    "Total": LIST YEAR
+    "Y": MONTH
+  }
+}

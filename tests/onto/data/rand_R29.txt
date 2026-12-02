@@ -1,0 +1,15 @@
+"Right" {
+  concept "Label" {
+    "X": DAY
+    "Total": STRING
+    "Birth Date": CONCEPT "Label"
+    "Center": CONCEPT "Label"
+  }
+  concept "Article" {
+    "Full Name": LIST CONCEPT "Label"
+    "Week": CONCEPT "Label"
+    "Y": LIST CONCEPT "Article"
+    "Centre": MONTH
+    "Friend": MONTH
+  }
+}

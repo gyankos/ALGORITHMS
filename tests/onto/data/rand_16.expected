@@ -1,0 +1,28 @@
+RUN refine=false before=false
+CONCEPT Left.Followee -> Right.Quantity 5.500000000
+CONCEPT Left.Paid -> Right.Quantity 5.000000000
+FIELD Left.Followee.Client -> Right.Quantity.Client 0.000000000
+FIELD Left.Followee.Title -> Right.Quantity.Purchase 1.000000000
+FIELD Left.Paid.Purchase -> Right.Quantity.Purchase 0.000000000
+RUN refine=false before=true
+CONCEPT Left.Followee -> Right.Quantity 5.500000000
+CONCEPT Left.Paid -> Right.Quantity 5.000000000
+FIELD Left.Followee.Client -> Right.Quantity.Client 0.000000000
+FIELD Left.Followee.Title -> Right.Quantity.Purchase 1.000000000
+FIELD Left.Paid.Purchase -> Right.Quantity.Purchase 0.000000000
+RUN refine=true before=false
+CONCEPT Left.Followee -> Right.Quantity 4.000000000
+CONCEPT Left.Paid -> Right.Quantity 3.800000000
+FIELD Left.Followee.Client -> Right.Quantity.Client 0.000000000
+FIELD Left.Followee.Item -> Right.Quantity.Week 2.000000000
+FIELD Left.Followee.Title -> Right.Quantity.Purchase 1.000000000
+FIELD Left.Paid.Follower -> Right.Quantity.Week 1.600000000
+FIELD Left.Paid.Purchase -> Right.Quantity.Purchase 0.000000000
+RUN refine=true before=true
+CONCEPT Left.Followee -> Right.Quantity 4.000000000
+CONCEPT Left.Paid -> Right.Quantity 3.800000000
+FIELD Left.Followee.Client -> Right.Quantity.Client 0.000000000
+FIELD Left.Followee.Item -> Right.Quantity.Week 2.000000000
+FIELD Left.Followee.Title -> Right.Quantity.Purchase 1.000000000
+FIELD Left.Paid.Follower -> Right.Quantity.Week 1.600000000
+FIELD Left.Paid.Purchase -> Right.Quantity.Purchase 0.000000000

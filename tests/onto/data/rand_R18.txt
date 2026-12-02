@@ -1,0 +1,6 @@
+"Right" {
+  concept "Week" {
+    "Article": LIST INTEGER
+    "Id": LIST DOUBLE
+  }
+}

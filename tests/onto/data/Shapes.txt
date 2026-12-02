@@ -1,0 +1,11 @@
+"Shapes" {
+  concept "Disk" {
+    "Radius Length": DOUBLE
+    "Centre": CONCEPT "Coordinate"
+    "Label": STRING
+  }
+  concept "Coordinate" {
+    "Lat": DOUBLE
+    "Lon": DOUBLE
+  }
+}

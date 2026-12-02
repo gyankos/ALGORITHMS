@@ -1,0 +1,22 @@
+"Left" {
+  concept "Y" {
+    "Amount": CONCEPT "Y"
+    "Town": LIST MONTH
+    "Article": LIST WEEK
+  }
+  concept "Paid" {
+    "Day": DATE
+  }
+  concept "Address" {
+    "X": STRING
+    "Quantity": LIST INTEGER
+    "Twitter Account": CONCEPT "Paid"
+  }
+  concept "Date" {
+    "Town": DAY
+    "Flag": LIST DOUBLE
+    "Article": MONTH
+    "Y": CONCEPT "Y"
+    "Client": LIST YEAR
+  }
+}

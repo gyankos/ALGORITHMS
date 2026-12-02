@@ -1,0 +1,21 @@
+"Left" {
+  concept "Total" {
+    "Price": LIST WEEK
+    "X": LIST CONCEPT "Total"
+    "Center": INTEGER
+    "Point": CONCEPT "Total"
+  }
+  concept "Unit Price" {
+    "User": DATE
+    "Code": CONCEPT "Unit Price"
+    "Center": MONTH
+  }
+  concept "Price" {
+    "Centre": LIST WEEK
+    "Unit Price": STRING
+    "Email": CONCEPT "Unit Price"
+  }
+  concept "Item" {
+    "Label": LIST CONCEPT "Total"
+  }
+}

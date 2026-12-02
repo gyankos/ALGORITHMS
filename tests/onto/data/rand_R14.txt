@@ -1,0 +1,10 @@
+"Right" {
+  concept "Count" {
+    "Code": STRING
+    "Paid": DATE
+    "Year": DATE
+  }
+  concept "Followee" {
+    "Town": CONCEPT "Followee"
+  }
+}

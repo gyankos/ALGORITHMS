@@ -1,0 +1,7 @@
+"Left" {
+  concept "Count" {
+    "Surname": DAY
+    "Address": MONTH
+    "Lon": CONCEPT "Count"
+  }
+}

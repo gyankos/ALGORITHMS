@@ -1,0 +1,11 @@
+"Left" {
+  concept "Radius" {
+    "Flag": CONCEPT "Radius"
+  }
+  concept "Price" {
+    "Customer": LIST DOUBLE
+  }
+  concept "Year" {
+    "Code": CONCEPT "Radius"
+  }
+}

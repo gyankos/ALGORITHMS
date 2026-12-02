@@ -1,0 +1,19 @@
+"Right" {
+  concept "Total" {
+    "Name": DAY
+    "Unit Price": STRING
+    "Full Name": LIST CONCEPT "Total"
+  }
+  concept "Client" {
+    "Birth Date": LIST YEAR
+    "Y": CONCEPT "Client"
+    "Lon": LIST DATE
+  }
+  concept "Address" {
+    "Title": CONCEPT "Total"
+    "Code": WEEK
+    "Price": LIST DOUBLE
+    "Item": BOOLEAN
+    "Order": MONTH
+  }
+}

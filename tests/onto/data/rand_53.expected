@@ -1,0 +1,28 @@
+RUN refine=false before=false
+CONCEPT Left.Follower -> Right.Point 6.000000000
+CONCEPT Left.Lon -> Right.Month 5.666666667
+FIELD Left.Follower.Y -> Right.Point.Y 0.000000000
+FIELD Left.Lon.User -> Right.Month.User 0.000000000
+RUN refine=false before=true
+CONCEPT Left.Follower -> Right.Point 6.000000000
+CONCEPT Left.Lon -> Right.Month 5.666666667
+FIELD Left.Follower.Y -> Right.Point.Y 0.000000000
+FIELD Left.Lon.User -> Right.Month.User 0.000000000
+RUN refine=true before=false
+CONCEPT Left.Follower -> Right.Point 4.600000000
+CONCEPT Left.Lon -> Right.Month 3.166666667
+FIELD Left.Follower.Day -> Right.Point.Date 1.200000000
+FIELD Left.Follower.Y -> Right.Point.Y 0.000000000
+FIELD Left.Lon.Flag -> Right.Month.Name 2.000000000
+FIELD Left.Lon.Follower -> Right.Month.Name 2.000000000
+FIELD Left.Lon.Price -> Right.Month.Name 2.000000000
+FIELD Left.Lon.User -> Right.Month.User 0.000000000
+RUN refine=true before=true
+CONCEPT Left.Follower -> Right.Point 4.600000000
+CONCEPT Left.Lon -> Right.Month 3.166666667
+FIELD Left.Follower.Day -> Right.Point.Date 1.200000000
+FIELD Left.Follower.Y -> Right.Point.Y 0.000000000
+FIELD Left.Lon.Flag -> Right.Month.Name 2.000000000
+FIELD Left.Lon.Follower -> Right.Month.Name 2.000000000
+FIELD Left.Lon.Price -> Right.Month.Name 2.000000000
+FIELD Left.Lon.User -> Right.Month.User 0.000000000

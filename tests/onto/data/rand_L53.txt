@@ -1,0 +1,20 @@
+"Left" {
+  concept "Follower" {
+    "Y": YEAR
+    "Day": DAY
+    "Total": LIST CONCEPT "Follower"
+  }
+  concept "Lat" {
+    "Follower": DATE
+    "Account": YEAR
+    "Date": CONCEPT "Follower"
+    "Point": CONCEPT "Follower"
+  }
+  concept "Lon" {
+    "Follower": DATE
+    "Center": CONCEPT "Lat"
+    "User": DATE
+    "Flag": WEEK
+    "Price": BOOLEAN
+  }
+}

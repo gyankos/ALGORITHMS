@@ -1,0 +1,36 @@
+RUN refine=false before=false
+CONCEPT Left.Paid -> Right.Year 4.000000000
+CONCEPT Left.Radius -> Right.Account 3.775000000
+FIELD Left.Paid.Title -> Right.Year.Title 0.000000000
+FIELD Left.Radius.Client -> Right.Account.Client 0.000000000
+FIELD Left.Radius.Full Name -> Right.Account.Surname 1.000000000
+FIELD Left.Radius.Full Name -> Right.Account.Town 1.100000000
+FIELD Left.Radius.Full Name -> Right.Account.Unit Price 1.000000000
+RUN refine=false before=true
+CONCEPT Left.Paid -> Right.Year 4.000000000
+CONCEPT Left.Radius -> Right.Account 3.775000000
+FIELD Left.Paid.Title -> Right.Year.Title 0.000000000
+FIELD Left.Radius.Client -> Right.Account.Client 0.000000000
+FIELD Left.Radius.Full Name -> Right.Account.Surname 1.000000000
+FIELD Left.Radius.Full Name -> Right.Account.Town 1.100000000
+FIELD Left.Radius.Full Name -> Right.Account.Unit Price 1.000000000
+RUN refine=true before=false
+CONCEPT Left.Paid -> Right.Year 3.000000000
+CONCEPT Left.Radius -> Right.Account 1.931111111
+FIELD Left.Paid.Purchase -> Right.Year.City 2.000000000
+FIELD Left.Paid.Title -> Right.Year.Title 0.000000000
+FIELD Left.Radius.Centre -> Right.Account.Price 1.555555556
+FIELD Left.Radius.Client -> Right.Account.Client 0.000000000
+FIELD Left.Radius.Full Name -> Right.Account.Surname 1.000000000
+FIELD Left.Radius.Full Name -> Right.Account.Town 1.100000000
+FIELD Left.Radius.Full Name -> Right.Account.Unit Price 1.000000000
+RUN refine=true before=true
+CONCEPT Left.Paid -> Right.Year 3.000000000
+CONCEPT Left.Radius -> Right.Account 1.931111111
+FIELD Left.Paid.Purchase -> Right.Year.City 2.000000000
+FIELD Left.Paid.Title -> Right.Year.Title 0.000000000
+FIELD Left.Radius.Centre -> Right.Account.Price 1.555555556
+FIELD Left.Radius.Client -> Right.Account.Client 0.000000000
+FIELD Left.Radius.Full Name -> Right.Account.Surname 1.000000000
+FIELD Left.Radius.Full Name -> Right.Account.Town 1.100000000
+FIELD Left.Radius.Full Name -> Right.Account.Unit Price 1.000000000

@@ -1,0 +1,19 @@
+"Right" {
+  concept "Center" {
+    "Customer": CONCEPT "Center"
+    "Mail": INTEGER
+    "Lat": DAY
+    "Twitter Account": LIST STRING
+  }
+  concept "Id" {
+    "Week": DATE
+    "Total": CONCEPT "Center"
+    "City": CONCEPT "Id"
+    "Paid": CONCEPT "Id"
+  }
+  concept "Total" {
+    "Unit Price": CONCEPT "Id"
+    "Y": CONCEPT "Total"
+    "Purchase": INTEGER
+  }
+}

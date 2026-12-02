@@ -1,0 +1,24 @@
+RUN refine=false before=false
+CONCEPT Left.Account -> Right.Count 1.856250000
+CONCEPT Left.Surname -> Right.User 2.100000000
+FIELD Left.Account.Follower -> Right.Count.Follower 0.312500000
+FIELD Left.Account.Total -> Right.Count.Email 1.000000000
+FIELD Left.Surname.Lon -> Right.User.Friend 1.100000000
+RUN refine=false before=true
+CONCEPT Left.Account -> Right.Count 1.856250000
+CONCEPT Left.Surname -> Right.User 2.100000000
+FIELD Left.Account.Follower -> Right.Count.Follower 0.312500000
+FIELD Left.Account.Total -> Right.Count.Email 1.000000000
+FIELD Left.Surname.Lon -> Right.User.Friend 1.100000000
+RUN refine=true before=false
+CONCEPT Left.Account -> Right.Count 2.300000000
+CONCEPT Left.Surname -> Right.User 2.100000000
+FIELD Left.Account.Follower -> Right.Count.Follower 1.200000000
+FIELD Left.Account.Total -> Right.Count.Email 1.000000000
+FIELD Left.Surname.Lon -> Right.User.Friend 1.100000000
+RUN refine=true before=true
+CONCEPT Left.Account -> Right.Count 2.300000000
+CONCEPT Left.Surname -> Right.User 2.100000000
+FIELD Left.Account.Follower -> Right.Count.Follower 1.200000000
+FIELD Left.Account.Total -> Right.Count.Email 1.000000000
+FIELD Left.Surname.Lon -> Right.User.Friend 1.100000000

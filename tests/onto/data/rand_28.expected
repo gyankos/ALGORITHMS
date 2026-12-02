@@ -1,0 +1,16 @@
+RUN refine=false before=false
+CONCEPT Left.Mail -> Right.Friend 2.866666667
+FIELD Left.Mail.Twitter Account -> Right.Friend.Date 1.733333333
+FIELD Left.Mail.Twitter Account -> Right.Friend.Twitter Account 0.000000000
+RUN refine=false before=true
+CONCEPT Left.Mail -> Right.Friend 2.866666667
+FIELD Left.Mail.Twitter Account -> Right.Friend.Date 1.733333333
+FIELD Left.Mail.Twitter Account -> Right.Friend.Twitter Account 0.000000000
+RUN refine=true before=false
+CONCEPT Left.Mail -> Right.Friend 2.866666667
+FIELD Left.Mail.Twitter Account -> Right.Friend.Date 1.733333333
+FIELD Left.Mail.Twitter Account -> Right.Friend.Twitter Account 0.000000000
+RUN refine=true before=true
+CONCEPT Left.Mail -> Right.Friend 2.866666667
+FIELD Left.Mail.Twitter Account -> Right.Friend.Date 1.733333333
+FIELD Left.Mail.Twitter Account -> Right.Friend.Twitter Account 0.000000000

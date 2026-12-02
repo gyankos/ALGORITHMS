@@ -1,0 +1,5 @@
+"Left" {
+  concept "Lon" {
+    "Item": DATE
+  }
+}

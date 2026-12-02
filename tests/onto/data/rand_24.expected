@@ -1,0 +1,16 @@
+RUN refine=false before=false
+CONCEPT Left.Label -> Right.Followee 7.100000000
+FIELD Left.Label.Order -> Right.Followee.Paid 1.100000000
+RUN refine=false before=true
+CONCEPT Left.Label -> Right.Followee 7.100000000
+FIELD Left.Label.Order -> Right.Followee.Paid 1.100000000
+RUN refine=true before=false
+CONCEPT Left.Label -> Right.Account 3.971944444
+FIELD Left.Label.City -> Right.Account.Twitter Account 0.953333333
+FIELD Left.Label.Code -> Right.Account.Email 1.000000000
+FIELD Left.Label.Order -> Right.Account.Twitter Account 0.962500000
+RUN refine=true before=true
+CONCEPT Left.Label -> Right.Account 3.971944444
+FIELD Left.Label.City -> Right.Account.Twitter Account 0.953333333
+FIELD Left.Label.Code -> Right.Account.Email 1.000000000
+FIELD Left.Label.Order -> Right.Account.Twitter Account 0.962500000

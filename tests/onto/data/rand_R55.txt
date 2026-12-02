@@ -1,0 +1,17 @@
+"Right" {
+  concept "Customer" {
+    "Address": DOUBLE
+    "Lon": BOOLEAN
+    "Surname": MONTH
+    "Article": DOUBLE
+  }
+  concept "Code" {
+    "Radius": WEEK
+    "Count": CONCEPT "Customer"
+    "Quantity": WEEK
+  }
+  concept "Point" {
+    "Radius": CONCEPT "Customer"
+    "Lon": CONCEPT "Code"
+  }
+}

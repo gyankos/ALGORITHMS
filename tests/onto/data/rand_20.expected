@@ -1,0 +1,20 @@
+RUN refine=false before=false
+CONCEPT Left.Full Name -> Right.Lon 3.733333333
+FIELD Left.Full Name.Article -> Right.Lon.Article 0.000000000
+FIELD Left.Full Name.Center -> Right.Lon.Article 1.100000000
+FIELD Left.Full Name.Mail -> Right.Lon.Article 1.100000000
+RUN refine=false before=true
+CONCEPT Left.Full Name -> Right.Lon 3.733333333
+FIELD Left.Full Name.Article -> Right.Lon.Article 0.000000000
+FIELD Left.Full Name.Center -> Right.Lon.Article 1.100000000
+FIELD Left.Full Name.Mail -> Right.Lon.Article 1.100000000
+RUN refine=true before=false
+CONCEPT Left.Full Name -> Right.Lon 3.733333333
+FIELD Left.Full Name.Article -> Right.Lon.Article 0.000000000
+FIELD Left.Full Name.Center -> Right.Lon.Article 1.100000000
+FIELD Left.Full Name.Mail -> Right.Lon.Article 1.100000000
+RUN refine=true before=true
+CONCEPT Left.Full Name -> Right.Lon 3.733333333
+FIELD Left.Full Name.Article -> Right.Lon.Article 0.000000000
+FIELD Left.Full Name.Center -> Right.Lon.Article 1.100000000
+FIELD Left.Full Name.Mail -> Right.Lon.Article 1.100000000

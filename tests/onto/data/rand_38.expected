@@ -1,0 +1,12 @@
+RUN refine=false before=false
+CONCEPT Left.Twitter Account -> Right.City 7.558974359
+FIELD Left.Twitter Account.Unit Price -> Right.City.Product 1.692307692
+RUN refine=false before=true
+CONCEPT Left.Twitter Account -> Right.City 7.558974359
+FIELD Left.Twitter Account.Unit Price -> Right.City.Product 1.692307692
+RUN refine=true before=false
+CONCEPT Left.Twitter Account -> Right.City 7.558974359
+FIELD Left.Twitter Account.Unit Price -> Right.City.Product 1.692307692
+RUN refine=true before=true
+CONCEPT Left.Twitter Account -> Right.City 7.558974359
+FIELD Left.Twitter Account.Unit Price -> Right.City.Product 1.692307692

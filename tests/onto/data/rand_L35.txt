@@ -1,0 +1,22 @@
+"Left" {
+  concept "Price" {
+    "Followee": LIST DATE
+  }
+  concept "Quantity" {
+    "Name": YEAR
+    "Purchase": LIST CONCEPT "Quantity"
+  }
+  concept "Date" {
+    "Account": STRING
+    "Unit Price": LIST CONCEPT "Date"
+    "Flag": YEAR
+    "Centre": WEEK
+  }
+  concept "Twitter Account" {
+    "Mail": LIST STRING
+    "Item": CONCEPT "Quantity"
+    "Date": DAY
+    "Follower": STRING
+    "Email": LIST DATE
+  }
+}

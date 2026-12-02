@@ -1,0 +1,8 @@
+"Left" {
+  concept "Product" {
+    "Code": DATE
+    "Month": STRING
+    "Lon": MONTH
+    "Mail": WEEK
+  }
+}

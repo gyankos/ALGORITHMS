@@ -1,0 +1,22 @@
+"Left" {
+  concept "Mail" {
+    "Follower": LIST CONCEPT "Mail"
+    "Flag": CONCEPT "Mail"
+    "Lat": STRING
+  }
+  concept "Paid" {
+    "Account": LIST CONCEPT "Paid"
+    "Purchase": BOOLEAN
+    "Title": MONTH
+  }
+  concept "Email" {
+    "Month": DATE
+    "Paid": CONCEPT "Email"
+    "Account": WEEK
+  }
+  concept "Radius" {
+    "Centre": WEEK
+    "Client": BOOLEAN
+    "Full Name": INTEGER
+  }
+}

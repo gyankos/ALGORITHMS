@@ -1,0 +1,12 @@
+RUN refine=false before=false
+CONCEPT Left.Twitter Account -> Right.Product 5.000000000
+FIELD Left.Twitter Account.Email -> Right.Product.Email 0.000000000
+RUN refine=false before=true
+CONCEPT Left.Twitter Account -> Right.Product 5.000000000
+FIELD Left.Twitter Account.Email -> Right.Product.Email 0.000000000
+RUN refine=true before=false
+CONCEPT Left.Twitter Account -> Right.Product 5.000000000
+FIELD Left.Twitter Account.Email -> Right.Product.Email 0.000000000
+RUN refine=true before=true
+CONCEPT Left.Twitter Account -> Right.Product 5.000000000
+FIELD Left.Twitter Account.Email -> Right.Product.Email 0.000000000

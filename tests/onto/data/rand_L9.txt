@@ -1,0 +1,12 @@
+"Left" {
+  concept "Name" {
+    "Code": INTEGER
+  }
+  concept "Title" {
+    "Count": LIST DAY
+    "Amount": LIST YEAR
+    "Item": INTEGER
+    "User": INTEGER
+    "Surname": LIST BOOLEAN
+  }
+}

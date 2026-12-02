@@ -1,0 +1,88 @@
+// formallogic -- string and vector similarities for ontology alignment
+// (port of it.giacomobergami.similarity).
+// GNU GPL v3 or later (see COPYING).
+//
+//  * `dice_bigram`: LowConfidenceRank.sim, the "Strike a Match" letter-pair
+//    similarity 2|P(a) ∩ P(b)| / (|P(a)| + |P(b)|) on lower-cased words.
+//  * `Numberbatch`: ConceptNet5SingleConceptSimilarity.  It loads ConceptNet
+//    Numberbatch word vectors (the original downloads numberbatch-en-19.08.txt.gz;
+//    here the file is given, plain or gzipped).  The distance of two names is 1
+//    minus the best cosine between the vectors of the vocabulary entries whose
+//    bigram similarity to each name is at least maxTheta (0.8).
+//  * `DiceDistance`: 1 - dice_bigram, an embedding that needs no data (used
+//    for the tests and as a default).
+//  * BERT (easy-bert) is not ported: implement `Embedding` to plug in any model.
+//  * `Coster`: semantic distance × type compatibility (is_subset_of).
+#pragma once
+
+#include <map>
+#include <memory>
+#include <string>
+#include <unordered_map>
+#include <vector>
+
+#include <Eigen/Dense>
+
+#include "onto/schema.hpp"
+
+namespace onto {
+
+/// IEmbedding: a normalised distance between names, in [0, 1].
+class Embedding {
+public:
+    virtual ~Embedding() = default;
+    virtual double normalised_distance(const std::string& left, const std::string& right) = 0;
+};
+
+/// LowConfidenceRank.sim.  Throws std::invalid_argument where the original
+/// throws (an empty word between two whitespace characters).
+double dice_bigram(const std::string& a, const std::string& b);
+
+class DiceDistance : public Embedding {
+public:
+    double normalised_distance(const std::string& l, const std::string& r) override { return 1.0 - dice_bigram(l, r); }
+};
+
+/// EmbeddingFactory.kernel / kernel_n, with Java's arithmetic: each product is
+/// a float, the sum a double.
+double kernel(const std::vector<float>& a, const std::vector<float>& b);
+double kernel_n(const std::vector<float>& a, const std::vector<float>& b);
+/// Cosine similarity in double precision (Eigen).
+double cosine(const Eigen::VectorXd& a, const Eigen::VectorXd& b);
+
+class Numberbatch : public Embedding {
+public:
+    /// Load a Numberbatch file (first line: header; then "word v1 … vn").
+    /// `language`: keep only that language ("" for all; the file of the
+    /// original is English-only, whose concepts are /c/en/<word>).
+    explicit Numberbatch(const std::string& path, std::string language = "", double max_theta = 0.8);
+    double normalised_distance(const std::string& left, const std::string& right) override;
+    std::size_t size() const noexcept { return vectors_.size(); }
+    /// The vocabulary entries with bigram similarity ≥ max_theta.
+    std::vector<std::string> filter_by_max_val(const std::string& word) const;
+    const std::vector<float>* vector(const std::string& word) const;
+
+private:
+    void line(const std::string& l);
+    double max_theta_;
+    std::string language_;
+    std::unordered_map<std::string, std::vector<float>> vectors_;
+};
+
+/// Coster.
+class Coster {
+public:
+    explicit Coster(Embedding& e) : e_(&e) {}
+    /// 0 if the names are equal, else the embedding's distance
+    double weight(const std::string& src, const std::string& dst) const;
+    /// weight × is_subset_of(srcType, dstType)
+    double weight(const std::string& src, NativeType st, const std::string& dst, NativeType dt) const;
+    /// (int)(distance × is_subset_of × 100) -- note: no shortcut for equal names, as in the original
+    std::int32_t int100(const std::string& src, NativeType st, const std::string& dst, NativeType dt) const;
+    Embedding& embedding() const noexcept { return *e_; }
+
+private:
+    Embedding* e_;
+};
+
+}  // namespace onto

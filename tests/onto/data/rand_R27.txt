@@ -1,0 +1,8 @@
+"Right" {
+  concept "Order" {
+    "Code": LIST DAY
+  }
+  concept "Article" {
+    "Year": LIST STRING
+  }
+}

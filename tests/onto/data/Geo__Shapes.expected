@@ -1,0 +1,24 @@
+RUN refine=false before=false
+CONCEPT Geo.Circle -> Shapes.Disk 4.333333333
+CONCEPT Geo.Point -> Shapes.Coordinate 2.846153846
+FIELD Geo.Circle.Radius -> Shapes.Disk.Radius Length 0.333333333
+FIELD Geo.Point.X -> Shapes.Coordinate.Lon 1.000000000
+FIELD Geo.Point.Y -> Shapes.Coordinate.Lon 1.000000000
+RUN refine=false before=true
+CONCEPT Geo.Circle -> Shapes.Disk 4.333333333
+CONCEPT Geo.Point -> Shapes.Coordinate 2.846153846
+FIELD Geo.Circle.Radius -> Shapes.Disk.Radius Length 0.333333333
+FIELD Geo.Point.X -> Shapes.Coordinate.Lon 1.000000000
+FIELD Geo.Point.Y -> Shapes.Coordinate.Lon 1.000000000
+RUN refine=true before=false
+CONCEPT Geo.Circle -> Shapes.Disk 4.333333333
+CONCEPT Geo.Point -> Shapes.Coordinate 2.846153846
+FIELD Geo.Circle.Radius -> Shapes.Disk.Radius Length 0.333333333
+FIELD Geo.Point.X -> Shapes.Coordinate.Lon 1.000000000
+FIELD Geo.Point.Y -> Shapes.Coordinate.Lon 1.000000000
+RUN refine=true before=true
+CONCEPT Geo.Circle -> Shapes.Disk 4.333333333
+CONCEPT Geo.Point -> Shapes.Coordinate 2.846153846
+FIELD Geo.Circle.Radius -> Shapes.Disk.Radius Length 0.333333333
+FIELD Geo.Point.X -> Shapes.Coordinate.Lon 1.000000000
+FIELD Geo.Point.Y -> Shapes.Coordinate.Lon 1.000000000

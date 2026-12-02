@@ -2,13 +2,13 @@
 
 This acronym stands for:
 
- ☐ Alignment of Ontologies
+ ☑ Alignment of Ontologies (`include/onto`): a faithful C++ port of [simple-ontology-alignment](https://github.com/datagram-db/simple-ontology-alignment) (minimum-cost maximum-flow alignment of concepts and fields), checked against the Java original; ontologies in its barbara syntax or in OWL/RDFS (Turtle, via serd); bigram and ConceptNet Numberbatch similarities (see [Ontologies, alignment and microservices](#ontologies-alignment-and-microservices)).
 
  ☑ Labelled Transition Systems with \(\pi \)-calculus, Free-Registry Automata, and Multi-CCS Concurrency. (`include/ccs`, `include/hml`): Regular CCS with the generation of its LTS, and Hennessy–Milner Logic with recursion on finite LTSs. (`include/ambient`, `include/fra`): finite-control mobile ambients with Multi-CCS strong prefixes (atomic transactions), Fresh-Register Automata, and registers interpreted FRA-style so that the LTS stays finite over infinite data domains; While functions with interval contracts in components deployed in ambients, with race detection, automatic locks, and RPC by messenger ambients (see [Components in mobile ambients](#components-in-mobile-ambients-multi-ccs-fresh-registers-contracts)).
 
  ☑ Galois Connections (`include/lattice`): a generic library of ordered sets, lattices, closure operators, Galois connections and fixpoints. It is instantiated as the interval domain, which verifies **interval contracts** on While programs and guards their execution (`include/mdf/interval.hpp`, `contract.hpp`).
 
- ☐ Orchestration and Microservice Composition
+ ☑ Orchestration and Microservice Composition (`include/onto/services.hpp`, `include/ambient/architecture.hpp`): microservices exposing functions and ontologies; function headers as concepts; call-like probes resolved by ontology alignment before deployment; records passed across ontologies by element correspondence; compiled to mobile ambients.
 
  ☐ Runtime (Time) Complexity Inference
 
@@ -43,6 +43,8 @@ cd build && ctest            # all tests (dataflow, HML, program graphs, Matita 
 ./build/sos                  # small-step derivations of While programs, configuration graphs + HML
 ./build/contracts            # relational operators, Galois connections, interval contracts
 ./build/ambients             # components in ambients: races, locks, RPC, contracts, LTSs
+./build/services             # microservices with ontologies: discovery by alignment, records
+./build/onto_align A.txt B.txt   # align two ontologies (barbara; --rdf for OWL/Turtle)
 ./build/finite_ccs           # COtt's finite CCS, its LTS and HML properties
 ./build/all_lib              # dataflow: the queries of all_lib.ma (faithful port)
 ./build/compare              # dataflow: faithful vs corrected analyses
@@ -50,7 +52,8 @@ cd build && ctest            # all tests (dataflow, HML, program graphs, Matita 
 ```
 
 Requirements: a C++20 compiler (tested with GCC 13 and Clang 18) and CMake ≥ 3.20.
-No third-party dependencies.
+The ontology layer uses Eigen 3 and zlib, and serd for OWL/RDF import if it is found
+(`apt install libeigen3-dev zlib1g-dev libserd-dev`); everything else has no dependencies.
 
 | Library target | Contents | Depends on |
 |---|---|---|
@@ -61,6 +64,8 @@ No third-party dependencies.
 | `operational_semantics_lib` | COtt (header-only): `language_semantics`, `small_step_semantics`, `small_step_to_lts` | (`hmllib` for `to_lts.h`) |
 | `fra_lib` | Fresh-Register Automata: runs, symbolic emptiness, words up to permutation | |
 | `ambient_lib` | ambient calculus + Multi-CCS (COtt), concrete/symbolic registers, components and their compilation | `matita_dataflow`, `hmllib`, `operational_semantics_lib`, `fra_lib` |
+| `onto_lib` | ontologies (barbara, OWL/RDF), similarities, the alignment (port of simple-ontology-alignment) | Eigen, zlib, serd (optional) |
+| `services_lib` | microservices with ontologies: headers as concepts, probes, element correspondence | `onto_lib`, `ambient_lib` |
 | `mdf_lts` | `ProgramGraph`: While programs as `LTS`, dataflow facts as actions; `mdf::sos`: small-step semantics | `matita_dataflow`, `hmllib`, `operational_semantics_lib` |
 
 ## Program graphs: dataflow meets HML
@@ -386,6 +391,96 @@ auto run = amb::concrete_lts(c.system, c.defs, c.regs, {Number(50)});  // one in
 `examples/ambients.cpp` shows a lost update that is reachable without synchronisation and
 gone with automatic locks. It also shows a contract that is proven only inside the atomic
 regions, and an input outside the contract that is refused before any RPC starts.
+
+## Ontologies, alignment and microservices
+
+**The alignment** (`include/onto/alignment.hpp`) is a faithful C++ port of
+[datagram-db/simple-ontology-alignment](https://github.com/datagram-db/simple-ontology-alignment)
+(Giacomo Bergami, 2024). An ontology is a set of concepts with typed fields; a field holds
+a native type or a reference to another concept, possibly as a `LIST`. `OntologyAlignment::run`
+works in four steps:
+
+1. Build a flow network from the left ontology to the right one. Every pair of fields
+   becomes an edge, costed by the distance between the field names, scaled by how
+   compatible the types are.
+2. Run minimum-cost maximum flow. Each augmenting path concept → field → field′ → concept′
+   becomes a correspondence.
+3. Refine the correspondences:
+   * recompute the cost of each field pair;
+   * match the native fields that were left unmatched;
+   * match concept-typed fields through the concept correspondences.
+4. For every left concept, keep its cheapest right concept. The concept's cost is the name
+   distance, plus the mean field cost, plus the number of unmatched fields.
+
+The port reproduces the original exactly, quirks included:
+
+* Java `HashMap` iteration orders, emulated with the JDK 21 rules measured on the JDK;
+* jgrapht's simple graph semantics;
+* Java `int` arithmetic and `DoubleStream` sums;
+* the original's exceptions.
+
+`tests/onto/data` holds outputs of the Java original, run on OpenJDK 21 (see
+`tests/onto/oracle`). The tests compare the port against all of them, line by line and
+cost by cost:
+
+* 8 hand-written pairs;
+* 60 random pairs, some of which throw in the original (as they must in the port);
+* the Numberbatch distances.
+
+During the port, 400 random pairs were also checked against the oracle, with no difference.
+
+**Ontologies and similarities**:
+
+* *Ontology formats.* The original's barbara syntax (`Ontology::parse`), or OWL/RDFS in
+  Turtle through serd (`Ontology::from_rdf`):
+  * classes become concepts;
+  * datatype properties become fields typed by their xsd range;
+  * object properties become concept references, `LIST` unless the property is functional.
+* *Similarities.*
+  * The letter-bigram Dice similarity of the original (`DiceDistance`, which needs no data).
+  * ConceptNet Numberbatch (`Numberbatch`, read from a local plain or gzipped file).
+  * Any other embedding, by implementing `Embedding`. BERT is not ported.
+* *Matrices.* Eigen sparse matrices replace EJML (`LabelledMatrix`).
+
+**Microservices** (`include/onto/services.hpp`) put this on top of the components of
+`include/ambient/architecture.hpp`.
+
+* *Services.* A microservice is a component exposing several functions and an ontology.
+* *Typed variables.* A variable is a scalar of a native type, or a **record**: a variable
+  of a concept, with one register per native field.
+* *Function headers.* The header of a function is a concept named after it. Its fields
+  are the parameters, plus a last field `<name>_result`. The **API ontology** of a service
+  is its ontology plus its function headers.
+* *Direct calls* stay the function calls of the architecture, within a service or across
+  services. A record passed to a record parameter of another ontology is matched field by
+  field through the alignment of the two ontologies (the *element correspondence*,
+  `record_mappings()`).
+* *Probes.* A **probe** is a call-like request, `probe(x, "name", {{"arg", e}, …})`, whose
+  concept is built like a header.
+  * When some function has exactly that name and those argument names, the probe is that call.
+  * Otherwise, it is **discovered**: the caller's ontology, plus the probe concept, is
+    aligned with each service's API ontology. When the probe aligns with a function header
+    whose parameters all receive an argument, that function is a candidate, at the
+    alignment's cost.
+  * The lowest cost wins. Integration is refused when no candidate is viable, or when the
+    best cost is NaN or above `max_cost`.
+* *Static resolution.* Probes and record mappings are resolved before deployment (`lower`,
+  `compile`). The deployed system holds only ordinary calls, and `discoveries()` reports
+  every decision.
+
+```cpp
+onto::DiceDistance e;
+onto::svc::ServiceArchitecture s(e);
+s.location("Maths");  s.location("Social");
+s.service("Geometry", "Maths");
+auto r = s.local("Geometry", "radius");
+s.define("Geometry", {"circle_area", {{"radius", r}}, stm(amb::arch::skip()), Var(r) * Var(r) * Int(3), {}, {}});
+s.service("FB", "Social", onto::Ontology::from_file("Facebook.txt"));
+auto x = s.local("FB", "x"), id = s.local("FB", "id");
+s.define("FB", {"share", {{"id", id}}, probe(x, "area of circle", {{"radius", Var(id)}}), Var(x), {}, {}});
+auto arch = s.lower();                     // FB.share: probe area of circle -> Geometry.circle_area
+auto deployed = arch.compile();            // mobile ambients, as for any architecture
+```
 
 ## Small-step semantics of the While language (on COtt)
 

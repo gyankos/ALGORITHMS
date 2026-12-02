@@ -1,0 +1,404 @@
+// formallogic -- tests of the ontology layer: Java semantics, schema, the
+// alignment (against outputs of the Java original), Numberbatch, services.
+// GNU GPL v3 or later (see COPYING).
+#include <cmath>
+#include <fstream>
+#include <iostream>
+#include <set>
+#include <sstream>
+
+#include "onto/services.hpp"
+
+#ifndef ONTO_DATA_DIR
+#error "ONTO_DATA_DIR must be defined"
+#endif
+
+static int failures = 0;
+#define CHECK(c)                                                                         \
+    do {                                                                                 \
+        if (!(c)) {                                                                      \
+            ++failures;                                                                  \
+            std::cerr << __FILE__ << ":" << __LINE__ << ": CHECK failed: " #c << "\n";   \
+        }                                                                                \
+    } while (0)
+
+using namespace onto;
+
+static std::string data(const std::string& f) { return std::string(ONTO_DATA_DIR) + "/" + f; }
+
+static std::string slurp(const std::string& path) {
+    std::ifstream in(path);
+    std::stringstream ss;
+    ss << in.rdbuf();
+    return ss.str();
+}
+
+static std::string join(const std::vector<std::string>& v, const char* sep = "|") {
+    std::string out;
+    for (std::size_t i = 0; i < v.size(); ++i) out += (i ? sep : "") + v[i];
+    return out;
+}
+
+// --------------------------------------------------------------------------- Java semantics
+
+static void test_java() {
+    // String.hashCode, measured on the JDK
+    CHECK(java::hash(std::string("Name")) == 2420395);
+    CHECK(java::hash(std::string("Surname")) == -188340037);
+    CHECK(java::hash(std::string("Twitter Account")) == -1030095552);
+    CHECK(java::hash(std::string("città")) == 94671930);
+    CHECK(java::hash(std::string("日本")) == 835047);
+    // HashMap / HashSet iteration orders, measured on the JDK 21
+    const std::vector<std::string> ks = {"Name", "Surname", "Friend", "Follower", "Twitter Account", "Bogus", "Poggi",
+                                         "User", "Anabasi", "Bonzi", "Account", "Followee", "Radius", "Center", "X",
+                                         "Y", "Lat", "Lon", "città", "日本"};
+    java::JMap<std::string, int> m;
+    for (const auto& k : ks) m.put(k, 1);
+    CHECK(join(m.keys()) == "Account|Radius|Center|User|Anabasi|Bonzi|Followee|Follower|Lon|日本|Bogus|Name|Poggi|Friend|X|"
+                            "Twitter Account|Y|Surname|Lat|città");
+    java::JMap<std::string, int> small;
+    for (int i = 0; i < 5; ++i) small.put(ks[static_cast<std::size_t>(i)], 1);
+    CHECK(join(small.keys()) == "Friend|Follower|Twitter Account|Surname|Name");
+    CHECK(join(java::JMap<std::string, int>::copy_of(small).keys()) == "Follower|Twitter Account|Friend|Surname|Name");
+    CHECK(join(java::JSet<std::string>::of(small.keys()).items()) == "Friend|Follower|Twitter Account|Surname|Name");
+    // DoubleStream.sum
+    java::Sum s;
+    for (double v : {0.1, 0.2, 0.3, 1e16, 1.0, -1e16, 0.7}) s.add(v);
+    CHECK(s.value() == 0.7);
+    java::Sum t;
+    for (int i = 0; i < 10; ++i) t.add(0.1);
+    CHECK(t.value() == 1.0);
+    java::Sum inf;
+    for (double v : {1e308, 1e308, -1e308}) inf.add(v);
+    CHECK(std::isinf(inf.value()));
+    CHECK(java::to_int(2.9) == 2 && java::to_int(-2.9) == -2 && java::to_int(NAN) == 0);
+    CHECK(java::compare(NAN, NAN) == 0 && java::compare(0.0, -0.0) == 1);
+}
+
+// --------------------------------------------------------------------------- schema and similarity
+
+static void test_schema() {
+    CHECK(is_subset_of(NativeType::INTEGER, NativeType::DOUBLE) == 1.1);
+    CHECK(is_subset_of(NativeType::DOUBLE, NativeType::INTEGER) == 2.0);
+    CHECK(is_subset_of(NativeType::BOOLEAN, NativeType::STRING) == 1.1);  // BOOLEAN → INTEGER → DOUBLE → STRING
+    CHECK(is_subset_of(NativeType::LIST_STRING, NativeType::STRING) == 1.1);  // sic
+    CHECK(as_list(NativeType::WEEK) == NativeType::WEEK);                    // sic
+    CHECK(dice_bigram("France", "French") == 0.4);
+    CHECK(dice_bigram("", "") == 1 && dice_bigram("a", "") == 0);
+    bool threw = false;
+    try {
+        dice_bigram("a  b", "ab");
+    } catch (const std::invalid_argument&) {
+        threw = true;
+    }
+    CHECK(threw);
+
+    const Ontology fb = Ontology::from_file(data("Facebook.txt"));
+    CHECK(fb.name() == "Facebook");
+    CHECK(fb.concepts().size() == 3);
+    CHECK(fb.check_if_ok());
+    const Concept* user = fb.find("User");
+    CHECK(user && user->mapping().size() == 5);
+    CHECK(user->mapping().at("Friend").target == user);  // a self-reference
+    CHECK(user->list_properties().contains("Friend"));
+    CHECK(fb.count_concept_nodes() == 4);  // Poggi.Bogus + User.Name, Surname, Twitter Account
+    // round trip
+    const Ontology again = Ontology::parse(fb.to_barbara());
+    CHECK(again.to_barbara() == fb.to_barbara());
+    // errors
+    threw = false;
+    try {
+        Ontology::parse("\"O\" { concept \"A\" { \"x\": CONCEPT \"B\" } }");
+    } catch (const std::invalid_argument& e) {
+        threw = std::string(e.what()).find("undeclared concept, B") != std::string::npos;
+    }
+    CHECK(threw);
+    threw = false;
+    try {
+        Ontology::parse("\"O\" {\n concept \"A\" { \"x\": FLOAT } }");
+    } catch (const std::invalid_argument& e) {
+        threw = std::string(e.what()).find("barbara 2:") != std::string::npos;
+    }
+    CHECK(threw);
+    const Ontology cyc = Ontology::parse("\"O\" { concept \"A\" { \"b\": CONCEPT \"B\" } concept \"B\" { \"a\": CONCEPT \"A\" } }");
+    CHECK(!cyc.check_if_ok());
+    threw = false;
+    DiceDistance d;
+    try {
+        OntologyAlignment(cyc, fb, d);
+    } catch (const std::invalid_argument&) {
+        threw = true;
+    }
+    CHECK(threw);
+}
+
+static void test_rdf() {
+    const std::string ttl = R"(
+@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix owl: <http://www.w3.org/2002/07/owl#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+@prefix : <http://example.org/shop#> .
+<http://example.org/shop> a owl:Ontology ; rdfs:label "Shop" .
+:Customer a owl:Class .
+:Order a owl:Class .
+:name a owl:DatatypeProperty ; rdfs:label "Name" ; rdfs:domain :Customer ; rdfs:range xsd:string .
+:birth a owl:DatatypeProperty ; rdfs:label "Birth Year" ; rdfs:domain :Customer ; rdfs:range xsd:gYear .
+:orders a owl:ObjectProperty ; rdfs:label "Orders" ; rdfs:domain :Customer ; rdfs:range :Order .
+:total a owl:DatatypeProperty ; rdfs:label "Total" ; rdfs:domain :Order ; rdfs:range xsd:decimal .
+:main a owl:ObjectProperty , owl:FunctionalProperty ; rdfs:label "Main" ; rdfs:domain :Order ; rdfs:range :Customer .
+)";
+    const Ontology o = Ontology::from_rdf(ttl);
+    CHECK(o.name() == "Shop");
+    const Concept* c = o.find("Customer");
+    CHECK(c && c->mapping().size() == 3);
+    CHECK(c->mapping().at("Name").type == NativeType::STRING);
+    CHECK(c->mapping().at("Birth Year").type == NativeType::YEAR);
+    CHECK(c->mapping().at("Orders").target == o.find("Order"));
+    CHECK(c->list_properties().contains("Orders"));           // not functional: a list
+    CHECK(!o.find("Order")->list_properties().contains("Main"));  // functional
+    CHECK(o.find("Order")->mapping().at("Total").type == NativeType::DOUBLE);
+    CHECK(!o.check_if_ok());  // Customer ↔ Order is a cycle: the alignment refuses it
+}
+
+// --------------------------------------------------------------------------- the alignment, against the Java original
+
+static std::string run_all(const std::string& l, const std::string& r) {
+    std::ostringstream os;
+    const Ontology a = Ontology::from_file(l), b = Ontology::from_file(r);
+    DiceDistance e;
+    try {
+        for (bool refine : {false, true})
+            for (bool before : {false, true}) {
+                OntologyAlignment al(a, b, e);
+                const auto res = al.run(refine, before);
+                os << "RUN refine=" << (refine ? "true" : "false") << " before=" << (before ? "true" : "false") << "\n";
+                for (const auto& line : res.lines()) os << line << "\n";
+            }
+    } catch (const std::runtime_error& ex) {
+        const std::string w = ex.what();
+        os << "EXCEPTION " << (w.find("ClassCastException") != std::string::npos ? "ClassCastException" : "NullPointerException")
+           << "\n";
+    }
+    return os.str();
+}
+
+static void test_against_java() {
+    const std::vector<std::pair<std::string, std::string>> pairs = {
+        {"Facebook", "Twitter"}, {"Twitter", "Facebook"}, {"Shop", "Store"}, {"Store", "Shop"},
+        {"Geo", "Shapes"}, {"Shapes", "Geo"}, {"Facebook", "Facebook"}, {"Shop", "Shapes"}};
+    for (const auto& [l, r] : pairs) {
+        const bool same = run_all(data(l + ".txt"), data(r + ".txt")) == slurp(data(l + "__" + r + ".expected"));
+        if (!same) std::cerr << "differs from Java: " << l << " " << r << "\n";
+        CHECK(same);
+    }
+    int exceptions = 0;
+    for (int i = 0; i < 60; ++i) {
+        const std::string n = std::to_string(i);
+        const std::string expected = slurp(data("rand_" + n + ".expected"));
+        exceptions += expected.find("EXCEPTION") != std::string::npos;
+        const bool same = run_all(data("rand_L" + n + ".txt"), data("rand_R" + n + ".txt")) == expected;
+        if (!same) std::cerr << "differs from Java: random pair " << i << "\n";
+        CHECK(same);
+    }
+    CHECK(exceptions > 0);  // the original's exceptions are reproduced too
+    // the flow network
+    DiceDistance e;
+    const Ontology a = Ontology::from_file(data("Facebook.txt")), b = Ontology::from_file(data("Twitter.txt"));
+    OntologyAlignment al(a, b, e);
+    const std::string dot = al.dot();
+    CHECK(dot.find("Facebook_User_Twitter_Account") != std::string::npos);
+    CHECK(!al.field_matrix().rows().empty());
+}
+
+static void test_numberbatch() {
+    Numberbatch nb(data("numberbatch-mini.txt.gz"));
+    CHECK(nb.size() == 25);
+    const char* w[] = {"Twitter Account", "Account", "Surname", "Name", "Full Name", "Customer", "Client",
+                       "Unit Price", "Price", "Mail", "Email", "Followee", "Follower", "zzz"};
+    std::ostringstream os;
+    for (auto p : w)
+        for (auto q : w) {
+            char buf[256];
+            std::snprintf(buf, sizeof buf, "%s|%s|%.12f\n", p, q, nb.normalised_distance(p, q));
+            os << buf;
+        }
+    CHECK(os.str() == slurp(data("numberbatch.expected")));  // ConceptNet5SingleConceptSimilarity, on the JDK
+}
+
+static void test_matrix() {
+    LabelledMatrix::Builder b;
+    b.put("a", "x", 1);
+    b.put("b", "y", 2);
+    auto m = b.generate({"a", "b"}, {"x", "y"});
+    CHECK(m.has_value());
+    CHECK(!b.generate({"a"}, {"x", "y"}).has_value());
+    auto t = m->transpose();
+    auto p = m->mult(t);
+    CHECK(p && p->get("a", "a") == 1 && p->get("b", "b") == 4 && p->get("a", "b") == 0);
+    CHECK(!m->mult(*m).has_value() || m->cols() == m->rows());
+}
+
+// --------------------------------------------------------------------------- services
+
+using namespace onto::svc;
+using mdf::Number;
+using mdf::Var;
+
+static std::set<std::string> finals(const amb::arch::Compiled& c, amb::nat x, const std::vector<Number>& in) {
+    auto g = amb::concrete_lts(c.system, c.defs, c.regs, in, 200000);
+    CHECK(g.complete);
+    std::set<std::string> out;
+    std::set<size_t> has;
+    for (const auto& r : g.lts.R) has.insert(r.src);
+    for (size_t q = 0; q < g.states.size(); ++q)
+        if (!has.contains(q)) {
+            auto it = g.states[q]->store.find(x);
+            out.insert(it == g.states[q]->store.end() ? "unset" : it->second.to_string());
+        }
+    return out;
+}
+
+static amb::nat client_result(const amb::arch::Architecture& a, const std::string& name) {
+    for (const auto& c : a.clients())
+        if (c.name == name) return *c.result;
+    throw std::logic_error("no client");
+}
+
+/// Geometry (in Back) and App (in Front): direct calls, exact probes, discovery.
+static void test_discovery() {
+    DiceDistance e;
+    ServiceArchitecture s(e);
+    s.location("Front");
+    s.location("Back");
+    s.service("Geometry", "Back", Ontology::parse("\"Geo\" { concept \"Circle\" { \"Radius\": DOUBLE } }"));
+    const amb::nat r = s.local("Geometry", "radius");
+    const amb::nat w = s.local("Geometry", "width"), h = s.local("Geometry", "height");
+    s.define("Geometry", Function{"circle_area", {{"radius", r}}, stm(amb::arch::skip()), Var(r) * Var(r) * mdf::Int(3), {}, {}});
+    s.define("Geometry", Function{"rectangle_area", {{"width", w}, {"height", h}}, stm(amb::arch::skip()), Var(w) * Var(h), {}, {}});
+    // the header of a function is a concept: parameters, then name_result
+    const ConceptDecl hd = s.header("Geometry", "rectangle_area");
+    CHECK(hd.name == "rectangle_area" && hd.fields.size() == 3 && hd.fields[2].name == "rectangle_area_result");
+    CHECK(s.api_ontology("Geometry").find("circle_area") != nullptr);
+
+    s.service("App", "Front", Ontology::parse("\"AppOnto\" { concept \"Disk\" { \"Radius Length\": DOUBLE } }"));
+    const amb::nat in = s.local("App", "in"), x = s.local("App", "x"), y = s.local("App", "y"), z = s.local("App", "z");
+    s.define("App", Function{"compute", {{"in", in}},
+                             seq({
+                                 // discovery: no function is called "area of circle"
+                                 probe(x, "area of circle", {{"radius", Var(in)}}),
+                                 // an exact match: same name, same argument names (in another order)
+                                 probe(y, "rectangle_area", {{"height", Var(in)}, {"width", mdf::Int(2)}}),
+                                 // a direct call stays a direct call
+                                 stm(amb::arch::call(z, "Geometry", "circle_area", {mdf::Int(1)})),
+                             }),
+                             Var(x) + Var(y) + Var(z), {}, {}});
+    s.client("user", "App", "compute");
+    const auto arch = s.lower();
+    CHECK(s.discoveries().size() == 2);
+    const Discovery& d0 = s.discoveries()[0];
+    CHECK(!d0.exact && d0.chosen == "Geometry.circle_area");
+    CHECK(d0.mapping.size() == 1 && d0.mapping[0] == std::make_pair(std::string("radius"), std::string("radius")));
+    CHECK(std::isfinite(d0.cost));
+    const Discovery& d1 = s.discoveries()[1];
+    CHECK(d1.exact && d1.chosen == "Geometry.rectangle_area" && d1.cost == 0);
+    // everything is static: the deployed system has only calls
+    auto c = arch.compile();
+    CHECK(c.control.ok);
+    // 3·5² + 5·2 + 3·1² = 88
+    CHECK(finals(c, client_result(arch, "user"), {Number(5)}) == (std::set<std::string>{"88"}));
+}
+
+/// A threshold on the alignment cost, and a refused integration.
+static void test_refusal() {
+    DiceDistance e;
+    for (int variant = 0; variant < 2; ++variant) {
+        ServiceArchitecture s(e);
+        s.location("L");
+        s.service("Geometry", "L");
+        const amb::nat r = s.local("Geometry", "radius");
+        s.define("Geometry", Function{"circle_area", {{"radius", r}}, stm(amb::arch::skip()), Var(r), {}, {}});
+        s.service("App", "L");
+        const amb::nat x = s.local("App", "x");
+        if (variant == 0) {
+            s.max_cost(0.01);  // the discovered alignment costs more than that
+            s.define("App", Function{"f", {}, probe(x, "area of circle", {{"radius", mdf::Int(1)}}), Var(x), {}, {}});
+        } else {
+            // nothing aligns: a parameter receives no argument
+            s.define("App", Function{"f", {}, probe(x, "qqq", {{"zzz", mdf::Int(1)}}), Var(x), {}, {}});
+        }
+        bool refused = false;
+        try {
+            s.lower();
+        } catch (const std::invalid_argument& ex) {
+            refused = std::string(ex.what()).find("integration refused") != std::string::npos;
+            if (!refused) std::cerr << ex.what() << "\n";
+        }
+        CHECK(refused);
+    }
+}
+
+/// Records across ontologies: the element correspondence of the alignment.
+static void test_records() {
+    DiceDistance e;
+    ServiceArchitecture s(e);
+    s.location("Social");
+    s.location("Micro");
+    s.service("FB", "Social", Ontology::parse(R"("Facebook" { concept "User" { "Name": INTEGER "Surname": DOUBLE "Twitter Account": INTEGER } })"));
+    s.service("X", "Micro", Ontology::parse(R"("X" { concept "User" { "Account": INTEGER } })"));
+    const Record u = s.record("X", "u", "User");
+    CHECK(u.fields.size() == 1 && u.fields[0].first == "Account");
+    s.define("X", Function{"lookup", {{"u", u}}, stm(amb::arch::skip()), Var(*u.field("Account")) + mdf::Int(1), {}, {}});
+    const Record me = s.record("FB", "me", "User");
+    CHECK(me.fields.size() == 3);
+    const amb::nat id = s.local("FB", "id", NativeType::INTEGER), res = s.local("FB", "res", NativeType::INTEGER);
+    s.define("FB", Function{"share", {{"id", id}},
+                            seq({stm(amb::arch::assign(*me.field("Name"), mdf::Int(0))),
+                                 stm(amb::arch::assign(*me.field("Surname"), mdf::Int(0))),
+                                 stm(amb::arch::assign(*me.field("Twitter Account"), Var(id))),
+                                 call(res, "X", "lookup", {me})}),
+                            Var(res), {}, {}});
+    s.client("c", "FB", "share");
+    const auto arch = s.lower();
+    CHECK(s.record_mappings().size() == 1);
+    const RecordMapping& m = s.record_mappings()[0];
+    CHECK(m.from == "Facebook.User" && m.to == "X.User");
+    CHECK(m.fields.size() == 1 && m.fields[0] == std::make_pair(std::string("Account"), std::string("Twitter Account")));
+    auto c = arch.compile();
+    CHECK(finals(c, client_result(arch, "c"), {Number(41)}) == (std::set<std::string>{"42"}));
+    // a record where a scalar is expected is rejected
+    ServiceArchitecture bad(e);
+    bad.location("L");
+    bad.service("X", "L", Ontology::parse(R"("X" { concept "User" { "Account": INTEGER } })"));
+    const amb::nat p = bad.local("X", "p");
+    bad.define("X", Function{"g", {{"p", p}}, stm(amb::arch::skip()), Var(p), {}, {}});
+    const Record v = bad.record("X", "v", "User");
+    const amb::nat q = bad.local("X", "q");
+    bad.service("Y", "L");
+    bad.define("X", Function{"h", {}, call(q, "X", "g", {v}), Var(q), {}, {}});
+    bool threw = false;
+    try {
+        bad.lower();
+    } catch (const std::invalid_argument&) {
+        threw = true;
+    }
+    CHECK(threw);
+}
+
+int main() {
+    test_java();
+    test_schema();
+    test_rdf();
+    test_against_java();
+    test_numberbatch();
+    test_matrix();
+    test_discovery();
+    test_refusal();
+    test_records();
+    if (failures) {
+        std::cerr << failures << " failure(s)\n";
+        return 1;
+    }
+    std::cout << "onto tests passed\n";
+    return 0;
+}

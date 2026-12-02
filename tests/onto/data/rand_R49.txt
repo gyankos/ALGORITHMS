@@ -1,0 +1,8 @@
+"Right" {
+  concept "Article" {
+    "Total": LIST MONTH
+    "Date": LIST CONCEPT "Article"
+    "Customer": LIST WEEK
+    "Unit Price": STRING
+  }
+}

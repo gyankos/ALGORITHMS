@@ -1,0 +1,10 @@
+"Geo" {
+  concept "Circle" {
+    "Radius": DOUBLE
+    "Center": CONCEPT "Point"
+  }
+  concept "Point" {
+    "X": DOUBLE
+    "Y": DOUBLE
+  }
+}

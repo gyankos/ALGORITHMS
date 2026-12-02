@@ -1,0 +1,40 @@
+RUN refine=false before=false
+CONCEPT Shop.Customer -> Shapes.Disk 6.970588235
+CONCEPT Shop.Order -> Shapes.Coordinate 3.692307692
+CONCEPT Shop.Product -> Shapes.Coordinate 5.000000000
+FIELD Shop.Customer.Birth Year -> Shapes.Disk.Radius Length 0.970588235
+FIELD Shop.Order.Total -> Shapes.Coordinate.Lat 1.000000000
+FIELD Shop.Order.Total -> Shapes.Coordinate.Lon 1.000000000
+FIELD Shop.Product.Price -> Shapes.Coordinate.Lon 1.000000000
+RUN refine=false before=true
+CONCEPT Shop.Customer -> Shapes.Disk 6.970588235
+CONCEPT Shop.Order -> Shapes.Coordinate 3.692307692
+CONCEPT Shop.Product -> Shapes.Coordinate 5.000000000
+FIELD Shop.Customer.Birth Year -> Shapes.Disk.Radius Length 0.970588235
+FIELD Shop.Order.Total -> Shapes.Coordinate.Lat 1.000000000
+FIELD Shop.Order.Total -> Shapes.Coordinate.Lon 1.000000000
+FIELD Shop.Product.Price -> Shapes.Coordinate.Lon 1.000000000
+RUN refine=true before=false
+CONCEPT Shop.Customer -> Shapes.Disk 3.990196078
+CONCEPT Shop.Order -> Shapes.Coordinate 3.692307692
+CONCEPT Shop.Product -> Shapes.Coordinate 2.366666667
+FIELD Shop.Customer.Birth Year -> Shapes.Disk.Radius Length 0.970588235
+FIELD Shop.Customer.Email -> Shapes.Disk.Label 1.000000000
+FIELD Shop.Customer.Name -> Shapes.Disk.Label 1.000000000
+FIELD Shop.Order.Total -> Shapes.Coordinate.Lat 1.000000000
+FIELD Shop.Order.Total -> Shapes.Coordinate.Lon 1.000000000
+FIELD Shop.Product.Price -> Shapes.Coordinate.Lon 1.000000000
+FIELD Shop.Product.Quantity -> Shapes.Coordinate.Lat 1.100000000
+FIELD Shop.Product.Title -> Shapes.Coordinate.Lat 2.000000000
+RUN refine=true before=true
+CONCEPT Shop.Customer -> Shapes.Disk 3.990196078
+CONCEPT Shop.Order -> Shapes.Coordinate 3.692307692
+CONCEPT Shop.Product -> Shapes.Coordinate 2.366666667
+FIELD Shop.Customer.Birth Year -> Shapes.Disk.Radius Length 0.970588235
+FIELD Shop.Customer.Email -> Shapes.Disk.Label 1.000000000
+FIELD Shop.Customer.Name -> Shapes.Disk.Label 1.000000000
+FIELD Shop.Order.Total -> Shapes.Coordinate.Lat 1.000000000
+FIELD Shop.Order.Total -> Shapes.Coordinate.Lon 1.000000000
+FIELD Shop.Product.Price -> Shapes.Coordinate.Lon 1.000000000
+FIELD Shop.Product.Quantity -> Shapes.Coordinate.Lat 1.100000000
+FIELD Shop.Product.Title -> Shapes.Coordinate.Lat 2.000000000

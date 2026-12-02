@@ -1,0 +1,12 @@
+RUN refine=false before=false
+CONCEPT Left.Day -> Right.Price 3.855555556
+FIELD Left.Day.Point -> Right.Price.Amount 0.855555556
+RUN refine=false before=true
+CONCEPT Left.Day -> Right.Price 3.855555556
+FIELD Left.Day.Point -> Right.Price.Amount 0.855555556
+RUN refine=true before=false
+CONCEPT Left.Day -> Right.Price 3.855555556
+FIELD Left.Day.Point -> Right.Price.Amount 0.855555556
+RUN refine=true before=true
+CONCEPT Left.Day -> Right.Price 3.855555556
+FIELD Left.Day.Point -> Right.Price.Amount 0.855555556

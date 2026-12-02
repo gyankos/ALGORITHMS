@@ -1,0 +1,36 @@
+RUN refine=false before=false
+CONCEPT Left.City -> Right.Client 6.940000000
+CONCEPT Left.Email -> Right.Client 8.000000000
+FIELD Left.City.Follower -> Right.Client.Radius 1.000000000
+FIELD Left.City.Follower -> Right.Client.Town 0.880000000
+FIELD Left.Email.Email -> Right.Client.Radius 1.000000000
+RUN refine=false before=true
+CONCEPT Left.City -> Right.Client 6.940000000
+CONCEPT Left.Email -> Right.Client 8.000000000
+FIELD Left.City.Follower -> Right.Client.Radius 1.000000000
+FIELD Left.City.Follower -> Right.Client.Town 0.880000000
+FIELD Left.Email.Email -> Right.Client.Radius 1.000000000
+RUN refine=true before=false
+CONCEPT Left.City -> Right.Client 2.522666667
+CONCEPT Left.Email -> Right.Client 2.357142857
+FIELD Left.City.Center -> Right.Client.Year 2.000000000
+FIELD Left.City.Follower -> Right.Client.Radius 1.000000000
+FIELD Left.City.Follower -> Right.Client.Town 0.880000000
+FIELD Left.City.Mail -> Right.Client.Year 2.000000000
+FIELD Left.City.Twitter Account -> Right.Client.Code 1.733333333
+FIELD Left.Email.City -> Right.Client.Year 2.000000000
+FIELD Left.Email.Email -> Right.Client.Radius 1.000000000
+FIELD Left.Email.Friend -> Right.Client.Town 1.000000000
+FIELD Left.Email.Order -> Right.Client.Code 1.428571429
+RUN refine=true before=true
+CONCEPT Left.City -> Right.Client 2.522666667
+CONCEPT Left.Email -> Right.Client 2.357142857
+FIELD Left.City.Center -> Right.Client.Year 2.000000000
+FIELD Left.City.Follower -> Right.Client.Radius 1.000000000
+FIELD Left.City.Follower -> Right.Client.Town 0.880000000
+FIELD Left.City.Mail -> Right.Client.Year 2.000000000
+FIELD Left.City.Twitter Account -> Right.Client.Code 1.733333333
+FIELD Left.Email.City -> Right.Client.Year 2.000000000
+FIELD Left.Email.Email -> Right.Client.Radius 1.000000000
+FIELD Left.Email.Friend -> Right.Client.Town 1.000000000
+FIELD Left.Email.Order -> Right.Client.Code 1.428571429

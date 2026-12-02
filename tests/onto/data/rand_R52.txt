@@ -1,0 +1,24 @@
+"Right" {
+  concept "City" {
+    "Product": LIST YEAR
+    "Date": LIST INTEGER
+    "Account": WEEK
+  }
+  concept "Price" {
+    "Birth Date": CONCEPT "City"
+    "Order": CONCEPT "City"
+  }
+  concept "Title" {
+    "Year": CONCEPT "Price"
+    "Radius": LIST DATE
+    "Article": INTEGER
+    "Title": STRING
+  }
+  concept "Point" {
+    "Town": DOUBLE
+    "Year": INTEGER
+    "Name": CONCEPT "City"
+    "Label": INTEGER
+    "Purchase": LIST BOOLEAN
+  }
+}

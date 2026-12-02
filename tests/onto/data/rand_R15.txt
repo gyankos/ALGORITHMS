@@ -1,0 +1,17 @@
+"Right" {
+  concept "Label" {
+    "Name": DAY
+  }
+  concept "Name" {
+    "Flag": INTEGER
+    "Surname": BOOLEAN
+    "Point": CONCEPT "Label"
+  }
+  concept "Address" {
+    "Quantity": LIST DOUBLE
+    "Year": LIST CONCEPT "Address"
+    "Customer": CONCEPT "Name"
+    "Birth Date": DATE
+    "Count": WEEK
+  }
+}

@@ -1,0 +1,12 @@
+RUN refine=false before=false
+CONCEPT Left.Unit Price -> Right.Y 4.880000000
+FIELD Left.Unit Price.Town -> Right.Y.Follower 0.880000000
+RUN refine=false before=true
+CONCEPT Left.Unit Price -> Right.Y 4.880000000
+FIELD Left.Unit Price.Town -> Right.Y.Follower 0.880000000
+RUN refine=true before=false
+CONCEPT Left.Unit Price -> Right.Y 4.880000000
+FIELD Left.Unit Price.Town -> Right.Y.Follower 0.880000000
+RUN refine=true before=true
+CONCEPT Left.Unit Price -> Right.Y 4.880000000
+FIELD Left.Unit Price.Town -> Right.Y.Follower 0.880000000

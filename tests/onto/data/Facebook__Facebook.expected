@@ -1,0 +1,32 @@
+RUN refine=false before=false
+CONCEPT Facebook.Poggi -> Facebook.Poggi 0.000000000
+CONCEPT Facebook.User -> Facebook.User 4.000000000
+FIELD Facebook.Poggi.Bogus -> Facebook.Poggi.Bogus 0.000000000
+FIELD Facebook.User.Name -> Facebook.User.Name 0.000000000
+FIELD Facebook.User.Surname -> Facebook.User.Surname 0.000000000
+FIELD Facebook.User.Twitter Account -> Facebook.User.Twitter Account 0.000000000
+RUN refine=false before=true
+CONCEPT Facebook.Poggi -> Facebook.Poggi 0.000000000
+CONCEPT Facebook.User -> Facebook.User 4.000000000
+FIELD Facebook.Poggi.Bogus -> Facebook.Poggi.Bogus 0.000000000
+FIELD Facebook.User.Name -> Facebook.User.Name 0.000000000
+FIELD Facebook.User.Surname -> Facebook.User.Surname 0.000000000
+FIELD Facebook.User.Twitter Account -> Facebook.User.Twitter Account 0.000000000
+RUN refine=true before=false
+CONCEPT Facebook.Poggi -> Facebook.Poggi 0.000000000
+CONCEPT Facebook.User -> Facebook.User 1.000000000
+FIELD Facebook.Poggi.Bogus -> Facebook.Poggi.Bogus 0.000000000
+FIELD Facebook.User.Follower -> Facebook.User.Friend 0.000000000
+FIELD Facebook.User.Friend -> Facebook.User.Friend 0.000000000
+FIELD Facebook.User.Name -> Facebook.User.Name 0.000000000
+FIELD Facebook.User.Surname -> Facebook.User.Surname 0.000000000
+FIELD Facebook.User.Twitter Account -> Facebook.User.Twitter Account 0.000000000
+RUN refine=true before=true
+CONCEPT Facebook.Poggi -> Facebook.Poggi 0.000000000
+CONCEPT Facebook.User -> Facebook.User 1.000000000
+FIELD Facebook.Poggi.Bogus -> Facebook.Poggi.Bogus 0.000000000
+FIELD Facebook.User.Follower -> Facebook.User.Friend 0.000000000
+FIELD Facebook.User.Friend -> Facebook.User.Friend 0.000000000
+FIELD Facebook.User.Name -> Facebook.User.Name 0.000000000
+FIELD Facebook.User.Surname -> Facebook.User.Surname 0.000000000
+FIELD Facebook.User.Twitter Account -> Facebook.User.Twitter Account 0.000000000

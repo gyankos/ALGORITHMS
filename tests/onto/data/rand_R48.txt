@@ -1,0 +1,19 @@
+"Right" {
+  concept "Centre" {
+    "Town": CONCEPT "Centre"
+    "User": WEEK
+    "Lat": DATE
+  }
+  concept "Name" {
+    "Flag": CONCEPT "Centre"
+    "X": WEEK
+    "Unit Price": DATE
+    "Paid": CONCEPT "Centre"
+    "Email": DATE
+  }
+  concept "Point" {
+    "Date": CONCEPT "Point"
+    "Code": CONCEPT "Point"
+    "Total": MONTH
+  }
+}

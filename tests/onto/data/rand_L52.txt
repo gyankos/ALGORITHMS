@@ -1,0 +1,13 @@
+"Left" {
+  concept "X" {
+    "Price": LIST CONCEPT "X"
+    "Title": DATE
+    "Town": DATE
+  }
+  concept "Customer" {
+    "Lon": CONCEPT "X"
+    "Mail": CONCEPT "Customer"
+    "Price": LIST MONTH
+    "Product": WEEK
+  }
+}

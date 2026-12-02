@@ -1,0 +1,18 @@
+RUN refine=false before=false
+CONCEPT Left.Client -> Right.Item 9.000000000
+FIELD Left.Client.Client -> Right.Item.City 1.000000000
+FIELD Left.Client.Client -> Right.Item.Price 1.000000000
+RUN refine=false before=true
+CONCEPT Left.Client -> Right.Item 9.000000000
+FIELD Left.Client.Client -> Right.Item.City 1.000000000
+FIELD Left.Client.Client -> Right.Item.Price 1.000000000
+RUN refine=true before=false
+CONCEPT Left.Client -> Right.Id 4.866666667
+FIELD Left.Client.Client -> Right.Id.Week 2.000000000
+FIELD Left.Client.Count -> Right.Id.Item 2.000000000
+FIELD Left.Client.Name -> Right.Id.Customer 1.600000000
+RUN refine=true before=true
+CONCEPT Left.Client -> Right.Id 4.866666667
+FIELD Left.Client.Client -> Right.Id.Week 2.000000000
+FIELD Left.Client.Count -> Right.Id.Item 2.000000000
+FIELD Left.Client.Name -> Right.Id.Customer 1.600000000

@@ -1,0 +1,12 @@
+RUN refine=false before=false
+CONCEPT Left.Quantity -> Right.Lat 3.660000000
+FIELD Left.Quantity.Lat -> Right.Lat.Flag 0.660000000
+RUN refine=false before=true
+CONCEPT Left.Quantity -> Right.Lat 3.660000000
+FIELD Left.Quantity.Lat -> Right.Lat.Flag 0.660000000
+RUN refine=true before=false
+CONCEPT Left.Quantity -> Right.Lat 3.660000000
+FIELD Left.Quantity.Lat -> Right.Lat.Flag 0.660000000
+RUN refine=true before=true
+CONCEPT Left.Quantity -> Right.Lat 3.660000000
+FIELD Left.Quantity.Lat -> Right.Lat.Flag 0.660000000

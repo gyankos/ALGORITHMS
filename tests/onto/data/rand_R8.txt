@@ -1,0 +1,6 @@
+"Right" {
+  concept "Center" {
+    "Day": LIST STRING
+    "Article": WEEK
+  }
+}

@@ -1,0 +1,21 @@
+"Right" {
+  concept "Full Name" {
+    "Flag": CONCEPT "Full Name"
+  }
+  concept "Town" {
+    "Code": DAY
+    "Day": STRING
+  }
+  concept "Item" {
+    "Total": CONCEPT "Town"
+    "Count": STRING
+    "Friend": MONTH
+  }
+  concept "Article" {
+    "Radius": INTEGER
+    "Mail": CONCEPT "Article"
+    "Email": INTEGER
+    "Name": INTEGER
+    "Product": DATE
+  }
+}

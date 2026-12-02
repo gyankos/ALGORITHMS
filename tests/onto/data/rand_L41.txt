@@ -1,0 +1,24 @@
+"Left" {
+  concept "Date" {
+    "User": WEEK
+    "Amount": CONCEPT "Date"
+  }
+  concept "Town" {
+    "Town": CONCEPT "Date"
+    "Total": BOOLEAN
+    "User": DATE
+    "Centre": CONCEPT "Town"
+  }
+  concept "Followee" {
+    "Friend": CONCEPT "Town"
+    "Lat": DOUBLE
+    "Count": DAY
+    "Mail": LIST CONCEPT "Date"
+    "Birth Date": INTEGER
+  }
+  concept "Name" {
+    "Email": LIST MONTH
+    "Article": WEEK
+    "X": DAY
+  }
+}

@@ -1,0 +1,8 @@
+"Left" {
+  concept "Quantity" {
+    "Quantity": LIST INTEGER
+    "Town": CONCEPT "Quantity"
+    "Mail": DATE
+    "Label": LIST INTEGER
+  }
+}

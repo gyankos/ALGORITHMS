@@ -1,0 +1,19 @@
+"Right" {
+  concept "Account" {
+    "Center": INTEGER
+  }
+  concept "Follower" {
+    "Account": BOOLEAN
+    "Item": YEAR
+    "Title": WEEK
+    "Year": LIST DAY
+  }
+  concept "City" {
+    "Item": INTEGER
+  }
+  concept "Count" {
+    "Followee": LIST CONCEPT "Follower"
+    "Title": MONTH
+    "Surname": INTEGER
+  }
+}

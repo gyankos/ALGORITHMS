@@ -1,0 +1,21 @@
+"Right" {
+  concept "Surname" {
+    "City": LIST CONCEPT "Surname"
+    "Item": YEAR
+    "Client": DATE
+    "Radius": STRING
+  }
+  concept "Name" {
+    "Account": LIST CONCEPT "Name"
+    "Full Name": YEAR
+    "Title": YEAR
+    "Lon": INTEGER
+  }
+  concept "Centre" {
+    "Paid": LIST CONCEPT "Name"
+    "Flag": LIST DAY
+    "Center": MONTH
+    "Article": LIST BOOLEAN
+    "City": CONCEPT "Surname"
+  }
+}
