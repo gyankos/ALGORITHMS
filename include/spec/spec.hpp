@@ -207,6 +207,45 @@ struct Equation {
     int line = 0;
 };
 
+// ---------------------------------------------------------------- TBox (structural, optional)
+
+/// A role: a field of the (flat) ontologies' concepts, or a relation named only
+/// in the TBox; possibly inverted.
+struct DLRole {
+    std::string name;
+    bool inverse = false;
+    std::string to_string() const;
+};
+
+/// A literal of a data range.
+struct DLLiteral {
+    std::string text;
+    bool number = false;
+};
+
+/// A concept expression (SROIQ-like), over the ontologies' concepts (by name,
+/// flat: no classes are added to the ontologies) and names known only to the TBox.
+struct DLConcept {
+    enum class Kind { top, bottom, name, negation, conjunction, disjunction, some, only, atleast, atmost, exactly, values, datatype };
+    Kind kind = Kind::top;
+    std::string name;                 ///< name
+    DLRole role;                      ///< some, only, atleast, atmost, exactly
+    std::size_t n = 0;                ///< atleast, atmost, exactly
+    std::vector<DLConcept> kids;      ///< negation (1), conjunction / disjunction (≥ 2), the filler (0 or 1)
+    std::vector<DLLiteral> values;    ///< values: a data range of literals
+    onto::NativeType type = onto::NativeType::STRING;  ///< datatype
+    std::string to_string() const;
+};
+
+struct Axiom {
+    enum class Kind { sub, equiv, disjoint, functional, irreflexive, disjoint_roles, role_inclusion, key, entails, model };
+    Kind kind = Kind::sub;
+    std::vector<DLConcept> concepts;  ///< sub, equiv, entails (2); disjoint (≥ 2); key, model (1)
+    std::vector<DLRole> roles;        ///< functional, irreflexive (1); disjoint_roles (2); role_inclusion: the chain, then the role; key
+    int line = 0;
+    std::string to_string() const;
+};
+
 /// generate NAME traces N length [a, b]: the graph of the formula NAME (a
 /// property or an equation's variable), and N of its accepted traces.
 struct Generate {
@@ -251,6 +290,8 @@ struct Specification {
     std::vector<Property> properties;
     std::vector<Equation> equations;
     std::vector<Generate> generates;
+    std::vector<Axiom> tbox;
+    std::size_t tbox_bound = 5;  ///< the largest interpretation the reasoner searches
 };
 
 /// Parse a specification; throws ParseError (line:column: what).
@@ -304,8 +345,20 @@ struct GeneratedModel {
     std::string error;
 };
 
+/// What the TBox reasoner found (finite models of at most `bound` individuals).
+struct TBoxReport {
+    bool present = false;
+    std::size_t bound = 0, axioms = 0, implicit = 0;  ///< written / from the ontologies
+    bool consistent = false;
+    std::vector<std::string> unsatisfiable;           ///< concept names with no finite model
+    std::vector<std::pair<std::string, bool>> entailments;
+    std::vector<std::pair<std::string, std::string>> models;  ///< concept ↦ its smallest model, or why none
+    std::vector<std::string> errors;
+};
+
 struct Report {
     std::string architecture;
+    TBoxReport tbox;
     std::vector<GeneratedModel> generated;
     bool composed = false;   ///< the probes resolved and the pathways respected: deployable
     bool verified = false;   ///< every contract proven

@@ -828,6 +828,54 @@ step, or a run that ends with the clause unsatisfied.
 tested (the 19 templates, some with counts), it compares the graph with a direct
 implementation of the clause on every word of length up to 6 over {a, b, other}.
 
+### The TBox: the structure of the data (optional)
+
+Declare and HML describe behaviour. They cannot say what the data is made of: which
+constituents an entity has, multiplicities, ownership, keys. An optional
+`tbox bound N { … }` section states this with description-logic axioms (a SROIQ-like
+fragment) over the concepts and fields of the ontologies.
+
+The ontologies stay flat: no classes are added to them. Their fields are the roles, and
+they contribute implicit axioms:
+
+* a field of type T restricts its values: `C sub only "f" . T`;
+* a field that is not a `LIST` has at most one value.
+
+The available axioms are:
+
+* inclusion (`sub`) and equivalence (`equiv`);
+* `disjoint` concepts;
+* `functional` and `irreflexive` roles, `disjointroles`;
+* role inclusions and chains: `"Manages" then "Children" subrole "Manages"`;
+* `key`.
+
+Concepts are built from `top`, `bottom`, names, `not`, `and`, `or`, `some`, `only`,
+`atleast`, `atmost`, `exactly`, datatypes and literal sets, and roles can be `inverse`.
+Two kinds of question can be asked: `entails C sub D` and `witness C`.
+
+**How it reasons: finite model finding.** A program's data is finite, so the question is
+whether some interpretation with at most N individuals satisfies the axioms. Each question
+is encoded in propositional logic and solved with CaDiCaL:
+
+* one variable per individual and atomic concept;
+* one per pair of individuals and object role;
+* one per individual, value and data role;
+* Tseitin variables for subconcepts, and sequential counters for number restrictions.
+
+Values are the literals plus fresh values of each type. A model found proves the TBox
+finitely satisfiable; finding none up to the bound is reported as just that. Witnesses are
+subset-minimal: no fact can be dropped while keeping the others.
+
+The report gives:
+
+* consistency;
+* the concept names with no model;
+* the entailments;
+* the witnesses, which show an entity's constituents, for example
+  `"ProjectileEntity": #0 Entity with Components #1…#5 (Sprite, Projectile, Faction, Velocity, Position), each with its own Id`.
+
+An inconsistent TBox, or an entailment that does not hold, blocks certification.
+
 **Example: an Entity-Component-System shooter** (`examples/specs/ecs_shooter.orch`). This
 example is after the Gemserk Components Engine, with flat ontologies (no classes):
 

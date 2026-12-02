@@ -17,7 +17,7 @@ declaration
     : embedding | tariff | threshold | synchronisation
     | ontology | location | service
     | intent | pathways | property
-    | equations | generate
+    | equations | generate | tbox
     ;
 
 // ---------------------------------------------------------------- settings
@@ -144,6 +144,37 @@ act : actionSpec ( 'where' '{' condition '}' )? ;
 // ChainPrecedence Response ChainResponse RespExistence CoExistence Succession ChainSuccession AltResponse
 // AltPrecedence Choice ExclChoice NotCoExistence NotSuccession.  Each is LTLf, translated into HML by
 // p ↦ ∨_{a∋p}<a>tt, X φ ↦ <->T(φ), X̃ φ ↦ [-]T(φ), φ U ψ ↦ μZ.(T(ψ) ∨ (T(φ) ∧ <->Z)), φ R ψ ↦ νZ.(T(ψ) ∧ (T(φ) ∨ [-]Z)).
+
+// ---------------------------------------------------------------- TBox (optional): the structure of the data
+
+// Description-logic axioms over the concepts and fields of the flat ontologies (the fields are the roles;
+// no classes are added to the ontologies), for what Declare and HML cannot say.  Reasoned about by finite
+// model finding, in interpretations of at most `bound` individuals.
+tbox   : 'tbox' ( 'bound' NUMBER )? '{' axiom* '}' ;
+axiom
+    : dlConcept 'sub' dlConcept ';'
+    | dlConcept 'equiv' dlConcept ';'
+    | 'disjoint' dlConcept ( ',' dlConcept )+ ';'
+    | 'functional' dlRole ';'
+    | 'irreflexive' dlRole ';'
+    | 'disjointroles' dlRole ',' dlRole ';'
+    | dlRole ( 'then' dlRole )* 'subrole' dlRole ';'        // role inclusion, role chain
+    | 'key' STRING '(' dlRole ( ',' dlRole )* ')' ';'
+    | 'entails' dlConcept 'sub' dlConcept ';'               // a question: checked
+    | 'witness' dlConcept ';'                               // a question: a smallest model with an instance
+    ;
+dlRole    : 'inverse'? STRING ;
+dlConcept : dlAnd ( 'or' dlAnd )* ;
+dlAnd     : dlAtom ( 'and' dlAtom )* ;
+dlAtom
+    : 'top' | 'bottom' | STRING | nativeType
+    | 'not' dlAtom
+    | ( 'some' | 'only' ) dlRole '.' dlAtom
+    | ( 'atleast' | 'atmost' | 'exactly' ) NUMBER dlRole ( '.' dlAtom )?
+    | '{' dlLiteral ( ',' dlLiteral )* '}'                  // a data range of literals
+    | '(' dlConcept ')'
+    ;
+dlLiteral : STRING | number ;
 
 // ---------------------------------------------------------------- systems of HML equations
 

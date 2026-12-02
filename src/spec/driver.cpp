@@ -40,6 +40,7 @@
 #include "onto/similarity.hpp"
 #include "spec/spec.hpp"
 #include "spec/declare.hpp"
+#include "spec/tbox.hpp"
 
 namespace spec {
 
@@ -894,6 +895,15 @@ std::pair<std::size_t, std::size_t> run_lengths(const Graph& g) {
 std::string Report::to_string() const {
     std::ostringstream o;
     o << "architecture " << architecture << "\n";
+    if (tbox.present) {
+        o << "\n== TBox (finite models of at most " << tbox.bound << " individuals)\n";
+        o << "  " << tbox.axioms << " axioms, " << tbox.implicit << " from the ontologies' fields\n";
+        for (const auto& e : tbox.errors) o << "  error: " << e << "\n";
+        if (tbox.errors.empty()) o << "  consistent: " << (tbox.consistent ? "yes" : "NO model") << "\n";
+        for (const auto& u : tbox.unsatisfiable) o << "  unsatisfiable: \"" << u << "\"\n";
+        for (const auto& [t, h] : tbox.entailments) o << "  entails " << t << ": " << (h ? "yes" : "NO") << "\n";
+        for (const auto& [c, m] : tbox.models) o << "  witness of " << c << ": " << m << "\n";
+    }
     if (!generated.empty()) {
         o << "\n== graphs of the specification (Declare → LTLf → HML → graph)\n";
         for (const auto& gm : generated) {
@@ -990,6 +1000,9 @@ Report run(const Specification& spec, const RunOptions& opt) {
             if (names.contains(p.name)) rep.errors.push_back("the property " + p.name + " has the name of a variable");
         if (!rep.errors.empty()) return rep;
     }
+
+    // the TBox: the structure of the data
+    rep.tbox = tbox::reason(spec);
 
     // the graphs of the formulas, and their traces
     for (const auto& gen : spec.generates) {
@@ -1167,10 +1180,19 @@ Report run(const Specification& spec, const RunOptions& opt) {
 
     bool pathways_hold = true;
     for (const auto& w : rep.pathways) pathways_hold = pathways_hold && w.holds;
+    if (rep.tbox.present) {
+        for (const auto& e : rep.tbox.errors) rep.errors.push_back("TBox: " + e);
+        if (rep.tbox.errors.empty() && !rep.tbox.consistent) rep.errors.push_back("TBox: no finite model");
+        for (const auto& [t, h] : rep.tbox.entailments)
+            if (!h) rep.errors.push_back("TBox: not entailed: " + t);
+    }
+    const bool tbox_ok = !rep.tbox.present || (rep.tbox.errors.empty() && rep.tbox.consistent &&
+                                               std::all_of(rep.tbox.entailments.begin(), rep.tbox.entailments.end(),
+                                                           [](const auto& e) { return e.second; }));
     if (rep.aborted)
         rep.errors.push_back("some runs of the intents abort (" + std::to_string(rep.aborted) +
                              " final configurations): an intent's data is outside a contract");
-    rep.certified = rep.aborted == 0 && rep.composed && rep.verified && rep.deadlock_free && rep.properties_hold && pathways_hold && g.complete;
+    rep.certified = tbox_ok && rep.aborted == 0 && rep.composed && rep.verified && rep.deadlock_free && rep.properties_hold && pathways_hold && g.complete;
     if (!rep.certified) return rep;
 
     // ---------------------------------------------------------------- certification

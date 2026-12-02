@@ -29,8 +29,61 @@ ontology "Components" {
   concept "Faction" { "Team": INTEGER }
   concept "Projectile" { "Damage": INTEGER }
 }
+// the engine's structure (the UML class diagram), flat as well: Entity, Component, Property
+ontology "Engine" {
+  concept "Entity" {
+    "Id": STRING
+    "Tag": LIST STRING
+    "Components": LIST CONCEPT "Component"
+    "Children": LIST CONCEPT "Entity"
+    "Properties": LIST CONCEPT "Property"
+  }
+  concept "Component" { "Id": STRING }
+  concept "Property" { "Key": STRING "Value": STRING }
+  concept "Sprite" { "Image": STRING }
+  concept "ShipMovement" { "Speed": INTEGER }
+}
 ontology "Gameplay" {
   concept "Shot" { "Team": INTEGER }
+}
+
+// ---------------------------------------------------------------- the structure: TBox axioms
+//
+// What Declare and HML cannot say: what the data is made of.  The fields of
+// the ontologies are the roles; the ontologies add implicit axioms (a field's
+// type, at most one value unless LIST).  Checked by finite model finding.
+tbox bound 6 {
+  // the engine (the SROIQ reading of the UML class diagram)
+  "Entity" sub exactly 1 "Id";                                          // Entity ⊑ (=1 hasId.xsd:string)
+  "Component" sub exactly 1 "Id" and exactly 1 inverse "Components" . "Entity";   // =1 hasComponent⁻.Entity
+  "Property" sub exactly 1 "Key" and exactly 1 "Value" and exactly 1 inverse "Properties" . "Entity";
+  functional inverse "Children";                                        // Func(hasChild⁻): at most one parent
+  functional inverse "Components";                                      // Func(hasComponent⁻)
+  functional inverse "Properties";                                      // Func(hasProperty⁻)
+  irreflexive "Children";                                               // Irr(hasChild)
+  disjointroles "Properties", "Children";                               // Dis(hasProperty, hasChild)
+  disjoint "Entity", "Component", "Property";
+  "Manages" then "Children" subrole "Manages";                          // manages ∘ hasChild ⊑ manages
+  key "Property" (inverse "Properties", "Key");                         // HasKey(Property, (hasProperty⁻), (hasKey))
+  key "Entity" ("Id");                                                  // identifiers identify
+  key "Component" ("Id");
+  // the shooter's components are components, of distinct kinds
+  "Position" sub "Component";
+  "Velocity" sub "Component";
+  "Health" sub "Component";
+  "Faction" sub "Component";
+  "Projectile" sub "Component";
+  "Sprite" sub "Component";
+  "ShipMovement" sub "Component";
+  disjoint "Position", "Velocity", "Health", "Faction", "Projectile", "Sprite", "ShipMovement";
+  // the game's entities, by their constituents (Fire Projectile spawns one of these)
+  "ProjectileEntity" equiv "Entity" and some "Components" . "Position" and some "Components" . "Velocity"
+                     and some "Components" . "Sprite" and some "Components" . "Projectile" and some "Components" . "Faction";
+  "Ship" equiv "Entity" and some "Components" . "ShipMovement" and some "Tag" . {"ship"};
+  entails "Ship" sub some "Components" . "Component";
+  entails "ProjectileEntity" sub atleast 5 "Components";
+  witness "ProjectileEntity";
+  witness "Ship";
 }
 
 // the component storage: one ambient, where the systems may race

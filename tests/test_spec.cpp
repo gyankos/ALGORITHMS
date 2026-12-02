@@ -9,6 +9,7 @@
 
 #include "spec/spec.hpp"
 #include "spec/declare.hpp"
+#include "spec/tbox.hpp"
 #include <functional>
 #include <set>
 
@@ -505,6 +506,58 @@ property mixed : always [call Warehouse.take] (Sold and Response(call Warehouse.
     CHECK(parse_fails_at("architecture X;\ngenerate m traces 2 length [5, 1];", 2));
 }
 
+static void test_tbox() {
+    const std::string ecs = read("ecs_shooter.orch");
+    const auto r = spec::tbox::reason(spec::parse(ecs));
+    CHECK(r.present && r.errors.empty() && r.consistent && r.unsatisfiable.empty());
+    CHECK(r.axioms == 23 && r.implicit == 32);
+    CHECK(r.entailments.size() == 2 && r.entailments[0].second && r.entailments[1].second);
+    CHECK(r.models.size() == 2);
+    // the witness of a projectile: one entity and its five components, with distinct identifiers (keys)
+    const std::string& w = r.models[0].second;
+    for (const char* c : {"\"Position\"", "\"Velocity\"", "\"Sprite\"", "\"Projectile\"", "\"Faction\""}) CHECK(w.find(c) != std::string::npos);
+    std::set<std::string> ids;
+    for (std::size_t at = w.find("\"Id\" a STRING #"); at != std::string::npos; at = w.find("\"Id\" a STRING #", at + 1))
+        ids.insert(w.substr(at, 18));
+    CHECK(ids.size() >= 5);  // the components' identifiers are distinct (the entity's may equal one: another key)
+    CHECK(r.models[1].second.find("\"Tag\" \"ship\"") != std::string::npos);
+
+    auto with = [&](const std::string& extra) {
+        std::string t = ecs;
+        const auto at = t.find("  witness \"ProjectileEntity\";");
+        return spec::tbox::reason(spec::parse(t.insert(at, extra)));
+    };
+    // an unsatisfiable concept; an inconsistent TBox; an entailment that fails
+    CHECK(with("  \"Bad\" equiv \"Entity\" and \"Component\";\n").unsatisfiable == std::vector<std::string>{"Bad"});
+    CHECK(!with("  top sub \"Entity\" and \"Component\";\n").consistent);
+    const auto no = with("  entails \"Entity\" sub some \"Components\" . \"Component\";\n");
+    CHECK(no.entailments.size() == 3 && !no.entailments[2].second);
+    // role axioms
+    const auto roles = with(
+        "  entails some \"Manages\" . some \"Children\" . \"Entity\" sub some \"Manages\" . \"Entity\";\n"
+        "  entails \"Component\" sub atmost 1 inverse \"Components\";\n"
+        "  entails some \"Children\" . top sub not some \"Properties\" . \"Entity\" or top;\n");
+    CHECK(roles.entailments.size() == 5 && roles.entailments[2].second && roles.entailments[3].second && roles.entailments[4].second);
+    // keys: two properties of one entity with the same key are one property
+    const auto keys = with("  entails \"Entity\" and atleast 2 \"Properties\" sub not some \"Properties\" . some \"Key\" . {\"k\"} or atmost 1 \"Properties\" . some \"Key\" . {\"k\"};\n");
+    CHECK(keys.entailments.back().second);
+    // a data role used as an object role
+    CHECK(!with("  \"Entity\" sub some \"Id\" . \"Entity\";\n").errors.empty());
+    // a bound too small for the witness
+    std::string small = ecs;
+    small.replace(small.find("tbox bound 6"), 12, "tbox bound 3");
+    const auto s3 = spec::tbox::reason(spec::parse(small));
+    CHECK(s3.models[0].second.find("none with at most 3") != std::string::npos);
+    // the whole specification: certified with its TBox; not with an inconsistent one
+    std::string bad = ecs;
+    bad.insert(bad.find("  witness \"ProjectileEntity\";"), "  top sub bottom;\n");
+    const auto rb = spec::run(spec::parse(bad));
+    CHECK(!rb.certified && std::find(rb.errors.begin(), rb.errors.end(), "TBox: no finite model") != rb.errors.end());
+    // parse errors
+    CHECK(parse_fails_at("architecture X;\ntbox { \"A\" sub some \"r\" \"B\"; }", 2));
+    CHECK(parse_fails_at("architecture X;\ntbox bound 0 { }", 2));
+}
+
 int main() {
     test_parser();
     test_certified();
@@ -516,6 +569,7 @@ int main() {
     test_generation();
     test_equations_and_declare_on_runs();
     test_ecs();
+    test_tbox();
     if (failures) {
         std::cerr << failures << " failure(s)\n";
         return 1;

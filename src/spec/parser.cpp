@@ -40,7 +40,9 @@ const std::set<std::string> keywords = {
     "service", "at", "local", "record", "function", "requires", "ensures", "result", "bounds", "skip", "if",
     "else", "while", "atomic", "return", "call", "probe", "true", "false", "intent", "pathways", "require",
     "forbid", "disable", "leadsto", "property", "deadlockfree", "always", "possibly", "eventually", "tt", "ff",
-    "or", "and", "event", "action", "link", "equations", "mu", "nu", "generate", "traces", "length", "where"};
+    "or", "and", "event", "action", "link", "equations", "mu", "nu", "generate", "traces", "length", "where",
+    "tbox", "bound", "sub", "equiv", "disjoint", "functional", "irreflexive", "disjointroles", "subrole", "then", "key",
+    "entails", "witness", "top", "bottom", "not", "some", "only", "atleast", "atmost", "exactly", "inverse"};
 
 /// The Declare templates (Bergami, GRADES-NDA 2023, Table 1; Poly-DECLARE, ComSIS, Fig. 1b).
 const std::set<std::string> templates = {
@@ -214,6 +216,7 @@ private:
         else if (is("property")) s.properties.push_back(property());
         else if (is("equations")) equations(s);
         else if (is("generate")) s.generates.push_back(generate());
+        else if (is("tbox")) tbox(s);
         else fail("expected a declaration");
     }
 
@@ -699,6 +702,149 @@ private:
         if (peek().kind != Token::Kind::number || peek().text.find('.') != std::string::npos) fail("expected a natural number");
         return std::stoul(toks_[p_++].text);
     }
+    // tbox : 'tbox' ('bound' NUMBER)? '{' axiom* '}' ;
+    void tbox(Specification& s) {
+        expect("tbox");
+        if (accept("bound")) s.tbox_bound = natural();
+        if (s.tbox_bound == 0 || s.tbox_bound > 12) fail("a bound between 1 and 12");
+        expect("{");
+        while (!is("}")) s.tbox.push_back(axiom());
+        expect("}");
+    }
+    // axiom : concept 'sub' concept ';' | concept 'equiv' concept ';' | 'disjoint' concept (',' concept)+ ';'
+    //       | 'functional' role ';' | 'irreflexive' role ';' | 'disjointroles' role ',' role ';'
+    //       | role ('then' role)* 'subrole' role ';' | 'key' STRING '(' role (',' role)* ')' ';'
+    //       | 'entails' concept 'sub' concept ';' | 'witness' concept ';' ;
+    Axiom axiom() {
+        Axiom a;
+        a.line = peek().line;
+        if (accept("disjoint")) {
+            a.kind = Axiom::Kind::disjoint;
+            a.concepts.push_back(dl_concept());
+            do a.concepts.push_back((expect(","), dl_concept()));
+            while (is(","));
+        } else if (accept("functional")) {
+            a.kind = Axiom::Kind::functional;
+            a.roles.push_back(dl_role());
+        } else if (accept("irreflexive")) {
+            a.kind = Axiom::Kind::irreflexive;
+            a.roles.push_back(dl_role());
+        } else if (accept("disjointroles")) {
+            a.kind = Axiom::Kind::disjoint_roles;
+            a.roles.push_back(dl_role());
+            expect(",");
+            a.roles.push_back(dl_role());
+        } else if (accept("key")) {
+            a.kind = Axiom::Kind::key;
+            DLConcept c;
+            c.kind = DLConcept::Kind::name;
+            c.name = string();
+            a.concepts.push_back(c);
+            expect("(");
+            a.roles.push_back(dl_role());
+            while (accept(",")) a.roles.push_back(dl_role());
+            expect(")");
+        } else if (accept("entails")) {
+            a.kind = Axiom::Kind::entails;
+            a.concepts.push_back(dl_concept());
+            expect("sub");
+            a.concepts.push_back(dl_concept());
+        } else if (accept("witness")) {
+            a.kind = Axiom::Kind::model;
+            a.concepts.push_back(dl_concept());
+        } else if ((peek().kind == Token::Kind::string && (is("then", 1) || is("subrole", 1))) || is("inverse")) {
+            a.kind = Axiom::Kind::role_inclusion;
+            a.roles.push_back(dl_role());
+            while (accept("then")) a.roles.push_back(dl_role());
+            expect("subrole");
+            a.roles.push_back(dl_role());
+        } else {
+            a.concepts.push_back(dl_concept());
+            if (accept("sub")) a.kind = Axiom::Kind::sub;
+            else if (accept("equiv")) a.kind = Axiom::Kind::equiv;
+            else fail("expected 'sub' or 'equiv'");
+            a.concepts.push_back(dl_concept());
+        }
+        expect(";");
+        return a;
+    }
+    // role : 'inverse'? STRING ;
+    DLRole dl_role() {
+        DLRole r;
+        r.inverse = accept("inverse");
+        r.name = string();
+        return r;
+    }
+    // concept : conceptAnd ('or' conceptAnd)* ;  conceptAnd : conceptAtom ('and' conceptAtom)* ;
+    DLConcept dl_concept() {
+        DLConcept c = dl_and();
+        if (!is("or")) return c;
+        DLConcept d;
+        d.kind = DLConcept::Kind::disjunction;
+        d.kids.push_back(c);
+        while (accept("or")) d.kids.push_back(dl_and());
+        return d;
+    }
+    DLConcept dl_and() {
+        DLConcept c = dl_atom();
+        if (!is("and")) return c;
+        DLConcept d;
+        d.kind = DLConcept::Kind::conjunction;
+        d.kids.push_back(c);
+        while (accept("and")) d.kids.push_back(dl_atom());
+        return d;
+    }
+    // conceptAtom : 'top' | 'bottom' | STRING | nativeType | 'not' conceptAtom
+    //             | ('some' | 'only') role '.' conceptAtom
+    //             | ('atleast' | 'atmost' | 'exactly') NUMBER role ('.' conceptAtom)?
+    //             | '{' literal (',' literal)* '}' | '(' concept ')' ;
+    DLConcept dl_atom() {
+        DLConcept c;
+        if (accept("top")) c.kind = DLConcept::Kind::top;
+        else if (accept("bottom")) c.kind = DLConcept::Kind::bottom;
+        else if (peek().kind == Token::Kind::string) {
+            c.kind = DLConcept::Kind::name;
+            c.name = string();
+        } else if (accept("not")) {
+            c.kind = DLConcept::Kind::negation;
+            c.kids.push_back(dl_atom());
+        } else if (is("some") || is("only")) {
+            c.kind = accept("some") ? DLConcept::Kind::some : (expect("only"), DLConcept::Kind::only);
+            c.role = dl_role();
+            expect(".");
+            c.kids.push_back(dl_atom());
+        } else if (is("atleast") || is("atmost") || is("exactly")) {
+            c.kind = accept("atleast") ? DLConcept::Kind::atleast : accept("atmost") ? DLConcept::Kind::atmost : (expect("exactly"), DLConcept::Kind::exactly);
+            c.n = natural();
+            c.role = dl_role();
+            if (accept(".")) c.kids.push_back(dl_atom());
+        } else if (accept("{")) {
+            c.kind = DLConcept::Kind::values;
+            do {
+                DLLiteral l;
+                if (peek().kind == Token::Kind::string) {
+                    l.text = string();
+                } else {
+                    const bool neg = accept("-");
+                    if (peek().kind != Token::Kind::number) fail("expected a literal");
+                    l.text = (neg ? "-" : "") + toks_[p_++].text;
+                    l.number = true;
+                }
+                c.values.push_back(l);
+            } while (accept(","));
+            expect("}");
+        } else if (accept("(")) {
+            c = dl_concept();
+            expect(")");
+        } else if (peek().kind == Token::Kind::id && onto::native_type(peek().text)) {
+            c.kind = DLConcept::Kind::datatype;
+            c.type = native_type();
+        } else {
+            fail("expected a concept");
+        }
+        return c;
+    }
+
     // act : actionSpec ('where' '{' condition '}')? ;
     DeclareAct act() {
         DeclareAct a{action_spec(), std::nullopt};
