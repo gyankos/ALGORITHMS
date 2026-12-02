@@ -54,6 +54,13 @@ int main() {
         for (const auto& [p, a2] : m.fields) std::cout << " " << m.to << "." << p << " <- " << a2;
         std::cout << " }\n";
     }
+    std::cout << "\n== directed alignments, one per calling direction\n";
+    for (const auto& ca : s.call_alignments()) {
+        std::cout << ca.caller << " -> " << ca.callee << "  (";
+        for (std::size_t i = 0; i < ca.calls.size(); ++i) std::cout << (i ? ", " : "") << ca.calls[i];
+        std::cout << ")\n";
+        for (const auto& l : ca.alignment->lines()) std::cout << "  " << l << "\n";
+    }
     const auto c = arch.compile();
     std::cout << "\n== deployed: finite control " << (c.control.ok ? "yes" : "no") << "\n";
     amb::nat result = 0;

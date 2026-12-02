@@ -3,6 +3,7 @@
 #include "onto/services.hpp"
 
 #include <algorithm>
+#include <functional>
 #include <cmath>
 #include <cmath>
 #include <set>
@@ -446,6 +447,22 @@ amb::arch::Architecture ServiceArchitecture::lower() {
     for (const ClientDecl& c : clients_) arch_.client(c.name, c.service, c.function, c.modes, c.repeat);
     lowered_ = true;
     arch_.validate();
+    // one directed alignment per calling direction between distinct services
+    call_alignments_.clear();
+    std::map<std::pair<std::string, std::string>, std::vector<std::string>> edges;
+    std::function<void(const std::string&, const std::string&, const amb::arch::Stm&)> walk =
+        [&](const std::string& svc_name, const std::string& fn_name, const amb::arch::Stm& st) {
+            if (st.kind == amb::arch::Stm::Kind::call && st.component != svc_name)
+                edges[{svc_name, st.component}].push_back(svc_name + "." + fn_name + " -> " + st.component + "." + st.function);
+            for (const auto& k : st.kids) walk(svc_name, fn_name, k);
+        };
+    for (const auto& comp : arch_.components())
+        for (const auto& fun : comp.functions) walk(comp.name, fun.name, fun.body);
+    for (auto& [k, calls] : edges) {
+        std::sort(calls.begin(), calls.end());
+        calls.erase(std::unique(calls.begin(), calls.end()), calls.end());
+        call_alignments_.push_back({k.first, k.second, calls, &alignment(k.first, k.second)});
+    }
     return arch_;
 }
 

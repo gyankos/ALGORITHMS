@@ -482,6 +482,10 @@ Both modes keep these behaviours, which are deliberate:
     alignment's cost.
   * The lowest cost wins. Integration is refused when no candidate is viable, or when the
     best cost is NaN or above `max_cost`.
+* *Directed, pairwise alignments.* An architecture is a collection of microservices, and
+  alignment is pairwise and directional, following the calls. When a function of `a` calls
+  a function of `b`, `a`'s ontology (left) is aligned with `b`'s (right). If `b` also calls
+  `a`, the pair `(b, a)` gets its own, distinct alignment (`call_alignments()`).
 * *Static resolution.* Probes and record mappings are resolved before deployment (`lower`,
   `compile`). The deployed system holds only ordinary calls, and `discoveries()` reports
   every decision.

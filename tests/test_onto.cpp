@@ -440,6 +440,31 @@ static void test_records() {
     CHECK(threw);
 }
 
+/// Alignment is pairwise and directional, following the calls.
+static void test_directions() {
+    DiceDistance e;
+    ServiceArchitecture s(e);
+    s.location("L1");
+    s.location("L2");
+    s.service("A", "L1", Ontology::parse(R"("OA" { concept "Person" { "Name": STRING "Age": INTEGER } })"));
+    s.service("B", "L2", Ontology::parse(R"("OB" { concept "Human" { "Full Name": STRING "Years": INTEGER "Email": STRING } })"));
+    const amb::nat a1 = s.local("A", "a1"), a2 = s.local("A", "a2"), ax = s.local("A", "ax");
+    const amb::nat b1 = s.local("B", "b1"), b2 = s.local("B", "b2"), bx = s.local("B", "bx");
+    // A.f calls B.g, and B.h calls A.k: two directions, two alignments
+    s.define("B", Function{"g", {{"b1", b1}}, stm(amb::arch::skip()), Var(b1), {}, {}});
+    s.define("A", Function{"k", {{"a2", a2}}, stm(amb::arch::skip()), Var(a2), {}, {}});
+    s.define("A", Function{"f", {{"a1", a1}}, stm(amb::arch::call(ax, "B", "g", {Var(a1)})), Var(ax), {}, {}});
+    s.define("B", Function{"h", {{"b2", b2}}, stm(amb::arch::call(bx, "A", "k", {Var(b2)})), Var(bx), {}, {}});
+    s.lower();
+    const auto& ca = s.call_alignments();
+    CHECK(ca.size() == 2);
+    CHECK(ca[0].caller == "A" && ca[0].callee == "B" && ca[0].calls == std::vector<std::string>{"A.f -> B.g"});
+    CHECK(ca[1].caller == "B" && ca[1].callee == "A" && ca[1].calls == std::vector<std::string>{"B.h -> A.k"});
+    CHECK(ca[0].alignment->source() == "OA" && ca[0].alignment->target() == "OB");
+    CHECK(ca[1].alignment->source() == "OB" && ca[1].alignment->target() == "OA");
+    CHECK(ca[0].alignment->lines() != ca[1].alignment->lines());  // not symmetric
+}
+
 int main() {
     test_java();
     test_schema();
@@ -451,6 +476,7 @@ int main() {
     test_discovery();
     test_refusal();
     test_records();
+    test_directions();
     if (failures) {
         std::cerr << failures << " failure(s)\n";
         return 1;

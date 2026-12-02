@@ -44,6 +44,12 @@
 //    correspondence at all) or above the threshold `max_cost` (unlimited by
 //    default).
 //
+//  * A microservice architecture is a collection of microservices, and the
+//    alignment is pairwise and directional, following the calls: when a
+//    function of a calls a function of b, the ontology of a (left) is aligned
+//    with the ontology of b (right).  If b also calls a, (b, a) is another,
+//    distinct alignment.  `call_alignments` lists them after lowering.
+//
 //    All of this is static: alignments and probes are resolved when the
 //    architecture is lowered, before it is deployed (compiled to ambients);
 //    nothing is aligned at run time.
@@ -172,8 +178,18 @@ public:
     /// lower() and compile.
     amb::arch::Compiled compile(const amb::arch::CompileOptions& opt = {});
 
-    /// The (cached) alignment of two services' ontologies (run(true, true)).
+    /// The (cached) alignment of two services' ontologies (run(true, true)),
+    /// directed: from the caller's ontology (left) to the callee's (right).
     const Alignment& alignment(const std::string& from_service, const std::string& to_service);
+    /// After lower(): one directed alignment per pair of distinct services
+    /// (a, b) such that a function of a calls a function of b, following the
+    /// calls of the deployed architecture.  (a, b) and (b, a) are distinct.
+    struct CallAlignment {
+        std::string caller, callee;  ///< services
+        std::vector<std::string> calls;  ///< "a.f -> b.g"
+        const Alignment* alignment;
+    };
+    const std::vector<CallAlignment>& call_alignments() const noexcept { return call_alignments_; }
 
 private:
     struct Svc {
@@ -203,6 +219,7 @@ private:
     std::vector<ClientDecl> clients_;
     std::vector<Discovery> discoveries_;
     std::vector<RecordMapping> mappings_;
+    std::vector<CallAlignment> call_alignments_;
     std::map<std::pair<std::string, std::string>, Alignment> alignments_;
     bool lowered_ = false;
     double max_cost_ = std::numeric_limits<double>::infinity();
