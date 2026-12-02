@@ -44,6 +44,7 @@ cd build && ctest            # all tests (dataflow, HML, program graphs, Matita 
 ./build/contracts            # relational operators, Galois connections, interval contracts
 ./build/ambients             # components in ambients: races, locks, RPC, contracts, LTSs
 ./build/services             # microservices with ontologies: discovery by alignment, records
+./build/data_mesh            # Fig. 1 of Bergami (SOCA 2024): the data mesh, five microservices + middleware
 ./build/onto_align A.txt B.txt   # align two ontologies (barbara; --rdf for OWL/Turtle; --java: the original)
 ./build/finite_ccs           # COtt's finite CCS, its LTS and HML properties
 ./build/all_lib              # dataflow: the queries of all_lib.ma (faithful port)
