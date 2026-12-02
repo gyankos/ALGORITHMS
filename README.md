@@ -585,6 +585,31 @@ It gives the same fixpoints as the Kleene iteration of `solve_system`, and `hml_
 checks this on 400 random systems. It re-evaluates a state only when a successor changed,
 so a deep LTS no longer costs its depth times its states.
 
+**Mutually recursive equations.** `solve_equations` (`hml/semantics.h`) solves systems
+where any equation can refer to any other: `REC(j)` is X_j, whether equation j comes
+before or after. This is the modal μ-calculus written as equations. The order of the
+equations is the priority of their fixpoints, with the first one outermost, as in Mader's
+hierarchical equation systems. So `ν X = Y; μ Y = <a>X ∨ <b>Y` holds where some path has
+infinitely many `a`s, and swapping the two equations makes it hold nowhere.
+
+On a finite LTS the solution always exists and is computable, so model checking stays
+decidable. The solver works in two stages:
+
+1. It splits the equations into strongly connected components of their dependencies and
+   solves the depended-upon components first.
+2. A component whose equations all have the same fixpoint type (all μ or all ν) is solved
+   as one simultaneous fixpoint, by Bekić's lemma, using a worklist. A component that mixes
+   μ and ν is solved by nested iteration, in the order of its equations.
+
+`hml_tests` checks it on 400 random systems in each of two ways:
+
+* on hierarchical systems, where each equation refers only to itself and earlier ones, it
+  gives the same results as `solve_system`;
+* on mutually recursive systems, it gives the same results as `solve_equations_naive`,
+  the nested iteration that defines the solution.
+
+The orchestration driver now uses `solve_equations`.
+
 The library's modalities range over **activities** as well as over sets of action names. An
 `Activity` (`hml/basic.h`) is the set of actions that have some property: a named test on
 labels, compared by name, with each label tested once. Each action of the language becomes

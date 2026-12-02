@@ -518,7 +518,7 @@ bool matches(const Hml& h, const std::string& label) {
 // even (min X. φ ∨ (<->tt ∧ [-]X)) --, inner modalities first, so that an
 // equation refers to the earlier ones by their variables; the formula itself
 // is the last equation.  The library solves the equations in order
-// (solve_system_local: the same fixpoints as solve_system, by a worklist).
+// (solve_equations, which also solves mutually recursive systems).
 //
 // The modalities' action sets are the library's activities: each action of
 // the specification (an event, a call of S or S.f, a return, a link A -> B,
@@ -566,7 +566,7 @@ std::vector<bool> sat(const Graph& g, const Hml& h) {
     std::vector<System> eqs;
     const hml_formula top = translate(g, h, eqs);
     eqs.push_back({Sol_MIN, top});  // no variable of its own: the formula, over the solved equations
-    const ResultSet holds = solve_system_local(eqs, *g.lts).back();
+    const ResultSet holds = solve_equations(eqs, *g.lts).back();
     std::vector<bool> out(g.succ.size(), false);
     for (const std::size_t q : holds) out[q] = true;
     return out;

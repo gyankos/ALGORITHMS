@@ -152,6 +152,42 @@ void test_conditions() {
     expect_true("conditions compare by name", F::ATOM(big) == F::ATOM(Condition{"x >= 20", nullptr}) && F::ATOM(big) != F::ATOM(small));
 }
 
+// Mutually recursive equations: REC(j) for any equation j, the order as priority.
+void test_mutual_equations() {
+    // 0 -a-> 1 -b-> 0 (a cycle through a), 2 -b-> 2 (only b), 3 -b-> 0, 4 -c-> 5, 1 -c-> 5, 6 -a-> 7 -b-> 1
+    const LTS lts({Rel(0, "a", 1), Rel(1, "b", 0), Rel(2, "b", 2), Rel(3, "b", 0), Rel(4, "c", 5), Rel(1, "c", 5),
+                   Rel(6, "a", 7), Rel(7, "b", 1)});
+    // X = <a>Y ∨ <c>tt,  Y = <b>X  (min, min): c, after (ab)*
+    {
+        const std::vector<System> eq{{Sol_MIN, F::OR(F::DIAM("a", F::REC(1)), F::DIAM("c", tt))}, {Sol_MIN, F::DIAM("b", F::REC(0))}};
+        const auto r = solve_equations(eq, lts);
+        expect("mutual min: X", r[0], {1, 4, 6});  // 6 -a-> 7 -b-> 1 -c->
+        expect("mutual min: Y", r[1], {7});
+        expect_true("mutual min = naive", r == solve_equations_naive(eq, lts));
+    }
+    // ν X. μ Y. <a>X ∨ <b>Y, as equations with X outermost: a path with infinitely many a
+    {
+        const std::vector<System> eq{{Sol_MAX, F::REC(1)}, {Sol_MIN, F::OR(F::DIAM("a", F::REC(0)), F::DIAM("b", F::REC(1)))}};
+        const auto r = solve_equations(eq, lts);
+        expect("infinitely often a (X outer)", r[0], {0, 1, 3, 6, 7});
+        expect_true("alternation = naive", r == solve_equations_naive(eq, lts));
+        // the other priority: μ outermost -- no state
+        const std::vector<System> swapped{{Sol_MIN, F::OR(F::DIAM("a", F::REC(1)), F::DIAM("b", F::REC(0)))}, {Sol_MAX, F::REC(0)}};
+        expect("priority matters (μ outer)", solve_equations(swapped, lts)[0], {});
+    }
+    // hierarchical systems: the same solution as solve_system
+    expect_true("hierarchical: = solve_system",
+                solve_equations({even(0, F::DIAM("c", tt)), inv(1, F::OR(F::REC(0), F::BOX("a", ff)))}, lts) ==
+                    solve_system({even(0, F::DIAM("c", tt)), inv(1, F::OR(F::REC(0), F::BOX("a", ff)))}, lts));
+    bool threw = false;
+    try {
+        solve_equations({{Sol_MIN, F::REC(3)}}, lts);
+    } catch (const std::out_of_range&) {
+        threw = true;
+    }
+    expect_true("REC of no equation: an error", threw);
+}
+
 // solve_system_local: the same solutions as solve_system, on the systems above
 // and on random LTSs and systems.
 void test_local_solver() {
@@ -209,6 +245,26 @@ void test_local_solver() {
         agree += solve_system_local(sys, l) == solve_system(sys, l);
     }
     expect_true("local = Kleene on 400 random systems", agree == 400);
+
+    // solve_equations: = solve_system on hierarchical systems, = the definition on mutual ones
+    int hier = 0, mutual = 0;
+    for (int t = 0; t < 400; ++t) {
+        std::unordered_set<Rel> rels;
+        const unsigned n = 2 + rnd(9);
+        for (unsigned k = rnd(3 * n); k-- > 0;) rels.insert(Rel(rnd(n), labels[rnd(3)], rnd(n)));
+        if (rels.empty()) rels.insert(Rel(0, "a", 1));
+        const LTS l(rels);
+        const size_t m = 1 + rnd(4);
+        std::vector<System> h, mu;
+        for (size_t i = 0; i < m; ++i) {
+            h.push_back({rnd(2) ? Sol_MIN : Sol_MAX, formula(i + 1, 3)});  // REC(0 … i)
+            mu.push_back({rnd(2) ? Sol_MIN : Sol_MAX, formula(m, 3)});     // REC(0 … m-1)
+        }
+        hier += solve_equations(h, l) == solve_system(h, l);
+        mutual += solve_equations(mu, l) == solve_equations_naive(mu, l);
+    }
+    expect_true("solve_equations = solve_system on 400 random hierarchical systems", hier == 400);
+    expect_true("solve_equations = nested iteration on 400 random mutual systems", mutual == 400);
 }
 
 }  // namespace
@@ -221,6 +277,7 @@ int main() {
     test_activities();
     test_conditions();
     test_local_solver();
+    test_mutual_equations();
     std::cout << checks - failures << '/' << checks << " HML checks passed\n";
     return failures == 0 ? 0 : 1;
 }
