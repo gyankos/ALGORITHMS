@@ -1,0 +1,671 @@
+// formallogic -- the exports of the IDE and dashboard (see spec/ide.hpp).
+// GNU GPL v3 or later (see COPYING).
+#include "spec/ide.hpp"
+
+#include <algorithm>
+#include <filesystem>
+#include <fstream>
+#include <functional>
+#include <set>
+#include <sstream>
+
+#include "onto/alignment.hpp"
+#include "onto/similarity.hpp"
+#include "spec/generate.hpp"
+#include "spec/json.hpp"
+#include "spec/place.hpp"
+#include "spec/spec.hpp"
+
+namespace spec::ide {
+
+namespace {
+
+using json::Value;
+namespace fs = std::filesystem;
+
+std::string canonical(const std::string& p) {
+    std::error_code ec;
+    const auto c = fs::weakly_canonical(fs::absolute(p, ec), ec);
+    return ec ? p : c.string();
+}
+
+FileReader reader(const Buffers& buffers) {
+    std::map<std::string, std::string> b;
+    for (const auto& [k, v] : buffers) b[canonical(k)] = v;
+    return [b](const std::string& path) -> std::optional<std::string> {
+        if (auto it = b.find(path); it != b.end()) return it->second;
+        std::ifstream in(path, std::ios::binary);
+        if (!in) return std::nullopt;
+        std::stringstream ss;
+        ss << in.rdbuf();
+        return ss.str();
+    };
+}
+
+Value position(const SourcePosition& p) {
+    return Value::object().set("file", p.file).set("line", p.line).set("column", p.column).set("offset", p.offset);
+}
+
+Value injection(const Injection& i) {
+    Value children = Value::array();
+    for (const auto& c : i.children) children.push(injection(c));
+    return Value::object()
+        .set("file", i.file)
+        .set("written", i.written)
+        .set("from", i.from)
+        .set("line", i.line)
+        .set("column", i.column)
+        .set("length", i.end - i.begin)
+        .set("error", i.error)
+        .set("children", children);
+}
+
+void injection_errors(const Injection& i, Value& diags) {
+    for (const auto& c : i.children) {
+        if (!c.error.empty())
+            diags.push(Value::object()
+                           .set("file", c.from)
+                           .set("line", c.line)
+                           .set("column", c.column)
+                           .set("endColumn", c.column + static_cast<int>(c.end - c.begin))
+                           .set("severity", "error")
+                           .set("message", c.error));
+        injection_errors(c, diags);
+    }
+}
+
+std::string type_name(onto::NativeType t) { return onto::to_string(t); }
+
+Value interval(const Interval& r) {
+    std::ostringstream o;
+    o << r.to_string();
+    return o.str();
+}
+
+Value symbols(const Specification& s) {
+    Value services = Value::array();
+    for (const auto& sv : s.services) {
+        Value fs_ = Value::array();
+        for (const auto& f : sv.functions) {
+            Value ps = Value::array();
+            for (const auto& p : f.params)
+                ps.push(Value::object().set("name", p.name).set("type", p.concept_name ? "concept \"" + *p.concept_name + "\"" : type_name(p.type)));
+            Value contract = Value::array();
+            for (const auto& c : f.contract)
+                contract.push(std::string(c.kind == ContractItem::Kind::requires_ ? "requires " + c.name
+                                          : c.kind == ContractItem::Kind::ensures  ? std::string("ensures result")
+                                                                                   : "bounds " + c.name) +
+                              " in " + c.range.to_string());
+            fs_.push(Value::object()
+                         .set("name", f.name)
+                         .set("params", ps)
+                         .set("result", f.result_type ? Value(type_name(*f.result_type)) : Value())
+                         .set("contract", contract)
+                         .set("body", f.has_body));
+        }
+        Value locals = Value::array();
+        for (const auto& [n, t] : sv.locals) locals.push(Value::object().set("name", n).set("type", type_name(t)));
+        services.push(Value::object()
+                          .set("name", sv.name)
+                          .set("location", sv.location)
+                          .set("ontology", sv.ontology ? Value(*sv.ontology) : Value())
+                          .set("functions", fs_)
+                          .set("locals", locals));
+    }
+    Value locations = Value::array();
+    for (const auto& l : s.locations) {
+        Value vs = Value::array();
+        for (const auto& v : l.variables)
+            vs.push(Value::object()
+                        .set("name", v.name)
+                        .set("type", type_name(v.type))
+                        .set("init", v.init ? Value(v.init->to_string()) : Value())
+                        .set("range", v.range ? interval(*v.range) : Value()));
+        locations.push(Value::object().set("name", l.name).set("variables", vs));
+    }
+    Value ontologies = Value::array();
+    for (const auto& o : s.ontologies) {
+        Value cs = Value::array();
+        try {
+            const auto on = onto::Ontology::parse(o.text);
+            for (const auto& c : on.declarations()) {
+                Value fs_ = Value::array();
+                for (const auto& f : c.fields)
+                    fs_.push(Value::object()
+                                 .set("name", f.name)
+                                 .set("list", f.list)
+                                 .set("type", f.type ? Value(type_name(*f.type)) : Value())
+                                 .set("concept", f.target.empty() ? Value() : Value(f.target)));
+                cs.push(Value::object().set("name", c.name).set("fields", fs_));
+            }
+        } catch (const std::exception&) {
+        }
+        ontologies.push(Value::object().set("name", o.name).set("concepts", cs));
+    }
+    Value intents = Value::array();
+    for (const auto& i : s.intents) {
+        Value data = Value::array();
+        for (const auto& d : i.data) data.push(d.to_string());
+        intents.push(Value::object().set("name", i.name).set("service", i.service).set("function", i.function).set("data", data));
+    }
+    Value props = Value::array();
+    for (const auto& p : s.properties) props.push(Value::object().set("name", p.name).set("text", p.to_string()));
+    Value paths = Value::array();
+    for (const auto& w : s.pathways)
+        paths.push(Value::object()
+                       .set("text", w.to_string())
+                       .set("kind", w.kind == Pathway::Kind::require  ? "require"
+                                    : w.kind == Pathway::Kind::forbid ? "forbid"
+                                    : w.kind == Pathway::Kind::disable ? "disable"
+                                                                        : "leadsto")
+                       .set("from", w.from)
+                       .set("to", w.to)
+                       .set("formula", w.formula().to_string()));
+    Value eqs = Value::array();
+    for (const auto& e : s.equations) eqs.push(Value::object().set("name", e.name).set("least", e.least).set("text", e.body.to_string()));
+    return Value::object()
+        .set("name", s.name)
+        .set("services", services)
+        .set("locations", locations)
+        .set("ontologies", ontologies)
+        .set("intents", intents)
+        .set("properties", props)
+        .set("pathways", paths)
+        .set("equations", eqs)
+        .set("tariff", s.tariff ? Value(s.tariff->to_double()) : Value())
+        .set("threshold", s.threshold ? Value(*s.threshold) : Value())
+        .set("polyadic", s.polyadic);
+}
+
+/// What the outline gives: the source, the declarations, the diagnostics, the symbols.
+struct Outlined {
+    Source source;
+    std::optional<Specification> spec;
+    Value json;
+};
+
+Outlined outline_of(const std::string& path, const Buffers& buffers) {
+    Outlined out;
+    const auto read = reader(buffers);
+    const std::string file = canonical(path);
+    Value diags = Value::array();
+    const auto content = read(file);
+    if (!content) {
+        diags.push(Value::object().set("file", file).set("line", 1).set("column", 1).set("severity", "error").set("message", "cannot read " + path));
+        out.json = Value::object().set("root", file).set("diagnostics", diags);
+        return out;
+    }
+    try {
+        out.source = expand(*content, file, read, true);
+    } catch (const ParseError& e) {
+        diags.push(Value::object().set("file", e.file.empty() ? file : e.file).set("line", e.line).set("column", e.column).set("severity", "error").set("message", e.message));
+        out.json = Value::object().set("root", file).set("diagnostics", diags);
+        return out;
+    }
+    injection_errors(out.source.root, diags);
+    try {
+        out.spec = parse(out.source);
+    } catch (const ParseError& e) {
+        diags.push(Value::object()
+                       .set("file", e.file.empty() ? file : e.file)
+                       .set("line", e.line)
+                       .set("column", e.column)
+                       .set("severity", "error")
+                       .set("message", e.message));
+    }
+    Value files = Value::array();
+    for (const auto& [f, t] : out.source.files) files.push(f);
+    Value decls = Value::array();
+    if (out.spec)
+        for (const auto& d : out.spec->declarations) {
+            const auto b = out.source.at(d.begin), e = out.source.at(d.end);
+            decls.push(Value::object()
+                           .set("kind", d.kind)
+                           .set("name", d.name)
+                           .set("file", b.file)
+                           .set("line", b.line)
+                           .set("column", b.column)
+                           .set("endLine", e.line)
+                           .set("endColumn", e.column));
+        }
+    out.json = Value::object()
+                   .set("root", file)
+                   .set("files", files)
+                   .set("injections", injection(out.source.root))
+                   .set("diagnostics", diags)
+                   .set("declarations", decls)
+                   .set("symbols", out.spec ? symbols(*out.spec) : Value());
+    return out;
+}
+
+// ---------------------------------------------------------------- the dashboard
+
+/// The specification deployed, in the language's own syntax, one block per declaration -- for a
+/// declarative specification (functions without bodies, activities to place) the one generated:
+/// its locations, services and functions with their While bodies, the rules over S.f.  Each block
+/// lists where it comes from: its own declaration, and for what was generated the declarations
+/// (properties, the TBox) it was generated from.
+Value blocks(const Specification& s, const Source& src, const Report& rep, std::string* text = nullptr) {
+    const Specification& d = rep.synthesis ? rep.synthesis->spec : s;
+    Value out = Value::array();
+    auto origin = [&](const Declaration& x) {
+        const auto p = src.at(x.begin);
+        return Value::object().set("kind", x.kind).set("name", x.name).set("file", p.file).set("line", p.line).set("column", p.column);
+    };
+    auto declared = [&](const std::string& kind, const std::string& name) -> const Declaration* {
+        for (const auto& x : s.declarations)
+            if (x.kind == kind && x.name == name) return &x;
+        return nullptr;
+    };
+    // the deployed rules mentioning a name ("S.f", "S.", "L."): where generated code comes from
+    std::vector<std::pair<std::string, std::string>> rules;  // (property or equation name, its deployed text)
+    for (const auto& p : d.properties) rules.emplace_back(p.name, p.to_string());
+    for (const auto& e : d.equations) rules.emplace_back(e.name, e.body.to_string());
+    auto from_rules = [&](const std::string& needle, Value& origins) {
+        auto mentions = [&](const std::string& t) {
+            for (auto at = t.find(needle); at != std::string::npos; at = t.find(needle, at + 1))
+                if (at == 0 || !(std::isalnum(static_cast<unsigned char>(t[at - 1])) || t[at - 1] == '_' || t[at - 1] == '.')) return true;
+            return false;
+        };
+        for (const auto& [n, t] : rules)
+            if (mentions(t)) {
+                const Declaration* x = declared("property", n);
+                if (!x) x = declared("equation", n);
+                if (x) origins.push(origin(*x));
+            }
+    };
+    auto block = [&](const std::string& kind, const std::string& name, const std::string& t, bool generated, Value origins) {
+        if (text) *text += t + (t.empty() || t.back() == '\n' ? "\n" : "\n\n");
+        const std::string& text_ = t;
+        out.push(Value::object().set("kind", kind).set("name", name).set("text", text_).set("generated", generated).set("origins", origins));
+    };
+    auto own = [&](const std::string& kind, const std::string& name) {
+        Value o = Value::array();
+        if (const auto* x = declared(kind, name)) o.push(origin(*x));
+        return o;
+    };
+    // the header
+    {
+        std::ostringstream h;
+        h << "architecture " << d.name << ";\n";
+        if (d.numberbatch) h << "embedding numberbatch \"" << d.numberbatch_file << "\"" << (d.average ? " average" : "") << ";\n";
+        else h << "embedding bigram;\n";
+        if (d.tariff) h << "tariff " << d.tariff->to_double() << " per step;\n";
+        if (d.threshold) h << "threshold " << *d.threshold << ";\n";
+        if (!d.automatic_sync) h << "synchronisation none;\n";
+        if (d.polyadic) h << "concurrency polyadic;\n";
+        block("architecture", d.name, h.str(), false, Value::array());
+    }
+    for (const auto& o : d.ontologies) block("ontology", o.name, "ontology " + o.text, false, own("ontology", o.name));
+    for (const auto& x : s.declarations)
+        if (x.kind == "tbox") block("tbox", "tbox", src.text.substr(x.begin, x.end - x.begin), false, Value::array().push(origin(x)));
+    // the locations: declared, or derived from the rules (their variables, initial values, invariants)
+    for (const auto& l : d.locations) {
+        const Location* decl = nullptr;
+        for (const auto& x : s.locations)
+            if (x.name == l.name) decl = &x;
+        const bool generated = !decl || decl->variables.size() != l.variables.size();
+        Value o = own("location", l.name);
+        if (generated) from_rules(l.name + ".", o);
+        block("location", l.name, gen::print(l), generated, o);
+    }
+    // the services, with their functions' bodies -- generated or written
+    std::set<std::string> generated_functions;
+    if (rep.synthesis)
+        for (const auto& g : rep.synthesis->generated) generated_functions.insert(g.owner(d).name + "." + g.in(d).name);
+    for (const auto& sv : d.services) {
+        bool generated = !declared("service", sv.name);
+        Value o = own("service", sv.name);
+        for (const auto& f : sv.functions)
+            if (generated_functions.contains(sv.name + "." + f.name)) {
+                generated = true;
+                from_rules(sv.name + "." + f.name, o);
+            }
+        block("service", sv.name, gen::print(sv), generated, o);
+    }
+    for (const auto& i : d.intents) {
+        std::string args;
+        for (const auto& x : i.data) args += (args.empty() ? "" : ", ") + x.to_string();
+        Value o = own("intent", i.name);
+        const bool placed = std::any_of(s.intents.begin(), s.intents.end(), [&](const Intent& x) { return x.name == i.name && x.service != i.service; });
+        block("intent", i.name, "intent " + i.name + " : " + i.service + "." + i.function + "(" + args + ");", placed, o);
+    }
+    for (const auto& p : d.properties) {
+        const auto orig = std::find_if(s.properties.begin(), s.properties.end(), [&](const Property& x) { return x.name == p.name; });
+        const bool rewritten = orig != s.properties.end() && orig->to_string() != p.to_string();
+        block("property", p.name, "property " + p.name + " : " + p.to_string() + ";", rewritten, own("property", p.name));
+    }
+    if (!d.equations.empty()) {
+        std::string t = "equations " + d.name + " {\n";
+        Value o = Value::array();
+        for (const auto& e : d.equations) {
+            t += std::string("  ") + (e.least ? "mu " : "nu ") + e.name + " = " + e.body.to_string() + ";\n";
+            if (const auto* x = declared("equation", e.name)) o.push(origin(*x));
+        }
+        block("equation", "equations", t + "}", false, o);
+    }
+    if (!d.pathways.empty()) {
+        std::string t = "pathways {\n";
+        Value o = Value::array();
+        for (const auto& w : d.pathways) {
+            t += "  " + w.to_string() + ";\n";
+            if (const auto* x = declared("pathway", w.to_string())) o.push(origin(*x));
+        }
+        block("pathway", "pathways", t + "}", false, o);
+    }
+    for (const auto& g : d.generates)
+        block("generate", g.source,
+              "generate " + g.source + " traces " + std::to_string(g.traces) + " length [" + std::to_string(g.min_length) + ", " + std::to_string(g.max_length) + "];",
+              false, own("generate", g.source));
+    return out;
+}
+
+Value aligned(const std::vector<ConceptAlignment>& cs) {
+    Value out = Value::array();
+    for (const auto& c : cs) {
+        Value fs_ = Value::array();
+        for (const auto& f : c.fields) fs_.push(Value::object().set("src", f.src).set("dst", f.dst).set("score", f.score));
+        out.push(Value::object().set("src", c.concept_pair.src).set("dst", c.concept_pair.dst).set("score", c.concept_pair.score).set("fields", fs_));
+    }
+    return out;
+}
+
+Value alignments(const Specification& s, const Report& rep) {
+    Value pairs = Value::array();
+    std::unique_ptr<onto::Embedding> emb;
+    try {
+        if (s.numberbatch && !s.numberbatch_file.empty())
+            emb = std::make_unique<onto::Numberbatch>(s.numberbatch_file, "en", 0.8,
+                                                      s.average ? onto::Numberbatch::Phrases::average : onto::Numberbatch::Phrases::lookup);
+    } catch (const std::exception&) {
+    }
+    if (!emb) emb = std::make_unique<onto::DiceDistance>();
+    std::vector<std::pair<std::string, onto::Ontology>> os;
+    for (const auto& o : s.ontologies) {
+        try {
+            os.emplace_back(o.name, onto::Ontology::parse(o.text));
+        } catch (const std::exception&) {
+        }
+    }
+    for (const auto& [a, oa] : os)
+        for (const auto& [b, ob] : os) {
+            if (a == b) continue;
+            Value v = Value::object().set("a", a).set("b", b);
+            try {
+                onto::OntologyAlignment al(oa, ob, *emb);
+                const auto res = al.run();
+                std::vector<ConceptAlignment> cs;
+                double total = 0;
+                for (const auto& t : res.concepts()) {
+                    ConceptAlignment c{AlignedPair{t.src.to_string(), t.dst.to_string(), t.score}, {}};
+                    total += std::isfinite(t.score) ? t.score : 0;
+                    for (const auto& f : res.fields(t)) c.fields.push_back(AlignedPair{f.src.to_string(), f.dst.to_string(), f.score});
+                    cs.push_back(std::move(c));
+                }
+                v.set("cost", cs.empty() ? Value() : Value(total / static_cast<double>(cs.size()))).set("concepts", aligned(cs));
+            } catch (const std::exception& e) {
+                v.set("error", e.what());
+            }
+            pairs.push(v);
+        }
+    Value probes = Value::array();
+    for (const auto& d : rep.probe_discoveries) {
+        Value m = Value::array();
+        for (const auto& [x, y] : d.mapping) m.push(Value::array().push(x).push(y));
+        Value cands = Value::array();
+        for (const auto& c : d.candidates) cands.push(c);
+        probes.push(Value::object()
+                        .set("where", d.where)
+                        .set("probe", d.probe)
+                        .set("chosen", d.chosen)
+                        .set("exact", d.exact)
+                        .set("cost", d.cost)
+                        .set("mapping", m)
+                        .set("candidates", cands));
+    }
+    Value links = Value::array();
+    for (const auto& l : rep.links) {
+        Value calls = Value::array();
+        for (const auto& c : l.calls) calls.push(c);
+        links.push(Value::object().set("caller", l.caller).set("callee", l.callee).set("calls", calls).set("alignment", aligned(l.alignment)));
+    }
+    return Value::object().set("pairs", pairs).set("probes", probes).set("links", links);
+}
+
+std::string pid(const std::string& n) {
+    std::string o;
+    for (char c : n) o += (std::isalnum(static_cast<unsigned char>(c)) ? c : '_');
+    return o;
+}
+
+/// The component diagram: users as actors, services in their locations, calls, forbidden connections.
+std::string plantuml(const Specification& s, const Report& rep) {
+    const Specification& d = rep.synthesis ? rep.synthesis->spec : s;
+    std::ostringstream o;
+    o << "@startuml\n!pragma layout smetana\nskinparam componentStyle uml2\nskinparam shadowing false\nleft to right direction\n";
+    for (const auto& i : d.intents) o << "actor \"" << i.name << "\" as U_" << pid(i.name) << " [[#intent:" << i.name << "]]\n";
+    std::map<std::string, std::vector<const Service*>> at;
+    for (const auto& sv : d.services) at[sv.location].push_back(&sv);
+    for (const auto& [loc, svs] : at) {
+        o << "node \"" << loc << "\" as L_" << pid(loc) << " [[#location:" << loc << "]] {\n";
+        for (const auto* sv : svs) o << "  component \"" << sv->name << "\" as S_" << pid(sv->name) << " [[#service:" << sv->name << "]]\n";
+        o << "}\n";
+    }
+    // the probes' costs, by the call they resolved to
+    std::map<std::string, double> cost;
+    for (const auto& p : rep.probe_discoveries)
+        if (!p.chosen.empty()) cost[p.where + " -> " + p.chosen] = p.cost;
+    for (const auto& i : d.intents) o << "U_" << pid(i.name) << " --> S_" << pid(i.service) << " : " << i.function << "\n";
+    for (const auto& l : rep.links) {
+        std::string label;
+        std::optional<double> c;
+        for (const auto& call : l.calls) {
+            const auto arrow = call.find(" -> ");
+            label += (label.empty() ? "" : "\\n") + (arrow == std::string::npos ? call : call.substr(arrow + 4));
+            if (cost.contains(call)) c = cost.at(call);
+        }
+        std::string colour;
+        if (c) {
+            const double t = std::clamp(*c / 2.0, 0.0, 1.0);
+            char b[16];
+            std::snprintf(b, sizeof b, "#%02x%02x40", static_cast<int>(255 * t), static_cast<int>(180 * (1 - t)) + 40);
+            colour = std::string("[") + b + ",bold]";
+        }
+        o << "S_" << pid(l.caller) << " -" << colour << "-> S_" << pid(l.callee) << " : " << label << (c ? " (probe " + std::to_string(*c).substr(0, 4) + ")" : "") << "\n";
+    }
+    for (const auto& w : d.pathways)
+        if (w.kind == Pathway::Kind::forbid) {
+            auto head = [](const std::string& e) { return e.substr(0, e.find('.')); };
+            o << "S_" << pid(head(w.from)) << " .[#red,dashed]..> S_" << pid(head(w.to)) << " : forbidden\n";
+        }
+    o << "@enduml\n";
+    return o.str();
+}
+
+Value lts(const LtsExport& l, const Report& rep, const Specification& d) {
+    Value regs = Value::array();
+    for (const auto& r : l.registers) regs.push(r);
+    Value stores = Value::array();
+    for (const auto& st : l.stores) {
+        Value v = Value::array();
+        for (const auto& x : st) v.push(x);
+        stores.push(v);
+    }
+    Value flags = Value::array();
+    for (std::size_t q = 0; q < l.stores.size(); ++q) flags.push((l.aborted[q] ? 2 : 0) + (l.final[q] ? 1 : 0));
+    Value edges = Value::array();
+    for (const auto& e : l.edges) {
+        Value r = Value::array(), w = Value::array();
+        for (const auto& x : e.reads) r.push(x);
+        for (const auto& x : e.writes) w.push(x);
+        edges.push(Value::array().push(e.src).push(e.dst).push(e.label).push(e.location).push(e.kind).push(e.owner).push(r).push(w));
+    }
+    auto sets = [](const std::map<std::string, std::vector<std::size_t>>& m) {
+        Value o = Value::object();
+        for (const auto& [k, v] : m) {
+            Value a = Value::array();
+            for (auto x : v) a.push(x);
+            o.set(k, a);
+        }
+        return o;
+    };
+    // the CerCo costs of the functions, the steps of each intent
+    Value costs = Value::object();
+    for (const auto& f : rep.functions)
+        costs.set(f.function, Value::object().set("formula", f.formula).set("big_o", f.big_o).set("worst", f.worst));
+    // the services: their functions, locations and registers (the hypernodes)
+    Value services = Value::array();
+    for (const auto& sv : d.services) {
+        Value fs_ = Value::array();
+        for (const auto& f : sv.functions) fs_.push(f.name);
+        Value locals = Value::array();
+        for (const auto& [n, t] : sv.locals) locals.push(sv.name + "." + n);
+        Value vars = Value::array();
+        for (const auto& lo : d.locations)
+            if (lo.name == sv.location)
+                for (const auto& v : lo.variables) vars.push(lo.name + "." + v.name);
+        services.push(Value::object().set("name", sv.name).set("location", sv.location).set("functions", fs_).set("locals", locals).set("variables", vars));
+    }
+    Value users = Value::array();
+    for (const auto& i : d.intents) users.push(Value::object().set("name", i.name).set("entry", i.service + "." + i.function));
+    return Value::object()
+        .set("initial", l.initial)
+        .set("registers", regs)
+        .set("stores", stores)
+        .set("flags", flags)
+        .set("edges", edges)
+        .set("property_states", sets(l.property_states))
+        .set("property_edges", sets(l.property_edges))
+        .set("pathway_states", sets(l.pathway_states))
+        .set("pathway_edges", sets(l.pathway_edges))
+        .set("costs", costs)
+        .set("services", services)
+        .set("users", users)
+        .set("tariff", d.tariff ? Value(d.tariff->to_double()) : Value());
+}
+
+Value report(const Report& r) {
+    auto strings = [](const std::vector<std::string>& v) {
+        Value a = Value::array();
+        for (const auto& x : v) a.push(x);
+        return a;
+    };
+    Value props = Value::array();
+    for (const auto& p : r.properties) props.push(Value::object().set("name", p.name).set("text", p.text).set("holds", p.holds).set("detail", p.detail));
+    Value paths = Value::array();
+    for (const auto& p : r.pathways) paths.push(Value::object().set("text", p.text).set("formula", p.formula).set("holds", p.holds).set("detail", p.detail));
+    Value intents = Value::array();
+    for (const auto& i : r.intents)
+        intents.push(Value::object()
+                         .set("intent", i.intent)
+                         .set("entry", i.entry)
+                         .set("formula", i.formula)
+                         .set("big_o", i.big_o)
+                         .set("worst", i.worst)
+                         .set("bound", i.bound)
+                         .set("measured_min", i.measured_min)
+                         .set("measured_max", i.measured_max)
+                         .set("fee", i.fee)
+                         .set("fee_worst", i.fee_worst)
+                         .set("outputs", strings(i.outputs)));
+    Value functions = Value::array();
+    for (const auto& f : r.functions)
+        functions.push(Value::object().set("function", f.function).set("formula", f.formula).set("big_o", f.big_o).set("worst", f.worst));
+    Value tbox = Value::object().set("present", r.tbox.present).set("consistent", r.tbox.consistent).set("unsatisfiable", strings(r.tbox.unsatisfiable));
+    Value ent = Value::array();
+    for (const auto& [t, h] : r.tbox.entailments) ent.push(Value::object().set("text", t).set("holds", h));
+    tbox.set("entailments", ent);
+    Value models = Value::array();
+    for (const auto& [c, m] : r.tbox.models) models.push(Value::object().set("concept", c).set("model", m));
+    tbox.set("models", models).set("errors", strings(r.tbox.errors));
+    Value gen_ = Value();
+    if (r.synthesis) {
+        Value ds = Value::array(), fs_ = Value::array();
+        for (const auto& d : r.synthesis->decisions) ds.push(d.to_string(r.synthesis->spec));
+        for (const auto& f : r.synthesis->failures) fs_.push(f.to_string(r.synthesis->spec));
+        gen_ = Value::object().set("decisions", ds).set("failures", fs_);
+    }
+    return Value::object()
+        .set("architecture", r.architecture)
+        .set("certified", r.certified)
+        .set("composed", r.composed)
+        .set("verified", r.verified)
+        .set("deadlock_free", r.deadlock_free)
+        .set("errors", strings(r.errors))
+        .set("unproven", strings(r.unproven))
+        .set("properties", props)
+        .set("pathways", paths)
+        .set("intents", intents)
+        .set("functions", functions)
+        .set("tbox", tbox)
+        .set("states", r.states)
+        .set("transitions", r.transitions)
+        .set("pruned", strings(r.pruned))
+        .set("generation", gen_)
+        .set("placement", r.placement ? Value(r.placement->to_string(r.placement->spec)) : Value())
+        .set("text", r.to_string());
+}
+
+}  // namespace
+
+std::string outline(const std::string& path, const Buffers& buffers) { return outline_of(path, buffers).json.dump(); }
+
+std::string compile(const std::string& path, const Buffers& buffers, const CompileOptions& options) {
+    Outlined o = outline_of(path, buffers);
+    Value out = o.json;
+    if (!o.spec) return out.set("compiled", false).dump();
+    RunOptions ro;
+    ro.max_states = options.max_states;
+    ro.export_lts = options.lts;
+    Report rep;
+    try {
+        rep = run(*o.spec, ro);
+    } catch (const std::exception& e) {
+        rep.errors.push_back(e.what());
+    }
+    // "line N" in the messages: a line of the text parsed (injections expanded): its file and line
+    auto relocate = [&](std::string m) {
+        const auto at = m.find("line ");
+        if (at == std::string::npos) return m;
+        std::size_t e = at + 5;
+        while (e < m.size() && std::isdigit(static_cast<unsigned char>(m[e]))) ++e;
+        if (e == at + 5) return m;
+        const long n = std::stol(m.substr(at + 5, e - at - 5));
+        std::size_t off = 0;
+        for (long k = 1; k < n && off != std::string::npos; ++k) off = o.source.text.find('\n', off) + 1;
+        if (off == std::string::npos || off == 0 && n > 1) return m;
+        const auto p = o.source.at(off);
+        return m.substr(0, at) + fs::path(p.file).filename().string() + ":" + std::to_string(p.line) + m.substr(e);
+    };
+    for (auto& e : rep.errors) e = relocate(e);
+    for (auto& p : rep.properties) p.detail = relocate(p.detail);
+    // the specification deployed: generated or placed, else the one written
+    const Specification& deployed = rep.synthesis ? rep.synthesis->spec : *o.spec;
+    out.set("compiled", true)
+        .set("deployed", symbols(deployed))
+        .set("blocks", blocks(*o.spec, o.source, rep))
+        .set("report", report(rep))
+        .set("alignments", alignments(deployed, rep))
+        .set("plantuml", plantuml(*o.spec, rep))
+        .set("lts", rep.lts ? lts(*rep.lts, rep, deployed) : Value());
+    return out.dump();
+}
+
+std::string deployed_source(const std::string& path, const Buffers& buffers, const CompileOptions& options) {
+    Outlined o = outline_of(path, buffers);
+    if (!o.spec) throw std::runtime_error("syntax errors: " + o.json.dump());
+    RunOptions ro;
+    ro.max_states = options.max_states;
+    const Report rep = run(*o.spec, ro);
+    std::string text;
+    blocks(*o.spec, o.source, rep, &text);
+    return text;
+}
+
+std::string keywords() {
+    Value a = Value::array();
+    for (const auto& k : keyword_list()) a.push(k);
+    return a.dump();
+}
+
+}  // namespace spec::ide

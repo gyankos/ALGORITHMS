@@ -1,0 +1,400 @@
+// The dashboard's views: the specification expanded, the ontology alignments, the ontologies
+// (entity-relationship diagrams), the component diagram (PlantUML), the report.
+"use strict";
+
+// ------------------------------------------------------------ shared
+const ui = {
+  esc(s) { return String(s == null ? "" : s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c])); },
+  /// a cost in [0, max] as a colour, green (low) to red (high)
+  costColour(cost, max) {
+    if (cost == null || !isFinite(cost)) return "#999999";
+    const t = Math.max(0, Math.min(1, cost / Math.max(max || 1, 1e-9)));
+    return `hsl(${Math.round(120 * (1 - t))}, 70%, 40%)`;
+  },
+  scoreChip(cost, max) {
+    return `<span class="score" style="background:${this.costColour(cost, max)}">${cost == null || !isFinite(cost) ? "–" : (+cost).toFixed(3)}</span>`;
+  },
+  tip: null,
+  tipPinned: false,
+  showTip(html, x, y) {
+    const t = document.getElementById("tooltip");
+    t.innerHTML = html;
+    t.classList.remove("hidden");
+    const w = t.offsetWidth, h = t.offsetHeight;
+    t.style.left = Math.min(x + 14, window.innerWidth - w - 8) + "px";
+    t.style.top = Math.min(y + 14, window.innerHeight - h - 8) + "px";
+  },
+  hideTip() { if (!this.tipPinned) document.getElementById("tooltip").classList.add("hidden"); },
+  /// tooltips that stay while the pointer is on them (their names are links)
+  stickyTip(html, x, y) {
+    this.showTip(html, x, y);
+    const t = document.getElementById("tooltip");
+    this.tipPinned = true;
+    clearTimeout(this.tipTimer);
+    t.onmouseenter = () => clearTimeout(this.tipTimer);
+    t.onmouseleave = () => { this.tipPinned = false; this.hideTip(); };
+    this.tipTimer = setTimeout(() => { this.tipPinned = false; this.hideTip(); }, 2500);
+  },
+  ctrl(e) { return e && (e.ctrlKey || e.metaKey); },
+};
+document.addEventListener("click", e => {
+  const f = e.target.closest("[data-file]");
+  if (f) { e.preventDefault(); ide.openFile(f.dataset.file, +f.dataset.line); return; }
+  const a = e.target.closest("[data-goto]");
+  if (!a) return;
+  e.preventDefault();
+  const [kind, name, sub] = a.dataset.goto.split("|");
+  if (a.dataset.where === "source") ide.gotoSource(name, kind) || specView.goto(kind, name, sub);
+  else specView.goto(kind, name, sub);
+});
+
+// ------------------------------------------------------------ 1. the specification, expanded
+const specView = {
+  async render(c) {
+    const box = document.getElementById("view-spec");
+    box.innerHTML = "";
+    if (!c.compiled) {
+      box.innerHTML = '<div class="placeholder">The specification has syntax errors: see the problems below.</div>';
+      return;
+    }
+    const holds = new Map((c.report.properties || []).map(p => [p.name, p.holds]));
+    const generated = c.blocks.some(b => b.generated);
+    const intro = document.createElement("div");
+    intro.className = "placeholder";
+    intro.style.padding = "8px 14px";
+    intro.innerHTML = `The specification <b>${ui.esc(c.report.architecture)}</b> as it is deployed, every injection expanded` +
+      (generated ? " — <b>generated</b> from the declarative one: what was derived (locations, services, the functions' While code, the rules over the functions placed) is dashed" : "") +
+      `. Ctrl+click a block (or click its header): where it comes from, in the editor. ` +
+      `<button id="spec-save">Save it as a file…</button>`;
+    box.appendChild(intro);
+    intro.querySelector("#spec-save").onclick = async () => {
+      const base = ide.relative(ide.rootFile).replace(/\.orch$/, "");
+      const path = prompt("Save the specification as deployed (relative to the root folder):", base + ".deployed.orch");
+      if (!path) return;
+      const text = c.blocks.map(b => b.text.replace(/\n*$/, "")).join("\n\n") + "\n";
+      await ide.api("PUT", "/api/file", { path, content: text });
+      await ide.loadFiles();
+      ide.status("saved " + path);
+    };
+    for (const b of c.blocks) {
+      const div = document.createElement("div");
+      div.className = `block k-${b.kind}${b.generated ? " generated" : ""}`;
+      div.dataset.kind = b.kind;
+      div.dataset.name = b.name;
+      const origins = b.origins || [];
+      const chip = o => `<a class="var" data-file="${ui.esc(o.file)}" data-line="${o.line}" title="${ui.esc(ide.relative(o.file))}:${o.line}">${ui.esc(o.kind === "property" || o.kind === "equation" ? o.name : ide.relative(o.file) + ":" + o.line)}</a>`;
+      let where = "";
+      if (b.generated && origins.length) where = "generated from " + origins.slice(0, 8).map(chip).join(", ") + (origins.length > 8 ? ` … (${origins.length})` : "");
+      else if (b.generated) where = "derived";
+      else if (origins.length) where = origins.map(chip).join(", ");
+      let badge = "";
+      if (b.kind === "property" && holds.has(b.name)) badge = holds.get(b.name) ? '<span class="badge ok">holds</span>' : '<span class="badge ko">fails</span>';
+      if (b.generated) badge += '<span class="badge gen">generated</span>';
+      div.innerHTML = `<header><span><span class="kind">${b.kind}</span><b>${ui.esc(b.name)}</b>${badge}</span><span class="where">${where}</span></header><pre></pre>`;
+      const pre = div.querySelector("pre");
+      pre.textContent = b.text;
+      ide.monaco.editor.colorize(b.text, "orchestration", { tabSize: 2 }).then(html => { pre.innerHTML = html; this.reapply(div); });
+      const go = e => {
+        if (!origins.length) return;
+        if (origins.length === 1) { ide.openFile(origins[0].file, origins[0].line); return; }
+        // several: choose
+        ui.stickyTip(`<h5>${ui.esc(b.name)} comes from</h5>` + origins.map(o => `<div>${chip(o)} <small>${ui.esc(o.kind)}</small></div>`).join(""), e.clientX, e.clientY);
+      };
+      div.querySelector("header").addEventListener("click", e => { if (!e.target.closest("a")) go(e); });
+      div.addEventListener("click", e => { if (ui.ctrl(e) && !e.target.closest("a")) go(e); });
+      box.appendChild(div);
+    }
+  },
+  reapply(div) {
+    if (div.dataset.highlight) this.highlightIn(div, div.dataset.highlight);
+  },
+  highlightIn(div, text) {
+    const pre = div.querySelector("pre");
+    for (const line of pre.querySelectorAll("div, span.hl-line")) line.classList.remove("hl-line");
+    if (!text) return;
+    // colorize renders lines as <div>s or <br>-separated spans: find the line containing the text
+    const lines = pre.querySelectorAll(":scope > div");
+    for (const l of lines) if (l.textContent.includes(text)) { l.classList.add("hl-line"); l.scrollIntoView({ block: "center" }); return; }
+  },
+  goto(kind, name, sub) {
+    ide.showTab("spec");
+    const box = document.getElementById("view-spec");
+    // a concept or a field is in its ontology's block; a variable in its location's; a function in its service's
+    let k = kind, n = name, text = sub;
+    if (kind === "concept" || kind === "field") { k = "ontology"; n = name.split("/")[0]; text = '"' + name.split("/")[1].split(".").pop() + '"'; }
+    if (kind === "variable" || kind === "local") { k = kind === "variable" ? "location" : "service"; n = name.split(".")[0]; text = name.split(".")[1]; }
+    if (kind === "function") { k = "service"; n = name.split(".")[0]; text = "function " + name.split(".")[1]; }
+    const all = [...box.querySelectorAll(".block")].filter(b => b.dataset.kind === k && b.dataset.name === n);
+    const div = all.find(b => b.classList.contains("generated")) || all[0];
+    if (!div) return false;
+    for (const b of box.querySelectorAll(".flash")) b.classList.remove("flash");
+    div.classList.add("flash");
+    div.dataset.highlight = text || "";
+    div.scrollIntoView({ block: "start" });
+    if (text) this.highlightIn(div, text);
+    setTimeout(() => div.classList.remove("flash"), 2500);
+    return true;
+  },
+};
+
+// ------------------------------------------------------------ 2. the ontology alignments
+const alignView = {
+  cy: null, a: null, b: null, c: null,
+  render(c) {
+    this.c = c;
+    const names = (c.deployed ? c.deployed.ontologies : []).map(o => o.name);
+    for (const id of ["align-a", "align-b"]) {
+      const sel = document.getElementById(id);
+      sel.innerHTML = "<option value=''>—</option>" + names.map(n => `<option>${ui.esc(n)}</option>`).join("");
+      sel.onchange = () => { this[id === "align-a" ? "a" : "b"] = sel.value || null; this.draw(); };
+    }
+    if (this.a && !names.includes(this.a)) this.a = null;
+    if (this.b && !names.includes(this.b)) this.b = null;
+    this.draw();
+  },
+  pair(a, b) { return (this.c.alignments.pairs || []).find(p => p.a === a && p.b === b); },
+  maxCost() {
+    let m = 0;
+    for (const p of this.c.alignments.pairs || []) for (const x of p.concepts || []) if (x.score != null && isFinite(x.score)) m = Math.max(m, x.score);
+    return m || 1;
+  },
+  ensureCy() {
+    if (this.cy) return this.cy;
+    this.cy = cytoscape({
+      container: document.getElementById("align-graph"),
+      
+      style: [
+        { selector: "node", style: { label: "data(label)", "font-size": 12, "text-valign": "center", "text-halign": "center" } },
+        { selector: "node.onto", style: { shape: "round-rectangle", width: 150, height: 44, "background-color": "#e9effc", "border-width": 2, "border-color": "#2f6fdb" } },
+        { selector: "node.concept", style: { shape: "ellipse", width: 64, height: 64, "background-color": "#9fbdf0", "text-wrap": "wrap", "text-max-width": 90, "font-weight": 600 } },
+        { selector: "node.concept.b", style: { "background-color": "#d6d6d6", "border-style": "dashed", "border-width": 1.5, "border-color": "#777" } },
+        { selector: "node.literal", style: { shape: "round-rectangle", width: "label", height: 18, padding: 4, "background-color": "#fff", "border-width": 0, color: "#333", "font-size": 11 } },
+        { selector: "node.side", style: { "background-opacity": 0, "border-width": 0, label: "data(label)", "font-size": 18, "font-weight": 700, "text-valign": "top" } },
+        { selector: "node.selected-a, node.selected-b", style: { "border-width": 4, "border-color": "#ffbf00" } },
+        { selector: "edge", style: { width: 1.2, "line-color": "#9aa9c7", "curve-style": "bezier", label: "data(label)", "font-size": 10, "text-rotation": "autorotate", "text-background-color": "#fff", "text-background-opacity": 0.8 } },
+        { selector: "edge.align", style: { "line-style": "dashed", width: 3, "line-color": "data(colour)", "curve-style": "unbundled-bezier", "control-point-distances": [-60], "control-point-weights": [0.5], label: "data(label)", "font-size": 10, color: "data(colour)" } },
+        { selector: "edge.pair", style: { width: 4, "line-color": "data(colour)", "target-arrow-shape": "triangle", "target-arrow-color": "data(colour)", "curve-style": "bezier", label: "data(label)" } },
+        { selector: "edge.hover, edge.align.hover", style: { width: 6 } },
+        { selector: ".divider", style: { "line-color": "#000", width: 2 } },
+      ],
+    });
+    this.cy.on("mouseover", "edge.align, edge.pair", e => {
+      e.target.addClass("hover");
+      const d = e.target.data();
+      ui.showTip(d.tip, e.originalEvent.clientX, e.originalEvent.clientY);
+    });
+    this.cy.on("mouseout", "edge", e => { e.target.removeClass("hover"); ui.hideTip(); });
+    this.cy.on("tap", "node", e => {
+      const d = e.target.data();
+      if (ui.ctrl(e.originalEvent)) {
+        if (d.kind === "ontology") specView.goto("ontology", d.name);
+        if (d.kind === "concept") specView.goto("concept", d.name);
+        if (d.kind === "field") specView.goto("field", d.name);
+        return;
+      }
+      if (d.kind === "ontology") {
+        // the first click chooses A, the second B
+        if (!this.a || (this.a && this.b)) { this.a = d.name; this.b = null; }
+        else if (d.name !== this.a) this.b = d.name;
+        document.getElementById("align-a").value = this.a || "";
+        document.getElementById("align-b").value = this.b || "";
+        this.draw();
+      }
+    });
+    return this.cy;
+  },
+  draw() {
+    if (!this.c || !document.getElementById("view-align").classList.contains("active")) return;
+    const cy = this.ensureCy();
+    cy.elements().remove();
+    const os = this.c.deployed ? this.c.deployed.ontologies : [];
+    const max = this.maxCost();
+    const side = document.getElementById("align-side");
+    if (!this.a || !this.b) {
+      // the overview: the ontologies, and the cost of aligning each pair
+      os.forEach((o, i) => cy.add({ data: { id: "o:" + o.name, label: o.name, kind: "ontology", name: o.name }, classes: "onto" + (o.name === this.a ? " selected-a" : "") }));
+      for (const p of this.c.alignments.pairs || []) {
+        if (p.a > p.b) continue;  // one edge per pair (the cost of a→b)
+        cy.add({ data: { id: `p:${p.a}>${p.b}`, source: "o:" + p.a, target: "o:" + p.b, label: p.cost == null ? "" : (+p.cost).toFixed(2), colour: ui.costColour(p.cost, max),
+          tip: `<h5>${ui.esc(p.a)} → ${ui.esc(p.b)}</h5>mean concept cost ${p.cost == null ? "–" : (+p.cost).toFixed(3)}<br>${(p.concepts || []).length} concept correspondences` }, classes: "pair" });
+      }
+      cy.layout({ name: "circle", padding: 60 }).run();
+      side.innerHTML = this.usedHtml() || '<div class="placeholder">Click an ontology (A), then another (B).</div>';
+      return;
+    }
+    const oa = os.find(o => o.name === this.a), ob = os.find(o => o.name === this.b);
+    const p = this.pair(this.a, this.b);
+    const later = [];  // the edges to concepts: after every concept is placed
+    const place = (o, which, x0, dir) => {
+      cy.add({ data: { id: which, label: (which === "A" ? "KG₁ " : "KG₂ ") + o.name }, classes: "side", position: { x: x0, y: -40 } });
+      o.concepts.forEach((c, i) => {
+        const y = 40 + i * 150;
+        const id = `${which}:${c.name}`;
+        cy.add({ data: { id, label: c.name, kind: "concept", name: `${o.name}/${c.name}` }, classes: "concept " + which.toLowerCase(), position: { x: x0, y } });
+        c.fields.forEach((f, j) => {
+          const n = c.fields.length;
+          if (f.concept) {
+            const target = `${which}:${f.concept}`;
+            later.push({ data: { id: `${id}.${f.name}`, source: id, target, label: f.name + (f.list ? " *" : "") } });
+            return;
+          }
+          const fy = y + (j - (n - 1) / 2) * 26, fx = x0 + dir * 190;
+          cy.add({ data: { id: `${id}.${f.name}:lit`, label: `${f.name}: ${f.type}${f.list ? "*" : ""}`, kind: "field", name: `${o.name}/${c.name}.${f.name}` }, classes: "literal", position: { x: fx, y: fy } });
+          cy.add({ data: { id: `${id}.${f.name}`, source: id, target: `${id}.${f.name}:lit`, label: "" } });
+        });
+      });
+    };
+    place(oa, "A", 0, -1);
+    place(ob, "B", 560, 1);
+    for (const e of later) if (cy.getElementById(e.data.target).length) cy.add(e);
+    const concepts = (p && p.concepts) || [];
+    for (const c of concepts) {
+      const [sa, sb] = [c.src, c.dst].map(s => s.slice(s.indexOf(".") + 1));
+      if (!cy.getElementById("A:" + sa).length || !cy.getElementById("B:" + sb).length) continue;
+      const fields = (c.fields || []).map(f => `<tr><td>${ui.esc(f.src.split(".").pop())}</td><td>→</td><td>${ui.esc(f.dst.split(".").pop())}</td><td>${ui.scoreChip(f.score, max)}</td></tr>`).join("");
+      cy.add({ data: { id: `x:${sa}>${sb}`, source: "A:" + sa, target: "B:" + sb, label: c.score == null ? "" : (+c.score).toFixed(2), colour: ui.costColour(c.score, max),
+        tip: `<h5>${ui.esc(c.src)} ↦ ${ui.esc(c.dst)}</h5>cost ${ui.scoreChip(c.score, max)} (selected)<table>${fields}</table>` }, classes: "align" });
+    }
+    cy.layout({ name: "preset", fit: true, padding: 40 }).run();
+    side.innerHTML = this.detailHtml(p, max) + this.usedHtml();
+  },
+  detailHtml(p, max) {
+    if (!p) return "";
+    if (p.error) return `<div class="placeholder">${ui.esc(p.error)}</div>`;
+    let rows = "";
+    for (const c of p.concepts || []) {
+      rows += `<tr class="concept"><td>${ui.esc(c.src)}</td><td>${ui.esc(c.dst)}</td><td>${ui.scoreChip(c.score, max)}</td></tr>`;
+      for (const f of c.fields || []) rows += `<tr><td>&nbsp;&nbsp;${ui.esc(f.src.split(".").pop())}</td><td>${ui.esc(f.dst.split(".").pop())}</td><td>${ui.scoreChip(f.score, max)}</td></tr>`;
+    }
+    return `<h4>${ui.esc(p.a)} → ${ui.esc(p.b)}</h4><p>Mean concept cost (lower is better): ${ui.scoreChip(p.cost, max)}</p>
+      <table class="corr"><tr><th>A</th><th>B</th><th>cost</th></tr>${rows || "<tr><td colspan=3>no correspondence</td></tr>"}</table>`;
+  },
+  usedHtml() {
+    const al = this.c.alignments;
+    let h = "";
+    if ((al.probes || []).length) {
+      h += "<h4>Probes resolved by alignment</h4>";
+      for (const p of al.probes) h += `<div class="cond ${p.chosen ? "ok" : "ko"}"><b>${ui.esc(p.where)}</b>: probe "${ui.esc(p.probe)}" → <b>${ui.esc(p.chosen || "none")}</b> ${p.exact ? "(exact)" : ui.scoreChip(p.cost, 2)}<br><small>${p.mapping.map(m => ui.esc(m[0] + " ↦ " + m[1])).join(", ")}</small></div>`;
+    }
+    if ((al.links || []).length) {
+      h += "<h4>Connections and the alignments they rest on</h4>";
+      for (const l of al.links) h += `<div class="cond"><b>${ui.esc(l.caller)} → ${ui.esc(l.callee)}</b>: ${l.calls.map(ui.esc).join(", ")}<br><small>${l.alignment.length} concept correspondences</small></div>`;
+    }
+    return h;
+  },
+};
+
+// ------------------------------------------------------------ 3. the ontologies (accordion of ER diagrams)
+const ontoView = {
+  render(c) {
+    const box = document.getElementById("view-onto");
+    box.innerHTML = "";
+    const os = c.deployed ? c.deployed.ontologies : [];
+    if (!os.length) { box.innerHTML = '<div class="placeholder">No ontology is declared.</div>'; return; }
+    os.forEach((o, i) => {
+      const d = document.createElement("details");
+      d.className = "onto-section";
+      d.innerHTML = `<summary>${ui.esc(o.name)} <small>(${o.concepts.length} concepts)</small></summary><div class="er"></div>`;
+      d.addEventListener("toggle", () => { if (d.open && !d.cy) d.cy = this.er(o, d.querySelector(".er")); });
+      box.appendChild(d);
+      if (i === 0) d.open = true;
+    });
+  },
+  er(o, el) {
+    const els = [];
+    for (const c of o.concepts) {
+      els.push({ data: { id: "c:" + c.name, label: c.name, kind: "concept", name: `${o.name}/${c.name}` }, classes: "entity" });
+      for (const f of c.fields) {
+        if (f.concept) {
+          // containment of another concept (a list of them: 1:N): a relationship
+          const r = `r:${c.name}.${f.name}`;
+          els.push({ data: { id: r, label: f.name, kind: "field", name: `${o.name}/${c.name}.${f.name}` }, classes: "relationship" });
+          els.push({ data: { id: r + ":1", source: "c:" + c.name, target: r, label: "1" } });
+          els.push({ data: { id: r + ":2", source: r, target: "c:" + f.concept, label: f.list ? "N" : "1" } });
+        } else {
+          const a = `a:${c.name}.${f.name}`;
+          els.push({ data: { id: a, label: `${f.name}\n${f.type}${f.list ? " (list)" : ""}`, kind: "field", name: `${o.name}/${c.name}.${f.name}` }, classes: "attribute" + (f.list ? " multi" : "") });
+          els.push({ data: { id: a + ":e", source: "c:" + c.name, target: a, label: "" } });
+        }
+      }
+    }
+    const cy = cytoscape({
+      container: el, elements: els, 
+      style: [
+        { selector: "node", style: { label: "data(label)", "text-valign": "center", "text-halign": "center", "font-size": 11, "text-wrap": "wrap" } },
+        { selector: ".entity", style: { shape: "rectangle", width: "label", height: 34, padding: 10, "background-color": "#dbe6fb", "border-width": 2, "border-color": "#2f6fdb", "font-weight": 700, "font-size": 13 } },
+        { selector: ".attribute", style: { shape: "ellipse", width: "label", height: 36, padding: 8, "background-color": "#fff", "border-width": 1, "border-color": "#777" } },
+        { selector: ".attribute.multi", style: { "border-width": 3, "border-style": "double" } },
+        { selector: ".relationship", style: { shape: "diamond", width: 90, height: 50, "background-color": "#fdf0d5", "border-width": 2, "border-color": "#c98a00" } },
+        { selector: "edge", style: { width: 1.3, "line-color": "#888", label: "data(label)", "font-size": 10, "curve-style": "bezier" } },
+        { selector: "node:active, node.hover", style: { "overlay-opacity": 0.1 } },
+      ],
+      layout: { name: o.concepts.length > 1 ? "fcose" : "cose", animate: false, nodeRepulsion: 9000, idealEdgeLength: 70, padding: 20 },
+    });
+    cy.on("tap", "node", e => {
+      const d = e.target.data();
+      // the declaration: in the editor (the file it is written in)
+      if (!ide.gotoSource(d.name, d.kind)) specView.goto(d.kind, d.name);
+    });
+    cy.on("mouseover", "node", e => ui.showTip(`<b>${ui.esc(e.target.data("name"))}</b><br><small>click: its declaration</small>`, e.originalEvent.clientX, e.originalEvent.clientY));
+    cy.on("mouseout", "node", () => ui.hideTip());
+    return cy;
+  },
+};
+
+// ------------------------------------------------------------ 4. the components (PlantUML)
+const compView = {
+  async render(c) {
+    const box = document.getElementById("comp-svg");
+    document.getElementById("comp-source").textContent = c.plantuml || "";
+    if (!c.plantuml) { box.innerHTML = '<div class="placeholder">Nothing to draw.</div>'; return; }
+    if (!ide.plantuml) {
+      box.innerHTML = '<div class="placeholder">PlantUML is not available (no Java or no jar: run npm install in tools/ide, or set PLANTUML_JAR). The diagram\'s text is on the right.</div>';
+      document.getElementById("comp-side").classList.remove("hidden");
+      return;
+    }
+    box.innerHTML = '<div class="placeholder">Rendering…</div>';
+    try {
+      const svg = await ide.api("POST", "/api/plantuml", { text: c.plantuml });
+      box.innerHTML = svg.replace(/^<\?xml[^>]*>/, "");
+    } catch (e) {
+      box.innerHTML = `<div class="placeholder">PlantUML: ${ui.esc(e.message)}</div>`;
+      return;
+    }
+    // the links of the elements: their declarations, in the first view
+    for (const a of box.querySelectorAll("a")) {
+      const href = a.getAttribute("href") || a.getAttribute("xlink:href") || "";
+      const m = /^#(\w+):(.*)$/.exec(href);
+      if (!m) continue;
+      a.removeAttribute("target");
+      a.addEventListener("click", e => {
+        e.preventDefault();
+        const kind = m[1] === "intent" ? "intent" : m[1];
+        if (ui.ctrl(e)) ide.gotoSource(m[2], kind) || specView.goto(kind, m[2]);
+        else specView.goto(kind, m[2]);
+      });
+    }
+  },
+};
+document.getElementById("comp-text").onclick = () => document.getElementById("comp-side").classList.toggle("hidden");
+
+// ------------------------------------------------------------ the report
+const reportView = {
+  render(c) {
+    document.getElementById("report-text").textContent = c.report ? c.report.text : "The specification has syntax errors.";
+    document.getElementById("report-text").classList.remove("placeholder");
+  },
+};
+
+ide.onCompiled(c => {
+  specView.render(c);
+  if (!c.compiled) return;
+  alignView.render(c);
+  ontoView.render(c);
+  compView.render(c);
+  reportView.render(c);
+});
+window.addEventListener("tab-shown", e => {
+  if (e.detail === "align" && alignView.c) { alignView.draw(); if (alignView.cy) alignView.cy.resize(); }
+  if (e.detail === "onto") for (const d of document.querySelectorAll(".onto-section")) if (d.cy) { d.cy.resize(); d.cy.fit(); }
+});

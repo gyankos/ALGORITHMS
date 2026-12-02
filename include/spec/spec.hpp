@@ -13,6 +13,8 @@
 
 #include <map>
 #include <memory>
+#include <functional>
+#include <map>
 #include <optional>
 #include <stdexcept>
 #include <string>
@@ -29,8 +31,61 @@ using Interval = mdf::absint::Interval;
 
 struct ParseError : std::runtime_error {
     int line, column;
-    ParseError(int l, int c, const std::string& what)
-        : std::runtime_error(std::to_string(l) + ":" + std::to_string(c) + ": " + what), line(l), column(c) {}
+    std::size_t offset = std::string::npos;  ///< in the text parsed (with the injections expanded)
+    std::string file;                        ///< the file the error is in (parse(Source)), with line:column there
+    std::string message;                     ///< without the position
+    ParseError(int l, int c, const std::string& what, std::size_t at = std::string::npos, std::string f = {})
+        : std::runtime_error((f.empty() ? "" : f + ":") + std::to_string(l) + ":" + std::to_string(c) + ": " + what),
+          line(l), column(c), offset(at), file(std::move(f)), message(what) {}
+};
+
+// ---------------------------------------------------------------- sources: files and their injections
+
+/// `@inject "path"` (optionally followed by ';') is replaced by the content of the file, the path
+/// relative to the injecting file.  A Source is the text with every injection expanded, and the
+/// map back to the files: each segment of the text comes from one file, at an offset.
+struct SourceSegment {
+    std::size_t begin = 0, end = 0;  ///< in the expanded text
+    std::string file;                ///< canonical path
+    std::size_t file_offset = 0;     ///< where `begin` is in the file
+};
+/// The tree of the injections, in the order they occur.
+struct Injection {
+    std::string file;                ///< canonical path ("" for an unsaved buffer)
+    std::string written;             ///< the path as written in the directive
+    std::string from;                ///< the injecting file ("" for the root)
+    int line = 0, column = 0;        ///< of the directive, in the injecting file
+    std::size_t begin = 0, end = 0;  ///< of the directive, in the injecting file
+    std::vector<Injection> children;
+    std::string error;               ///< cannot be read, or circular
+};
+struct SourcePosition {
+    std::string file;
+    int line = 1, column = 1;
+    std::size_t offset = 0;          ///< in the file
+};
+struct Source {
+    std::string text;                           ///< expanded
+    std::vector<SourceSegment> segments;
+    Injection root;
+    std::map<std::string, std::string> files;   ///< canonical path ↦ content
+    SourcePosition at(std::size_t offset) const;  ///< a position of the text, in its file
+};
+/// Reads a file (canonical path) or returns nullopt.  The default reads the disk.
+using FileReader = std::function<std::optional<std::string>(const std::string& path)>;
+/// Expand the injections of `text`, the content of `path` ("" for a buffer: paths relative to the
+/// current directory).  A file that cannot be read, or that injects itself (circularly), is an
+/// error: thrown as ParseError at the directive, in its file -- unless `tolerant`, where it is
+/// recorded in the tree and the directive expands to nothing.
+Source expand(const std::string& text, const std::string& path, const FileReader& read = {}, bool tolerant = false);
+Source expand_file(const std::string& path, const FileReader& read = {}, bool tolerant = false);
+
+/// A declaration and where it is in the text parsed (offsets; Source::at maps them to the files).
+struct Declaration {
+    std::string kind;   ///< ontology, concept, field, location, variable, service, local, record, function,
+                        ///< intent, property, pathway, equation, generate, tbox, axiom
+    std::string name;   ///< qualified: "Components/Position", "Components/Position.X", "World.player_x", "Game.tick"
+    std::size_t begin = 0, end = 0;
 };
 
 // ---------------------------------------------------------------- expressions and conditions
@@ -307,11 +362,17 @@ struct Specification {
     std::vector<Generate> generates;
     std::vector<Axiom> tbox;
     std::size_t tbox_bound = 5;  ///< the largest interpretation the reasoner searches
+    std::vector<Declaration> declarations;     ///< in the text parsed
+    std::shared_ptr<const Source> source;      ///< the files, when parsed from a Source
 };
 
-/// Parse a specification; throws ParseError (line:column: what).
+/// Parse a specification; throws ParseError (line:column: what).  The text may not contain
+/// injections (expand it first); parse(Source) reports errors at their file's line and column.
 Specification parse(const std::string& text);
+Specification parse(const Source& source);
 Specification parse_file(const std::string& path);
+/// The keywords of the language (never identifiers).
+std::vector<std::string> keyword_list();
 
 /// "0.01" ↦ 1/100.
 Rational decimal(const std::string& digits);
@@ -321,6 +382,53 @@ Rational decimal(const std::string& digits);
 struct RunOptions {
     std::size_t max_states = 3000000;  ///< of the LTS of all the intents together
     std::string numberbatch_override;  ///< a Numberbatch file to use instead of the one in the spec
+    bool export_lts = false;           ///< keep the LTS of the intents in the report (Report::lts)
+};
+
+/// An ontology alignment, structured: concept correspondences with their field correspondences.
+struct AlignedPair {
+    std::string src, dst;  ///< "Ontology.Concept" or "Ontology.Concept.field"
+    double score = 0;      ///< the cost (lower is better)
+};
+struct ConceptAlignment {
+    AlignedPair concept_pair;
+    std::vector<AlignedPair> fields;
+};
+/// How a probe was resolved (by an exact match, or by aligning the ontologies).
+struct ProbeDiscovery {
+    std::string where, probe, chosen;  ///< "S.f", the probe's name, "T.g" ("" if none)
+    bool exact = false;
+    double cost = 0;
+    std::vector<std::pair<std::string, std::string>> mapping;  ///< probe argument ↦ parameter
+    std::vector<std::string> candidates;
+};
+/// A connection between two services, with the alignment of their ontologies it rests on.
+struct ServiceLink {
+    std::string caller, callee;
+    std::vector<std::string> calls;  ///< "S.f -> T.g"
+    std::vector<ConceptAlignment> alignment;
+};
+
+/// The LTS of the intents, for visualising it (RunOptions::export_lts).
+struct LtsExport {
+    struct Edge {
+        std::size_t src = 0, dst = 0;
+        std::string label;
+        std::string location;            ///< the ambient the step happens in ("" at the top level)
+        std::string kind;                ///< call, ret, link (a messenger moving), user, step, polyadic
+        std::string owner;               ///< the function performing it ("S.f"), the user, or the link ("A.f->B.g")
+        std::vector<std::string> reads, writes;  ///< registers
+    };
+    std::size_t initial = 0;
+    std::vector<std::string> registers;              ///< names
+    std::vector<std::vector<std::string>> stores;    ///< per state, the value of each register ("" if undefined)
+    std::vector<bool> aborted, final;
+    std::vector<Edge> edges;
+    /// per property (by name) and pathway (by text): the states satisfying its formula, and the
+    /// edges it is about (those matching its actions, from those states; for a pathway required:
+    /// a shortest run to the connection)
+    std::map<std::string, std::vector<std::size_t>> property_states, property_edges;
+    std::map<std::string, std::vector<std::size_t>> pathway_states, pathway_edges;
 };
 
 struct PropertyResult {
@@ -392,6 +500,8 @@ struct Report {
     ConcurrencyReport concurrency;
     /// the code generated for the functions without a body (the specification then verified is its spec)
     std::shared_ptr<const gen::Synthesis> synthesis;
+    /// the LTS of the intents (RunOptions::export_lts)
+    std::shared_ptr<const LtsExport> lts;
     /// the activities placed in the services, when the rules name none (see spec/place.hpp)
     std::shared_ptr<const place::Placement> placement;
     std::vector<GeneratedModel> generated;
@@ -403,6 +513,8 @@ struct Report {
     std::vector<std::string> errors;
     std::vector<std::string> discoveries;
     std::vector<std::string> alignments;  ///< directed (caller -> callee)
+    std::vector<ProbeDiscovery> probe_discoveries;  ///< the same as `discoveries`, structured
+    std::vector<ServiceLink> links;                 ///< the same as `alignments`, structured
     std::vector<std::string> pruned;
     std::vector<std::string> unproven;
     std::size_t states = 0, transitions = 0, aborted = 0;

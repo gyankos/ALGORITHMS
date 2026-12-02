@@ -1,0 +1,26 @@
+// the ontologies of the ECS shooter (flat: concepts of fields)
+ontology "Components" {
+  concept "Position" { "X": INTEGER "Y": INTEGER }
+  concept "Velocity" { "DX": INTEGER "DY": INTEGER }
+  concept "Health" { "HP": INTEGER }
+  concept "Faction" { "Team": INTEGER }
+  concept "Projectile" { "Damage": INTEGER }
+}
+// the engine's structure (the UML class diagram), flat as well: Entity, Component, Property
+ontology "Engine" {
+  concept "Entity" {
+    "Id": STRING
+    "Tag": LIST STRING
+    "Components": LIST CONCEPT "Component"
+    "Children": LIST CONCEPT "Entity"
+    "Properties": LIST CONCEPT "Property"
+  }
+  concept "Component" { "Id": STRING }
+  concept "Property" { "Key": STRING "Value": STRING }
+  concept "Sprite" { "Image": STRING }
+  concept "ShipMovement" { "Speed": INTEGER }
+}
+ontology "Gameplay" {
+  concept "Shot" { "Team": INTEGER }
+}
+

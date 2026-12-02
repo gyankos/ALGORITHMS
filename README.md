@@ -54,8 +54,11 @@ cd build && ctest            # all tests (dataflow, HML, program graphs, Matita 
 ```
 
 Requirements: a C++20 compiler (tested with GCC 13 and Clang 18) and CMake ≥ 3.20.
-The ontology layer uses Eigen 3 and zlib, and serd for OWL/RDF import if it is found
-(`apt install libeigen3-dev zlib1g-dev libserd-dev`); everything else has no dependencies.
+The ontology layer uses Eigen 3 and zlib, and serd for OWL/RDF import if it is found; the
+TBox reasoner of the orchestration language uses the CaDiCaL SAT solver
+(`apt install libeigen3-dev zlib1g-dev libserd-dev libcadical-dev`). The IDE (below) also needs
+Python ≥ 3.9 with its headers, Node.js with npm, and Java for PlantUML
+(`apt install python3-dev nodejs npm default-jre`; then `pip install -r tools/ide/requirements.txt`).
 
 | Library target | Contents | Depends on |
 |---|---|---|
@@ -1096,6 +1099,114 @@ Two observations follow from the test:
   have opaque names. Only 3 of the 8 activities land in R's service, yet the code is still
   certified: the generated code meets the rules wherever it is placed. Only the pathways
   constrain the architecture.
+
+## The IDE and dashboard (tools/ide)
+
+A browser IDE for the orchestration language, and a dashboard of what compiling a specification
+produces. The server is in Python (FastAPI). It calls the C++ library itself through a Python
+module built with nanobind (`python/formallogic_module.cpp`, over `include/spec/ide.hpp`).
+
+```sh
+pip install -r tools/ide/requirements.txt              # fastapi, uvicorn, pydantic, nanobind
+cmake -S . -B build-py -DFORMALLOGIC_PYTHON=ON && cmake --build build-py --target formallogic
+(cd tools/ide && npm install --ignore-scripts)          # Monaco, Cytoscape and layouts, the PlantUML jar
+FORMALLOGIC_BUILD=build-py python3 tools/ide/server.py --root examples/specs
+# then open http://127.0.0.1:8765  (?file=ecs_placed.orch&compile=1 opens and compiles a file)
+```
+
+The JavaScript libraries are installed by npm and served from `node_modules`, so the IDE works
+offline. The PlantUML jar comes from the npm package `node-plantuml-latest`; set
+`PLANTUML_JAR` to use another one. The server only reads and writes files under `--root`.
+
+### `@inject "file"`
+
+A specification can be split into files. `@inject "path"` (optionally followed by `;`) is
+replaced by the content of the file, with the path relative to the injecting file, and
+injected files can inject others. A file that injects itself, directly or through others, is
+an error at the directive that closes the cycle; so is a file that cannot be read. Errors in
+an injected file are reported at their own file, line and column. `orchestrate SPEC --expand`
+prints the expanded text. `examples/specs/ecs_injected/` is `ecs_shooter.orch` split into
+seven files.
+
+### The editor
+
+* Syntax highlighting for the language: keywords, Declare templates, native types, and
+  `@inject`.
+* Files can be created, saved, saved as, and opened from the root folder.
+* Opening a file crawls its injections. The left bar shows them as a tree in inclusion order,
+  marking the ones that are circular or cannot be read.
+* Syntax errors get a red squiggle in the file they are in, including unsaved buffers and
+  injected files, and are also listed below the editor.
+* Hints come from the keywords and from the declarations of the specification:
+  * after `call S.`: S's functions, inserted with their parameters;
+  * after `S.f.`: the parameters and the result;
+  * after `L.`: the location's variables, with their initial values and ranges;
+  * inside `probe "`: the functions by name;
+  * inside `@inject "`: the files.
+* Hovering a name shows its declaration.
+* Ctrl+click on `@inject "file"` opens the file; on a name, it opens the name's declaration.
+
+### The dashboard (after ▶ Compile)
+
+1. **Specification.** The specification as it is deployed, with every injection expanded and
+   one block per declaration. For a declarative specification (D or S above) this is the
+   specification generated from it:
+   * the derived locations and variables;
+   * the services with their functions' While code;
+   * the rules rewritten over the placed functions.
+
+   Each block lists where it comes from (its own declaration, or the rules it was generated
+   from). Ctrl+click opens that place in the editor. The generated specification parses,
+   deploys and certifies as it is: `orchestrate SPEC --deployed` prints it, and a test checks
+   this for D and S.
+2. **Alignments.**
+   * First, the ontologies are drawn as a graph whose edges show the cost of aligning each
+     pair, from green (low) to red (high).
+   * Choosing A and then B (two clicks, or the two menus) draws the two ontologies side by
+     side as knowledge graphs: concepts are circles, and fields are labelled edges. Dashed
+     edges join the aligned concepts, coloured by cost.
+   * Hovering an alignment edge shows the selected alignment, with its field correspondences.
+   * The right pane lists every correspondence with its cost, the probes resolved by
+     alignment, and the connections between services with the alignments they rest on.
+   * Ctrl+click on a concept or field goes to its declaration in the Specification view.
+3. **Ontologies.** An accordion with one entity-relationship diagram per ontology:
+   * concepts are entities;
+   * native fields are attributes, with a double border for lists;
+   * fields typed by another concept are relationships, 1:1 or 1:N for lists.
+
+   Clicking an element opens its declaration.
+4. **Components.** A PlantUML component diagram, rendered by the jar:
+   * users are stick figures;
+   * services sit inside their locations;
+   * calls are labelled by function, and a call resolved by a probe is coloured by its
+     alignment cost;
+   * forbidden connections are red and dashed.
+
+   Clicking an element goes to its declaration in the Specification view. The PlantUML text is
+   one click away.
+5. **Runs.** The runs of the intents, as a hierarchical graph:
+   * At the top are the users (stick figures) and the services, collapsed, with the calls
+     between them. Each call is labelled by its activity, counted, and coloured by alignment
+     cost when a probe chose it. A function's CerCo bound is shown on the function.
+   * ⊞ / ⊟ (double-click, or the Hierarchy list) expand a service into its functions, and a
+     function into its own computation: its distinct steps (calls, assignments, locks,
+     returns) and which step follows which, with only other functions' steps in between.
+   * Hovering a node lists the registers with their values at the current state, and the
+     services it shares states with. Hovering a step shows the registers it reads and writes.
+     Clicking a register name goes to where it is declared.
+   * The right pane lists the conditions. Hovering a `require` highlights a shortest run to
+     the connection. Hovering a `forbid` draws a thick, blinking red edge between the two
+     services. Hovering a property highlights the states that satisfy it and the steps it is
+     about.
+   * **Replay.** Checkboxes activate users, and menus set their activation order. ⏯, ▶, ◀
+     and ⏮ walk through a run of the LTS. You can choose the next step from those enabled;
+     by default it is the earliest user's.
+   * During the replay, a service expands when it is called and collapses when its calls have
+     returned. The pane shows each user's open calls, the registers (changed ones highlighted),
+     and the cost so far for each user (steps, fee) next to the certified bound.
+6. **Report.** The report of `orchestrate`.
+
+`tools/ide/test_ide.py` drives Chromium through all of this with playwright.
 
 ## Small-step semantics of the While language (on COtt)
 

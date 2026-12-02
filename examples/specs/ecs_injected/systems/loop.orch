@@ -1,0 +1,36 @@
+// the rendering, the game loop and the enemy's AI
+// RenderSystem: Render Frame (Position, Sprite)
+service Render at Screen ontology "Components" {
+  function render(x : INTEGER)
+    requires x in [0, 100] exact;
+  {
+    frames := frames + 1;
+    drawn_x := x;
+  }
+}
+
+// the game loop: one tick for the player
+service Game at Loop ontology "Gameplay" {
+  local x : INTEGER;
+  local shot : INTEGER;
+  local hp : INTEGER;
+  function tick(input : INTEGER) -> INTEGER
+    requires input in [-1, 1] exact;
+  {
+    x := call Movement.move(input);                // Move Character
+    shot := probe "fire projectile"(team = 1);     // Fire Projectile: discovered at deployment
+    hp := call Collision.resolve();                // Resolve Projectile Hit
+    call Render.render(x);                         // Render Frame
+    return hp;
+  }
+}
+
+// the enemy's AI, concurrently
+service EnemyAI at AI {
+  local shot : INTEGER;
+  function attack() -> INTEGER {
+    shot := call Projectiles.fire(2);
+    return shot;
+  }
+}
+

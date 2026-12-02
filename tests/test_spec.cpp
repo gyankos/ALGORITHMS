@@ -3,6 +3,7 @@
 // properties, pathways) and the certified cost.
 // GNU GPL v3 or later (see COPYING).
 #include <cmath>
+#include <filesystem>
 #include <fstream>
 #include <iostream>
 #include <sstream>
@@ -13,6 +14,7 @@
 #include "spec/polyhedra.hpp"
 #include "spec/generate.hpp"
 #include "spec/place.hpp"
+#include "spec/ide.hpp"
 #include <functional>
 #include <set>
 
@@ -927,8 +929,91 @@ static void test_control() {
     }
 }
 
+// @inject "file": the file's content in place of the directive; circular injections are errors
+static void test_inject() {
+    namespace fs = std::filesystem;
+    const fs::path dir = fs::temp_directory_path() / "formallogic_inject";
+    fs::remove_all(dir);
+    fs::create_directories(dir / "parts");
+    auto write = [&](const fs::path& p, const std::string& t) { std::ofstream(p) << t; };
+    const std::string ecs = read("ecs_shooter.orch");
+    // the ontologies and the locations in files of their own, injected (one from a subfolder)
+    const auto o1 = ecs.find("ontology \"Components\""), o2 = ecs.find("// ---------------------------------------------------------------- the structure");
+    const auto l1 = ecs.find("// the component storage"), l2 = ecs.find("// «Manager»");
+    write(dir / "parts" / "ontologies.orch", ecs.substr(o1, o2 - o1));
+    write(dir / "locations.orch", "// the locations\n@inject \"parts/empty.orch\";\n" + ecs.substr(l1, l2 - l1));
+    write(dir / "parts" / "empty.orch", "// nothing\n");
+    std::string main = ecs;
+    main.replace(l1, l2 - l1, "@inject \"locations.orch\"\n");
+    main.replace(o1, o2 - o1, "@inject \"parts/ontologies.orch\";\n");
+    write(dir / "main.orch", main);
+    const spec::Source src = spec::expand_file((dir / "main.orch").string());
+    CHECK(src.root.children.size() == 2 && src.root.children[0].written == "parts/ontologies.orch" &&
+          src.root.children[1].children.size() == 1 && src.root.children[1].children[0].error.empty());
+    const spec::Specification sp = spec::parse(src);
+    CHECK(sp.ontologies.size() == 3 && sp.locations.size() == 4 && sp.source);
+    // the declarations map back to their files
+    for (const auto& d : sp.declarations)
+        if (d.kind == "variable" && d.name == "World.enemy_hp") {
+            const auto p = src.at(d.begin);
+            CHECK(fs::path(p.file).filename() == "locations.orch" && p.line == 7);
+        }
+    for (const auto& d : sp.declarations)
+        if (d.kind == "field" && d.name == "Components/Health.HP") CHECK(fs::path(src.at(d.begin).file).filename() == "ontologies.orch");
+    CHECK(spec::run(sp).certified);
+    // an error in an injected file: at its line there
+    write(dir / "parts" / "empty.orch", "// nothing\nlocation Broken {\n  var x INTEGER;\n}\n");
+    try {
+        spec::parse(spec::expand_file((dir / "main.orch").string()));
+        CHECK(false);
+    } catch (const spec::ParseError& e) {
+        CHECK(fs::path(e.file).filename() == "empty.orch" && e.line == 3);
+    }
+    // circular: a -> b -> a, reported at the directive closing the cycle
+    write(dir / "a.orch", "architecture A;\n@inject \"b.orch\"\n");
+    write(dir / "b.orch", "location L;\n@inject \"a.orch\"\n");
+    try {
+        spec::expand_file((dir / "a.orch").string());
+        CHECK(false);
+    } catch (const spec::ParseError& e) {
+        CHECK(fs::path(e.file).filename() == "b.orch" && e.line == 2 && std::string(e.what()).find("circular") != std::string::npos);
+    }
+    // tolerant (the IDE): the cycle and a missing file are in the tree, the rest still expanded
+    write(dir / "b.orch", "location L;\n@inject \"a.orch\"\n@inject \"missing.orch\"\n");
+    const auto t = spec::expand_file((dir / "a.orch").string(), {}, true);
+    CHECK(t.root.children.size() == 1 && t.root.children[0].children.size() == 2 &&
+          t.root.children[0].children[0].error.find("circular") == 0 && t.root.children[0].children[1].error.find("cannot read") == 0);
+    CHECK(spec::parse(t).locations.size() == 1);
+    fs::remove_all(dir);
+}
+
+// the IDE's exports: the outline of a file with injections; the specification as deployed -- for a
+// declarative one, the one generated -- in the language's syntax, which parses and certifies as is
+static void test_ide() {
+    const std::string dir = std::string(SPEC_DIR);
+    const std::string o = spec::ide::outline(dir + "/ecs_injected/ecs.orch");
+    CHECK(o.find("\"diagnostics\":[]") != std::string::npos && o.find("\"written\":\"systems/all.orch\"") != std::string::npos &&
+          o.find("\"written\":\"world_systems.orch\"") != std::string::npos);
+    // a syntax error in a buffer (unsaved), reported at its file and line
+    const std::string bad = spec::ide::outline(dir + "/ecs_injected/ecs.orch", {{dir + "/ecs_injected/world.orch", "location World {\n  var x INTEGER;\n}\n"}});
+    CHECK(bad.find("world.orch\",\"line\":2") != std::string::npos);
+    for (const char* f : {"ecs_declarative.orch", "ecs_placed.orch"}) {
+        const std::string text = spec::ide::deployed_source(dir + "/" + f);
+        const spec::Specification d = spec::parse(text);
+        CHECK(!spec::gen::needs_synthesis(d) && !spec::place::needs_placement(d));
+        const auto r = spec::run(d);
+        if (!r.certified) std::cerr << f << ":\n" << text << r.to_string();
+        CHECK(r.certified && r.intents.size() == 2 && r.intents[0].outputs == (std::vector<std::string>{"20", "30"}));
+    }
+    spec::ide::CompileOptions co;
+    const std::string c = spec::ide::compile(dir + "/ecs_shooter.orch", {}, co);
+    CHECK(c.find("\"certified\":true") != std::string::npos && c.find("\"lts\":{\"initial\"") != std::string::npos &&
+          c.find("@startuml") != std::string::npos && c.find("\"pairs\":[") != std::string::npos);
+}
+
 int main() {
     test_parser();
+    test_inject();
     test_certified();
     test_refused();
     test_not_correct();
@@ -944,6 +1029,7 @@ int main() {
     test_polyadic();
     test_synthesis();
     test_control();
+    test_ide();
     if (failures) {
         std::cerr << failures << " failure(s)\n";
         return 1;

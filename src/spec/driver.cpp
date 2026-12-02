@@ -101,7 +101,14 @@ std::string to_string(const Cond& c) {
         case Cond::Kind::tt: return "true";
         case Cond::Kind::ff: return "false";
         case Cond::Kind::compare: return to_string(c.sides[0]) + " " + c.op + " " + to_string(c.sides[1]);
-        case Cond::Kind::member: return to_string(c.sides[0]) + " in " + c.range.to_string();
+        case Cond::Kind::member: {
+            // in the language's syntax: [a, b), inf for the infinite bounds
+            const auto bound = [](const mdf::absint::Bound& b, bool lo) {
+                return b.finite() ? b.value.to_string() : std::string(lo ? "-inf" : "inf");
+            };
+            const auto& r = c.range;
+            return to_string(c.sides[0]) + " in " + (r.lo().open ? "(" : "[") + bound(r.lo(), true) + ", " + bound(r.hi(), false) + (r.hi().open ? ")" : "]");
+        }
         case Cond::Kind::negation: {
             const auto k = to_string(c.kids[0]);
             return c.kids[0].kind == Cond::Kind::compare || c.kids[0].kind == Cond::Kind::member ? "!(" + k + ")" : "!" + k;
@@ -1216,7 +1223,244 @@ Report run(const Specification& spec, const RunOptions& opt) {
     return rep;
 }
 
+
 namespace {
+
+/// The leaves of a term (prefixes, choices), with the path of the ambients they are in.
+void leaves(const amb::P& p, const std::string& path, std::vector<std::pair<std::string, amb::P>>& out) {
+    using K = amb::Proc::Kind;
+    if (p->kind() == K::par) {
+        for (const auto& k : p->kids()) leaves(k, path, out);
+    } else if (p->kind() == K::amb) {
+        leaves(p->body(), path.empty() ? p->name() : path + "/" + p->name(), out);
+    } else if (p->kind() != K::nil) {
+        out.emplace_back(path, p);
+    }
+}
+
+/// Who performs a step: from its label, else from what changed in the configuration.
+std::pair<std::string, std::string> owner_of(const std::string& label, const amb::Term& from, const amb::Term& to) {
+    auto after = [&](const std::string& tag) -> std::optional<std::string> {
+        const auto at = label.find(tag);
+        if (at == std::string::npos) return std::nullopt;
+        auto e = at + tag.size();
+        while (e < label.size() && (std::isalnum(static_cast<unsigned char>(label[e])) || label[e] == '_' || label[e] == '.')) ++e;
+        return label.substr(at + tag.size(), e - at - tag.size());
+    };
+    if (label.find(constituent_separator()) != std::string::npos) {
+        const auto head = label.substr(0, label.find(constituent_separator()));
+        auto o = owner_of(head, from, to);
+        return {"polyadic", o.second};
+    }
+    if (auto f = after("τ⟨call:")) return {"call", *f};
+    if (auto f = after("τ⟨ret:")) return {"ret", *f};
+    if (label.rfind("client_", 0) == 0) return {"user", label.substr(7, label.find(':') - 7)};
+    // a messenger moving (rq#k, rt#k): the link it carries
+    for (const char* m : {"rq#", "rt#"}) {
+        const auto at = label.find(m);
+        if (at == std::string::npos || label.find("τ") != std::string::npos) continue;
+        auto e = at + 3;
+        while (e < label.size() && std::isdigit(static_cast<unsigned char>(label[e]))) ++e;
+        const std::string id = label.substr(at + 3, e - at - 3);
+        const std::string& k = from.key;
+        const auto r = k.find("rq#" + id + "[");
+        if (r != std::string::npos) {
+            const auto l = k.find("@link:", r);
+            const auto close = l == std::string::npos ? std::string::npos : k.find("⌋", l);
+            if (close != std::string::npos) return {"link", k.substr(l + 6, close - l - 6)};
+        }
+        return {"link", std::string(m) + id};
+    }
+    // what changed: the leaves of `from` that are not in `to`
+    std::vector<std::pair<std::string, amb::P>> a, b;
+    for (const auto& x : from.level) leaves(x, "", a);
+    for (const auto& x : to.level) leaves(x, "", b);
+    std::multiset<std::string> in_a, in_b;
+    for (const auto& [path, p] : a) in_a.insert(path + "|" + p->key());
+    for (const auto& [path, p] : b) in_b.insert(path + "|" + p->key());
+    std::vector<const amb::P*> changed;  // removed, then added
+    {
+        auto keep = in_b;
+        for (const auto& [path, p] : a)
+            if (auto it = keep.find(path + "|" + p->key()); it != keep.end()) keep.erase(it);
+            else changed.push_back(&p);
+        auto keep2 = in_a;
+        for (const auto& [path, p] : b)
+            if (auto it = keep2.find(path + "|" + p->key()); it != keep2.end()) keep2.erase(it);
+            else changed.push_back(&p);
+    }
+    for (const amb::P* pp : changed) {
+        const amb::P& p = *pp;
+        const std::string& k = p->key();
+        // the function whose body this is: its first answer ret:S.f!
+        for (auto at = k.find("ret:"); at != std::string::npos; at = k.find("ret:", at + 1)) {
+            auto e = at + 4;
+            while (e < k.size() && (std::isalnum(static_cast<unsigned char>(k[e])) || k[e] == '_' || k[e] == '.')) ++e;
+            if (e < k.size() && k[e] == '!') return {"step", k.substr(at + 4, e - at - 4)};
+        }
+        // the continuation of a function's body: a constant S.f/…
+        for (auto at = k.find('/'); at != std::string::npos; at = k.find('/', at + 1)) {
+            auto b = at;
+            while (b > 0 && (std::isalnum(static_cast<unsigned char>(k[b - 1])) || k[b - 1] == '_' || k[b - 1] == '.')) --b;
+            std::string f = k.substr(b, at - b);
+            // (after a prefix's dot: x4:=x1.S.f/…) the last two parts
+            const auto last = f.rfind('.');
+            if (last == std::string::npos || last == 0 || last + 1 == f.size()) continue;
+            const auto before = f.rfind('.', last - 1);
+            if (before != std::string::npos) f = f.substr(before + 1);
+            return {"step", f};
+        }
+        const auto done = k.find(".done");
+        if (done != std::string::npos) {
+            const auto at = k.rfind('@', done);
+            if (at != std::string::npos) return {"user", k.substr(at + 1, done - at - 1)};
+        }
+        if (k.rfind("call:", 0) == 0) return {"step", k.substr(5, k.find('?') - 5)};
+    }
+    return {"step", ""};
+}
+
+template <class G>
+std::shared_ptr<const LtsExport> export_lts_impl(const G& g, const Graph& gr, const amb::RegisterTable& regs,
+                                                 const Specification& spec) {
+    auto out = std::make_shared<LtsExport>();
+    out->initial = gr.initial;
+    for (std::size_t r = 0; r < regs.size(); ++r) out->registers.push_back(regs[r].name);
+    for (std::size_t q = 0; q < g.states.size(); ++q) {
+        std::vector<std::string> v(regs.size());
+        for (const auto& [r, n] : g.states[q]->store)
+            if (r < v.size()) v[r] = n.to_string();
+        out->stores.push_back(std::move(v));
+        out->aborted.push_back(gr.aborted[q]);
+        out->final.push_back(gr.succ[q].empty());
+    }
+    std::vector<std::vector<std::size_t>> index(gr.succ.size());  // per state, its edges
+    for (std::size_t q = 0; q < gr.succ.size(); ++q)
+        for (const auto& [l, d] : gr.succ[q]) {
+            LtsExport::Edge e;
+            e.src = q;
+            e.dst = d;
+            e.label = l;
+            const auto colon = l.find(": ");
+            if (colon != std::string::npos && l.find(' ') > colon) e.location = l.substr(0, colon);
+            auto [kind, who] = owner_of(l, g.states[q]->term, g.states[d]->term);
+            e.kind = kind;
+            e.owner = who;
+            auto [w, rd] = effects(l);
+            e.writes.assign(w.begin(), w.end());
+            e.reads.assign(rd.begin(), rd.end());
+            index[q].push_back(out->edges.size());
+            out->edges.push_back(std::move(e));
+        }
+    // the messengers whose link was not found: the link of the request with the same number
+    {
+        std::map<std::string, std::string> by_id;
+        for (const auto& e : out->edges)
+            if (e.kind == "link" && e.owner.find("->") != std::string::npos)
+                for (const char* m : {"rq#", "rt#"})
+                    if (auto at = e.label.find(m); at != std::string::npos) {
+                        auto x = at + 3;
+                        while (x < e.label.size() && std::isdigit(static_cast<unsigned char>(e.label[x]))) ++x;
+                        by_id.emplace(e.label.substr(at + 3, x - at - 3), e.owner);
+                    }
+        for (auto& e : out->edges)
+            if (e.kind == "link" && (e.owner.rfind("rq#", 0) == 0 || e.owner.rfind("rt#", 0) == 0))
+                if (auto it = by_id.find(e.owner.substr(3)); it != by_id.end()) e.owner = it->second;
+    }
+    // the steps still without an owner: the service of the registers they use (S.x), its only
+    // function, or the function a register is named after (S.f_x, S.f.x)
+    for (auto& e : out->edges) {
+        if (!e.owner.empty()) continue;
+        std::vector<std::string> rs = e.writes;
+        rs.insert(rs.end(), e.reads.begin(), e.reads.end());
+        for (const auto& r : rs) {
+            const auto dot = r.find('.');
+            if (dot == std::string::npos || !e.owner.empty()) continue;
+            const std::string sv = r.substr(0, dot), rest = r.substr(dot + 1);
+            for (const auto& x : spec.services) {
+                if (x.name != sv) continue;
+                for (const auto& f : x.functions)
+                    if (rest.rfind(f.name + "_", 0) == 0 || rest.rfind(f.name + ".", 0) == 0) e.owner = sv + "." + f.name;
+                if (e.owner.empty() && x.functions.size() == 1) e.owner = sv + "." + x.functions[0].name;
+            }
+        }
+    }
+    // the actions a formula is about
+    std::function<void(const Hml&, std::vector<ActionSpec>&)> actions = [&](const Hml& h, std::vector<ActionSpec>& as) {
+        for (const auto& a : h.actions) as.push_back(a);
+        for (const auto& a : h.args) as.push_back(a.action);
+        for (const auto& k : h.kids) actions(k, as);
+    };
+    auto about = [&](const Hml& f, const std::vector<bool>& s, std::vector<std::size_t>& states, std::vector<std::size_t>& edges) {
+        for (std::size_t q = 0; q < s.size(); ++q)
+            if (s[q]) states.push_back(q);
+        std::vector<ActionSpec> as;
+        actions(f, as);
+        for (std::size_t q = 0; q < s.size(); ++q)
+            if (s[q])
+                for (const auto e : index[q])
+                    if (std::any_of(as.begin(), as.end(), [&](const ActionSpec& a) { return a.matches(out->edges[e].label); })) edges.push_back(e);
+    };
+    for (const auto& p : spec.properties) {
+        if (p.deadlockfree) continue;
+        try {
+            about(p.formula, sat(gr, p.formula), out->property_states[p.name], out->property_edges[p.name]);
+        } catch (const std::exception&) {
+        }
+    }
+    for (const auto& w : spec.pathways) {
+        const Hml f = w.formula();
+        std::vector<std::size_t> st, ed;
+        try {
+            about(f, sat(gr, f), st, ed);
+        } catch (const std::exception&) {
+        }
+        if (w.kind == Pathway::Kind::require || w.kind == Pathway::Kind::leadsto) {
+            // a shortest run to a step of the connection
+            std::vector<ActionSpec> as;
+            actions(f, as);
+            std::vector<long> via(gr.succ.size(), -1);
+            std::vector<char> seen(gr.succ.size(), 0);
+            std::deque<std::size_t> q;
+            q.push_back(gr.initial);
+            seen[gr.initial] = 1;
+            std::optional<std::size_t> hit;
+            while (!q.empty() && !hit) {
+                const auto x = q.front();
+                q.pop_front();
+                for (const auto e : index[x]) {
+                    if (std::any_of(as.begin(), as.end(), [&](const ActionSpec& a) { return a.kind == ActionSpec::Kind::link && a.matches(out->edges[e].label); })) {
+                        hit = e;
+                        break;
+                    }
+                    const auto d = out->edges[e].dst;
+                    if (!seen[d]) {
+                        seen[d] = 1;
+                        via[d] = static_cast<long>(e);
+                        q.push_back(d);
+                    }
+                }
+            }
+            ed.clear();
+            if (hit) {
+                ed.push_back(*hit);
+                for (std::size_t x = out->edges[*hit].src; via[x] >= 0; x = out->edges[static_cast<std::size_t>(via[x])].src) ed.push_back(static_cast<std::size_t>(via[x]));
+                std::reverse(ed.begin(), ed.end());
+            }
+        }
+        out->pathway_states[w.to_string()] = std::move(st);
+        out->pathway_edges[w.to_string()] = std::move(ed);
+    }
+    return out;
+}
+
+}  // namespace
+
+namespace {
+template <class G>
+std::shared_ptr<const LtsExport> export_lts(const G& g, const Graph& gr, const amb::RegisterTable& regs, const Specification& spec) {
+    return export_lts_impl(g, gr, regs, spec);
+}
 Report run_checked(const Specification& spec, const RunOptions& opt) {
     Report rep;
     rep.architecture = spec.name;
@@ -1311,12 +1555,23 @@ Report run_checked(const Specification& spec, const RunOptions& opt) {
     } catch (const std::exception& e) {
         rep.errors.push_back(std::string("composition refused: ") + e.what());
     }
-    for (const auto& d : s.discoveries()) rep.discoveries.push_back(d.to_string());
+    for (const auto& d : s.discoveries()) {
+        rep.discoveries.push_back(d.to_string());
+        rep.probe_discoveries.push_back(ProbeDiscovery{d.where, d.probe, d.chosen, d.exact, d.cost, d.mapping, d.candidates});
+    }
     if (!rep.composed) return rep;
     for (const auto& ca : s.call_alignments()) {
         std::string calls;
         for (const auto& c : ca.calls) calls += (calls.empty() ? "" : ", ") + c;
         rep.alignments.push_back(ca.caller + " -> " + ca.callee + ": " + calls);
+        ServiceLink sl{ca.caller, ca.callee, ca.calls, {}};
+        if (ca.alignment)
+            for (const auto& t : ca.alignment->concepts()) {
+                ConceptAlignment x{AlignedPair{t.src.to_string(), t.dst.to_string(), t.score}, {}};
+                for (const auto& f : ca.alignment->fields(t)) x.fields.push_back(AlignedPair{f.src.to_string(), f.dst.to_string(), f.score});
+                sl.alignment.push_back(std::move(x));
+            }
+        rep.links.push_back(std::move(sl));
     }
 
     // compilation: contracts, deadlocks
@@ -1455,6 +1710,7 @@ Report run_checked(const Specification& spec, const RunOptions& opt) {
         rep.errors.push_back("some runs of the intents abort (" + std::to_string(rep.aborted) +
                              " final configurations): an intent's data is outside a contract");
     rep.certified = tbox_ok && rep.aborted == 0 && rep.composed && rep.verified && rep.deadlock_free && rep.properties_hold && pathways_hold && g.complete;
+    if (opt.export_lts) rep.lts = export_lts(g, gr, c.regs, spec);
     if (!rep.certified) return rep;
 
     // ---------------------------------------------------------------- certification

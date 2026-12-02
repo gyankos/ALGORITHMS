@@ -15,7 +15,20 @@ trap 'rm -rf "$work"' EXIT
 cp "$root/grammar/Orchestration.g4" "$work/"
 (cd "$work" && java -cp "$CP" org.antlr.v4.Tool Orchestration.g4 && javac -nowarn -cp "$CP" Orchestration*.java) 2>&1 | grep -v "^Picked up" || true
 status=0
-for f in "$root"/examples/specs/*.orch; do
+# the files with @inject "file": their expansion (orchestrate --expand), as the parser reads them
+orch=""
+for o in "$ORCHESTRATE" "$root/build/orchestrate" "$root/build-rel/orchestrate"; do
+    if [ -n "$o" ] && [ -x "$o" ] && "$o" "$root/examples/specs/records.orch" --expand >/dev/null 2>&1; then orch="$o"; break; fi
+done
+if [ -n "$orch" ]; then
+    for f in "$root"/examples/specs/*/*.orch; do
+        grep -q '@inject' "$f" || continue
+        mkdir -p "$work/expanded"
+        "$orch" "$f" --expand > "$work/expanded/$(basename "$f")"
+    done
+fi
+for f in "$root"/examples/specs/*.orch "$work"/expanded/*.orch; do
+    [ -f "$f" ] || continue
     errs=$(cd "$work" && java -cp "$CP:." org.antlr.v4.gui.TestRig Orchestration specification "$f" 2>&1 >/dev/null | grep -v "^Picked up" || true)
     if [ -n "$errs" ]; then
         echo "FAIL $f"; echo "$errs"; status=1

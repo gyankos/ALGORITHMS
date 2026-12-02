@@ -3,3 +3,4 @@ build-*/
 cmake-build-*/
 __pycache__/
 *.pyc
+tools/ide/node_modules/

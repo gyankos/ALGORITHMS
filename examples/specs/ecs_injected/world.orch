@@ -1,0 +1,17 @@
+// the component storage: one ambient, where the systems may race
+location World {
+  var player_x : INTEGER = 50 in [0, 100] exact;     // Position of the player
+  var enemy_x : INTEGER = 55 in [0, 100] exact;      // Position of the enemy
+  var enemy_hp : INTEGER = 30 in [0, 30] exact;      // Health of the enemy
+  var shots : INTEGER = 0 in [0, inf) exact;         // Projectile entities alive
+  var shot_x : INTEGER = 0 in [0, 100] exact;        // their Position
+  var shot_team : INTEGER = 0 in [0, 2] exact;       // their Faction
+  var entities : INTEGER = 2 in [2, inf) exact;      // the EntityManager: the player and the enemy
+}
+location Screen {
+  var frames : INTEGER = 0 in [0, inf) exact;
+  var drawn_x : INTEGER = 0 in [0, 100] exact;
+}
+location Loop;
+location AI;
+

@@ -6,37 +6,63 @@
 // every user's computation, with the fee.
 // GNU GPL v3 or later (see COPYING).
 //
-// usage: orchestrate SPEC [--numberbatch FILE] [--max-states N] [--parse-only]
+// usage: orchestrate SPEC [--numberbatch FILE] [--max-states N] [--parse-only] [--expand] [--json] [--deployed]
+//   --expand  print the specification with its @inject "file" directives expanded
+//   --json    print what the IDE's dashboard shows (spec/ide.hpp), as JSON
+//   --deployed  print the specification as deployed: for a declarative one, the one generated
 // exit: 0 certified, 1 not correct, 2 a syntax or usage error.
 #include <cstdlib>
 #include <iostream>
 
+#include "spec/ide.hpp"
 #include "spec/spec.hpp"
 
 int main(int argc, char** argv) {
     std::string file;
     spec::RunOptions opt;
-    bool parse_only = false;
+    bool parse_only = false, expand_only = false, json = false, deployed = false;
     for (int i = 1; i < argc; ++i) {
         const std::string a = argv[i];
         if (a == "--numberbatch" && i + 1 < argc) opt.numberbatch_override = argv[++i];
         else if (a == "--max-states" && i + 1 < argc) opt.max_states = std::strtoull(argv[++i], nullptr, 10);
         else if (a == "--parse-only") parse_only = true;
+        else if (a == "--expand") expand_only = true;
+        else if (a == "--json") json = true;
+        else if (a == "--deployed") deployed = true;
         else if (file.empty() && a[0] != '-') file = a;
         else {
-            std::cerr << "usage: orchestrate SPEC [--numberbatch FILE] [--max-states N] [--parse-only]\n";
+            std::cerr << "usage: orchestrate SPEC [--numberbatch FILE] [--max-states N] [--parse-only] [--expand] [--json] [--deployed]\n";
             return 2;
         }
     }
     if (file.empty()) {
-        std::cerr << "usage: orchestrate SPEC [--numberbatch FILE] [--max-states N] [--parse-only]\n";
+        std::cerr << "usage: orchestrate SPEC [--numberbatch FILE] [--max-states N] [--parse-only] [--expand] [--json] [--deployed]\n";
         return 2;
+    }
+    if (deployed) {
+        try {
+            std::cout << spec::ide::deployed_source(file);
+            return 0;
+        } catch (const std::exception& e) {
+            std::cerr << e.what() << "\n";
+            return 2;
+        }
+    }
+    if (json) {
+        spec::ide::CompileOptions o;
+        o.max_states = opt.max_states;
+        std::cout << spec::ide::compile(file, {}, o) << "\n";
+        return 0;
     }
     spec::Specification s;
     try {
+        if (expand_only) {
+            std::cout << spec::expand_file(file).text;
+            return 0;
+        }
         s = spec::parse_file(file);
     } catch (const spec::ParseError& e) {
-        std::cerr << file << ":" << e.what() << "\n";
+        std::cerr << (e.file.empty() ? file + ":" : std::string()) << e.what() << "\n";
         return 2;
     } catch (const std::exception& e) {
         std::cerr << e.what() << "\n";

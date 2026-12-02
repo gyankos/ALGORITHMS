@@ -1,0 +1,73 @@
+// the systems that run in the World
+// «Manager» EntityManager.add
+service Entities at World ontology "Components" {
+  function spawn() -> INTEGER
+    ensures result in [3, inf);
+  {
+    entities := entities + 1;
+    return entities;
+  }
+}
+
+// MovementSystem: Position += Velocity
+service Movement at World ontology "Components" {
+  function move(dx : INTEGER) -> INTEGER
+    requires dx in [-1, 1] exact;
+    ensures result in [0, 100];
+  {
+    player_x := max(min(player_x + dx, 100), 0);
+    return player_x;
+  }
+}
+
+// ProjectileSystem: Fire Projectile <<include>> Spawn Entity
+service Projectiles at World ontology "Components" {
+  local id : INTEGER;
+  function fire(team : INTEGER) -> INTEGER
+    requires team in [1, 2] exact;
+    ensures result in [3, inf);
+  {
+    id := call Entities.spawn();
+    atomic {
+      shots := shots + 1;
+      shot_team := team;
+      if (team == 1) { shot_x := player_x; } else { shot_x := enemy_x; }
+    }
+    return id;
+  }
+}
+
+// DamageSystem: Apply Damage
+service Damage at World ontology "Components" {
+  function apply(amount : INTEGER) -> INTEGER
+    requires amount in [0, 30] exact;
+    ensures result in [0, 30];
+  {
+    enemy_hp := max(enemy_hp - amount, 0);
+    return enemy_hp;
+  }
+}
+
+// CollisionSystem: Resolve Projectile Hit <<include>> Apply Damage, when the
+// projectile is the player's and close enough to the enemy (who has Health)
+service Collision at World ontology "Components" {
+  local hp : INTEGER;
+  local hit : INTEGER;
+  function resolve() -> INTEGER
+    ensures result in [0, 30];
+  {
+    atomic {   // the check and the consumption of the projectile, not interleaved with a shot
+      hp := enemy_hp;
+      hit := 0;
+      if (shots >= 1 && shot_team == 1 && shot_x - enemy_x in [-10, 10]) {
+        hit := 1;
+        shots := shots - 1;
+      }
+    }
+    if (hit == 1) {
+      hp := call Damage.apply(10);
+    }
+    return hp;
+  }
+}
+

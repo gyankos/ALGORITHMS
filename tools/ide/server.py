@@ -1,0 +1,172 @@
+"""The orchestration IDE and dashboard: a FastAPI server.
+
+It serves the browser side (static/, and the JavaScript libraries installed by npm in
+node_modules/, at /vendor), reads and writes the specification files under a root folder,
+and compiles them through the `formallogic` Python module -- the C++ library itself, bound
+with nanobind (python/formallogic_module.cpp).  The PlantUML component diagram is rendered
+to SVG by the PlantUML jar, with Java.
+
+    pip install -r tools/ide/requirements.txt
+    cmake -S . -B build-py -DFORMALLOGIC_PYTHON=ON && cmake --build build-py --target formallogic
+    (cd tools/ide && npm install --ignore-scripts)
+    python3 tools/ide/server.py --root examples/specs      # then open http://127.0.0.1:8765
+
+Environment: FORMALLOGIC_BUILD (the folder of the module, default: build-py, build, build-rel),
+PLANTUML_JAR (default: node_modules/node-plantuml-latest/vendor/plantuml.jar), JAVA (default: java).
+
+GNU GPL v3 or later (see COPYING).
+"""
+from __future__ import annotations
+
+import argparse
+import glob
+import json
+import os
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+REPO = HERE.parent.parent
+
+
+def _load_module():
+    """The formallogic module: from FORMALLOGIC_BUILD, or a build folder of the repository."""
+    candidates = [os.environ.get("FORMALLOGIC_BUILD", "")] + [str(REPO / d) for d in ("build-py", "build", "build-rel")]
+    for d in candidates:
+        if d and glob.glob(os.path.join(d, "formallogic*.so")) + glob.glob(os.path.join(d, "formallogic*.pyd")):
+            sys.path.insert(0, d)
+            break
+    import formallogic  # noqa: E402  (after the path is set)
+
+    return formallogic
+
+
+from fastapi import FastAPI, HTTPException  # noqa: E402
+from fastapi.responses import FileResponse, Response  # noqa: E402
+from fastapi.staticfiles import StaticFiles  # noqa: E402
+from pydantic import BaseModel  # noqa: E402
+
+fl = _load_module()
+app = FastAPI(title="Orchestration IDE")
+ROOT = Path(os.environ.get("FORMALLOGIC_ROOT", str(REPO / "examples" / "specs"))).resolve()
+JAR = Path(os.environ.get("PLANTUML_JAR", str(HERE / "node_modules" / "node-plantuml-latest" / "vendor" / "plantuml.jar")))
+JAVA = os.environ.get("JAVA", "java")
+
+
+def inside(path: str) -> Path:
+    """A path under the root (relative to it, or absolute inside it); anything else is refused."""
+    p = Path(path)
+    p = (p if p.is_absolute() else ROOT / p).resolve()
+    if p != ROOT and ROOT not in p.parents:
+        raise HTTPException(403, f"{path}: outside the root folder {ROOT}")
+    return p
+
+
+class Buffers(BaseModel):
+    path: str
+    buffers: dict[str, str] = {}
+    max_states: int = 200000
+    lts: bool = True
+
+
+class Saved(BaseModel):
+    path: str
+    content: str
+
+
+class Diagram(BaseModel):
+    text: str
+
+
+def _buffers(b: dict[str, str]) -> dict[str, str]:
+    return {str(inside(k)): v for k, v in b.items()}
+
+
+@app.get("/api/config")
+def config():
+    return {
+        "root": str(ROOT),
+        "plantuml": JAR.exists() and shutil.which(JAVA) is not None,
+        "jar": str(JAR),
+        "keywords": json.loads(fl.keywords()),
+    }
+
+
+@app.get("/api/files")
+def files():
+    """The specification files under the root (relative paths)."""
+    out = []
+    for p in sorted(ROOT.rglob("*")):
+        if p.is_file() and p.suffix in (".orch", ".txt", ".spec") and "node_modules" not in p.parts:
+            out.append(str(p.relative_to(ROOT)))
+    return {"root": str(ROOT), "files": out}
+
+
+@app.get("/api/file")
+def read(path: str):
+    p = inside(path)
+    if not p.is_file():
+        raise HTTPException(404, f"no file {path}")
+    return {"path": str(p), "relative": str(p.relative_to(ROOT)), "content": p.read_text(encoding="utf-8")}
+
+
+@app.put("/api/file")
+def save(s: Saved):
+    p = inside(s.path)
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text(s.content, encoding="utf-8")
+    return {"path": str(p), "relative": str(p.relative_to(ROOT))}
+
+
+@app.post("/api/outline")
+def outline(b: Buffers):
+    return Response(fl.outline(str(inside(b.path)), _buffers(b.buffers)), media_type="application/json")
+
+
+@app.post("/api/compile")
+def compile_(b: Buffers):
+    out = fl.compile(str(inside(b.path)), _buffers(b.buffers), b.max_states, b.lts)
+    return Response(out, media_type="application/json")
+
+
+@app.post("/api/plantuml")
+def plantuml(d: Diagram):
+    """The diagram as SVG (PlantUML's jar, with Java)."""
+    if not JAR.exists():
+        raise HTTPException(501, f"no PlantUML jar at {JAR} (npm install in tools/ide, or set PLANTUML_JAR)")
+    try:
+        r = subprocess.run([JAVA, "-Djava.awt.headless=true", "-jar", str(JAR), "-tsvg", "-pipe", "-charset", "UTF-8"],
+                           input=d.text.encode("utf-8"), capture_output=True, timeout=60)
+    except (OSError, subprocess.TimeoutExpired) as e:
+        raise HTTPException(500, f"PlantUML: {e}")
+    if not r.stdout:
+        raise HTTPException(500, "PlantUML: " + r.stderr.decode("utf-8", "replace"))
+    return Response(r.stdout, media_type="image/svg+xml")
+
+
+app.mount("/vendor", StaticFiles(directory=str(HERE / "node_modules")), name="vendor")
+app.mount("/static", StaticFiles(directory=str(HERE / "static")), name="static")
+
+
+@app.get("/")
+def index():
+    return FileResponse(str(HERE / "static" / "index.html"))
+
+
+def main():
+    global ROOT
+    ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    ap.add_argument("--root", default=str(ROOT), help="the folder of the specification files")
+    ap.add_argument("--host", default="127.0.0.1")
+    ap.add_argument("--port", type=int, default=8765)
+    a = ap.parse_args()
+    ROOT = Path(a.root).resolve()
+    import uvicorn
+
+    uvicorn.run(app, host=a.host, port=a.port)
+
+
+if __name__ == "__main__":
+    main()

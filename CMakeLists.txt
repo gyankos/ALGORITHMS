@@ -6,6 +6,7 @@ project(formallogic
         LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_POSITION_INDEPENDENT_CODE ON)  # the libraries also go into the Python module
 
 option(MDF_BUILD_EXAMPLES "Build the all_lib example program" ON)
 option(MDF_BUILD_TESTS "Build the unit and regression tests" ON)
@@ -117,7 +118,7 @@ if(NOT MSVC)
   target_compile_options(services_lib PRIVATE -Wall -Wextra -Wpedantic)
 endif()
 # The orchestration language (grammar/Orchestration.g4): parser, driver, CLI.
-add_library(spec_lib src/spec/parser.cpp src/spec/driver.cpp src/spec/declare.cpp src/spec/tbox.cpp src/spec/polyhedra.cpp src/spec/generate.cpp src/spec/place.cpp)
+add_library(spec_lib src/spec/parser.cpp src/spec/driver.cpp src/spec/declare.cpp src/spec/tbox.cpp src/spec/polyhedra.cpp src/spec/generate.cpp src/spec/place.cpp src/spec/ide.cpp)
 find_library(CADICAL_LIB cadical REQUIRED)
 find_path(CADICAL_INCLUDE cadical.hpp REQUIRED)
 target_include_directories(spec_lib PRIVATE ${CADICAL_INCLUDE})
@@ -127,6 +128,19 @@ if(NOT MSVC)
 endif()
 add_executable(orchestrate tools/orchestrate.cpp)
 target_link_libraries(orchestrate PRIVATE spec_lib)
+
+# The Python module of the IDE's server (tools/ide): the orchestration language as a library, via
+# nanobind (pip install -r tools/ide/requirements.txt; cmake -DFORMALLOGIC_PYTHON=ON).
+option(FORMALLOGIC_PYTHON "Build the Python module formallogic (nanobind) for the IDE" OFF)
+if(FORMALLOGIC_PYTHON)
+  find_package(Python 3.9 COMPONENTS Interpreter Development.Module REQUIRED)
+  execute_process(COMMAND "${Python_EXECUTABLE}" -m nanobind --cmake_dir
+                  OUTPUT_STRIP_TRAILING_WHITESPACE OUTPUT_VARIABLE nanobind_ROOT)
+  find_package(nanobind CONFIG REQUIRED)
+  nanobind_add_module(formallogic python/formallogic_module.cpp)
+  target_link_libraries(formallogic PRIVATE spec_lib)
+  set_target_properties(formallogic PROPERTIES BUILD_RPATH "$ORIGIN" INSTALL_RPATH "$ORIGIN")
+endif()
 
 add_executable(ccs examples/main_ccs.cpp)
 target_link_libraries(ccs ccslib)

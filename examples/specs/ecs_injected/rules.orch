@@ -1,0 +1,53 @@
+// ---------------------------------------------------------------- the use cases, in Declare
+
+// Fire Projectile <<include>> Spawn Entity: every shot spawns an entity, and only shots do
+property fire_spawns : Succession(call Projectiles.fire, call Entities.spawn);
+// two shots, two entities (Entity ⊑ =1 hasId: one each)
+property two_entities : Exactly(call Entities.spawn, 2);
+// Render Frame shows the moved character: rendering follows moving, with the position moved to
+property frame_after_move : Succession(call Movement.move, call Render.render where { Render.render.x == World.player_x });
+// the player's tick moves first
+property moves_first : Precedence(call Movement.move, call Collision.resolve);
+
+// ---------------------------------------------------------------- where Declare is too strict: HML
+
+// Resolve Projectile Hit includes Apply Damage only for a hit: Response(resolve, apply), and the
+// pathway `require Collision -> Damage`, fail on the runs where the enemy's shot is the one in
+// flight -- the inclusion is conditional, so it is a data condition on the steps
+property damage_only_on_hits : always [call Damage.apply] { Collision.hit == 1 };
+property damage_applied : always [return Damage.apply] { World.enemy_hp in [0, 20] };
+property a_hit_damages : possibly <link Collision -> Damage> tt;
+// Func(hasComponent⁻): one Faction per projectile
+property one_faction : always { World.shot_team in [0, 2] };
+// some interleaving hits the enemy, some does not
+property a_hit_is_possible : possibly { World.enemy_hp == 20 };
+property a_miss_is_possible : possibly ({ World.enemy_hp == 30 } and [-] ff);
+
+// concurrency (Poly-DECLARE): the enemy may fire while the damage is applied -- the root of the
+// check-then-act race below -- while the player's own steps never happen together
+property fire_during_damage : possibly <together(call Damage.apply, call Projectiles.fire)> tt;
+property own_steps_in_order : always [together(call Movement.move, call Render.render)] ff;
+
+// the game as equations: health is kept, and a frame is eventually rendered
+equations game {
+  nu Kept = { World.enemy_hp in [0, 30] && World.entities in [2, 4] } and [-] Kept;
+  mu Rendered = <call Render.render> tt or (<-> tt and [-] Rendered);
+}
+property health_kept : Kept;
+property frame_rendered : Rendered;
+property no_deadlock : deadlockfree;
+
+pathways {
+  require Game -> Projectiles;
+  forbid EnemyAI -> Damage;
+}
+
+// ---------------------------------------------------------------- the use cases as a graph, and their traces
+
+property use_cases : Succession(call Projectiles.fire, call Entities.spawn)
+                     and Response(call Movement.move, call Render.render where { Render.render.x in [0, 100] })
+                     and Precedence(call Movement.move, call Collision.resolve);
+generate use_cases traces 6 length [3, 7];
+generate Rendered traces 3 length [1, 3];
+// a correlation between two events: the frame drawn is the position moved to
+generate frame_after_move traces 4 length [2, 4];

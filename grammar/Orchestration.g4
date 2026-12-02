@@ -9,6 +9,11 @@
 // formallogic parses the language with a hand-written recursive-descent parser
 // following these rules one by one (include/spec/spec.hpp), as the ANTLR C++
 // runtime available here (4.10) does not match the ANTLR tool (4.9.2).
+//
+// @inject "path" (optionally followed by ';') is a directive of the preprocessor, not a rule of
+// this grammar: before parsing, it is replaced by the content of the file (the path relative to
+// the injecting file), recursively; a file injecting itself, directly or not, is an error
+// (src/spec/parser.cpp, spec::expand).  `orchestrate SPEC --expand` prints the text parsed.
 grammar Orchestration;
 
 specification : 'architecture' ID ';' declaration* EOF ;

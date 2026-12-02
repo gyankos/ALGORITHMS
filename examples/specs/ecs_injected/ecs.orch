@@ -1,0 +1,39 @@
+// ecs_shooter.orch, split into files: each @inject "file" is replaced by
+// the file's content (paths relative to the injecting file).
+//
+// An Entity-Component-System (ECS) game, a 2D top-down shooter, after the
+// Gemserk Components Engine: entities are identifiers, components are data
+// (Position, Velocity, Health, Faction, Projectile), systems are logic (the
+// services).  The use cases -- Move Character, Fire Projectile <<include>>
+// Spawn Entity, Resolve Projectile Hit <<include>> Apply Damage, Render
+// Frame -- are written in Declare; where Declare is too strict, as HML
+// (data conditions, equations).
+//
+// The ontologies stay flat: concepts of fields, no classes.  Some
+// requirements come from the TBox of the engine (SROIQ):
+//   Entity ⊑ (=1 hasId.xsd:string)       each spawned entity gets one fresh id:
+//                                        Entities.spawn ensures result in [3, inf)
+//   Func(hasComponent⁻)                  a projectile has one Faction at a time:
+//                                        always { World.shot_team in [0, 2] }
+//   Component ⊑ ∀sends.Message ⊓ ...     the systems talk only through calls:
+//                                        no shared state across locations (ambients)
+//   manages ∘ hasChild ⊑ manages         every spawn goes through the EntityManager:
+//                                        Precedence(call Projectiles.fire, call Entities.spawn)
+architecture InjectedShooter;
+
+embedding bigram;
+tariff 0.001 per step;
+threshold 2;
+// Poly-DECLARE: steps of different threads that commute happen together
+concurrency polyadic;
+
+@inject "ontologies.orch"
+@inject "tbox.orch"
+@inject "world.orch"
+@inject "systems/all.orch"
+
+intent player : Game.tick(1);
+intent enemy : EnemyAI.attack();
+
+
+@inject "rules.orch"

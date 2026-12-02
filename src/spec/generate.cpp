@@ -1304,6 +1304,8 @@ void scope_conditions(Specification& s) {
         return out;
     };
     std::function<void(Expr&, const Scope&)> ex = [&](Expr& e, const Scope& sc) {
+        // already read in a scope (old(X, S.f), new(X, S.f)): as it is
+        if (e.kind == Expr::Kind::apply && (e.target.name == "old" || e.target.name == "new") && e.kids.size() == 2) return;
         if (e.kind == Expr::Kind::apply && e.target.name == "old" && e.kids.size() == 1 && e.kids[0].kind == Expr::Kind::target) {
             if (local_of(sc.sv, sc.fn + "_old_" + sanitize(e.kids[0].target.to_string()))) e = scoped(sc.fn, sc.sv, "old", e.kids[0]);
             return;

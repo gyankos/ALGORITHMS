@@ -1,0 +1,129 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Orchestration IDE</title>
+<link rel="stylesheet" href="/static/style.css">
+<link rel="icon" href="data:,">
+<!-- the graph library and its layouts: before Monaco's AMD loader, so that they register as globals -->
+<script src="/vendor/cytoscape/dist/cytoscape.min.js"></script>
+<script src="/vendor/layout-base/layout-base.js"></script>
+<script src="/vendor/cose-base/cose-base.js"></script>
+<script src="/vendor/cytoscape-fcose/cytoscape-fcose.js"></script>
+<script src="/vendor/dagre/dist/dagre.min.js"></script>
+<script src="/vendor/cytoscape-dagre/cytoscape-dagre.js"></script>
+</head>
+<body>
+<header id="toolbar">
+  <span class="brand">Orchestration</span>
+  <button id="btn-new" title="A new specification (Ctrl+N)">New</button>
+  <button id="btn-open" title="Open a file of the root folder (Ctrl+O)">Open…</button>
+  <button id="btn-save" title="Save (Ctrl+S)">Save</button>
+  <button id="btn-saveas" title="Save as…">Save as…</button>
+  <button id="btn-compile" class="primary" title="Compile, deploy and verify, then draw the views (F5)">▶ Compile</button>
+  <span id="file-name"></span>
+  <span id="status"></span>
+</header>
+<div id="main">
+  <aside id="sidebar">
+    <section>
+      <h3>Injections <small>(of the file open)</small></h3>
+      <div id="inject-tree" class="tree"></div>
+    </section>
+    <section>
+      <h3>Files <small id="root-name"></small></h3>
+      <div id="file-list" class="tree"></div>
+    </section>
+  </aside>
+  <section id="center">
+    <nav id="tabs">
+      <button data-tab="editor" class="active">Editor</button>
+      <button data-tab="spec">Specification</button>
+      <button data-tab="align">Alignments</button>
+      <button data-tab="onto">Ontologies</button>
+      <button data-tab="comp">Components</button>
+      <button data-tab="runs">Runs</button>
+      <button data-tab="report">Report</button>
+    </nav>
+    <div id="views">
+      <div class="view active" id="view-editor"><div id="editor"></div></div>
+      <div class="view" id="view-spec"><div class="placeholder">Compile (▶) to see the specification, expanded.</div></div>
+      <div class="view split" id="view-align">
+        <div class="graph-pane">
+          <div class="pane-bar">
+            <label>A <select id="align-a"></select></label>
+            <label>B <select id="align-b"></select></label>
+            <span class="legend"><i class="good"></i> low cost <i class="bad"></i> high cost · click an ontology, then another · Ctrl+click: where it is declared</span>
+          </div>
+          <div id="align-graph" class="graph"></div>
+        </div>
+        <div class="side-pane" id="align-side"><div class="placeholder">Compile (▶), then choose A and B.</div></div>
+      </div>
+      <div class="view" id="view-onto"><div class="placeholder">Compile (▶) to see the ontologies.</div></div>
+      <div class="view split" id="view-comp">
+        <div class="graph-pane">
+          <div class="pane-bar"><button id="comp-text">PlantUML text</button><span class="legend">click a component, a location or a user: where it is declared</span></div>
+          <div id="comp-svg" class="svg-pane"><div class="placeholder">Compile (▶) to see the components.</div></div>
+        </div>
+        <div class="side-pane hidden" id="comp-side"><pre id="comp-source"></pre></div>
+      </div>
+      <div class="view split" id="view-runs">
+        <div class="graph-pane">
+          <div class="pane-bar">
+            <button id="runs-expand" title="Expand every service">⊞ all</button>
+            <button id="runs-collapse" title="Collapse every service">⊟ all</button>
+            <button id="runs-fit" title="Fit the graph to the window">Fit</button>
+            <label><input type="checkbox" id="runs-auto" checked> expand on call, collapse on return</label>
+            <span class="legend">double-click a service or a function: ⊞ / ⊟ · Ctrl+click: where it is declared</span>
+          </div>
+          <div id="runs-graph" class="graph"></div>
+        </div>
+        <div class="side-pane" id="runs-side">
+          <details open><summary>Replay</summary>
+            <div id="replay-users"></div>
+            <div class="replay-buttons">
+              <button id="rp-reset" title="Back to the start">⏮</button>
+              <button id="rp-back" title="One step back">◀</button>
+              <button id="rp-play" title="Play / pause">⏯</button>
+              <button id="rp-step" title="One step forward">▶</button>
+              <label>speed <input type="range" id="rp-speed" min="50" max="1500" value="500"></label>
+            </div>
+            <div id="replay-state"></div>
+            <h4>Next steps</h4>
+            <div id="replay-next"></div>
+            <h4>Cost so far</h4>
+            <div id="replay-cost"></div>
+            <h4>Registers</h4>
+            <div id="replay-registers"></div>
+          </details>
+          <details open><summary>Conditions</summary><div id="runs-conditions"></div></details>
+          <details><summary>Hierarchy</summary><div id="runs-hierarchy"></div></details>
+        </div>
+      </div>
+      <div class="view" id="view-report"><pre id="report-text" class="placeholder">Compile (▶) to see the report.</pre></div>
+    </div>
+  </section>
+</div>
+<footer id="problems"><div id="problems-list"></div></footer>
+<div id="tooltip" class="hidden"></div>
+<dialog id="open-dialog">
+  <form method="dialog">
+    <h3>Open a file</h3>
+    <select id="open-list" size="12"></select>
+    <menu><button value="cancel">Cancel</button><button id="open-ok" value="ok" class="primary">Open</button></menu>
+  </form>
+</dialog>
+<dialog id="saveas-dialog">
+  <form method="dialog">
+    <h3>Save as</h3>
+    <label>Path (relative to the root folder) <input id="saveas-path" size="40"></label>
+    <menu><button value="cancel">Cancel</button><button id="saveas-ok" value="ok" class="primary">Save</button></menu>
+  </form>
+</dialog>
+<script src="/vendor/monaco-editor/min/vs/loader.js"></script>
+<script src="/static/language.js"></script>
+<script src="/static/app.js"></script>
+<script src="/static/views.js"></script>
+<script src="/static/runs.js"></script>
+</body>
+</html>

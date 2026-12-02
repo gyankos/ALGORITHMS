@@ -1,0 +1,7 @@
+# The IDE's server (tools/ide/server.py) and the build of its Python module (python/formallogic_module.cpp):
+#   pip install -r tools/ide/requirements.txt
+fastapi>=0.110
+uvicorn>=0.29
+pydantic>=2
+nanobind>=2.0
+# For the browser test (tools/ide/test_ide.py) only: playwright>=1.40, then `playwright install chromium`.

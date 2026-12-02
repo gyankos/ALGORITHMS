@@ -6,6 +6,8 @@
 #include <set>
 #include <sstream>
 
+#include <filesystem>
+#include <algorithm>
 #include "spec/spec.hpp"
 
 namespace spec {
@@ -80,7 +82,7 @@ std::vector<Token> lex(const std::string& src) {
         if (src.compare(i, 2, "/*") == 0) {
             const int l = line, cc = col;
             const auto e = src.find("*/", i + 2);
-            if (e == std::string::npos) throw ParseError(l, cc, "unterminated comment");
+            if (e == std::string::npos) throw ParseError(l, cc, "unterminated comment", i);
             advance(e + 2 - i);
             continue;
         }
@@ -106,10 +108,10 @@ std::vector<Token> lex(const std::string& src) {
             std::string s;
             while (j < src.size() && src[j] != '"') {
                 if (src[j] == '\\' && j + 1 < src.size() && (src[j + 1] == '"' || src[j + 1] == '\\')) ++j;
-                else if (src[j] == '\\') throw ParseError(line, col, "bad escape in string");
+                else if (src[j] == '\\') throw ParseError(line, col, "bad escape in string", i);
                 s += src[j++];
             }
-            if (j >= src.size()) throw ParseError(line, col, "unterminated string");
+            if (j >= src.size()) throw ParseError(line, col, "unterminated string", i);
             t.kind = Token::Kind::string;
             t.text = s;
             advance(j + 1 - i);
@@ -124,7 +126,7 @@ std::vector<Token> lex(const std::string& src) {
                 }
             if (!found) {
                 if (std::string("{}()[];:,.=<>+-*/!").find(c) == std::string::npos)
-                    throw ParseError(line, col, std::string("unexpected character '") + c + "'");
+                    throw ParseError(line, col, std::string("unexpected character '") + c + "'", i);
                 t.text = std::string(1, c);
                 advance(1);
             }
@@ -145,6 +147,7 @@ public:
     // specification : 'architecture' ID ';' declaration* EOF ;
     Specification specification() {
         Specification s;
+        decls_ = &s.declarations;
         expect("architecture");
         s.name = id();
         expect(";");
@@ -156,6 +159,14 @@ private:
     const std::string& src_;
     std::vector<Token> toks_;
     std::size_t p_ = 0;
+    std::vector<Declaration>* decls_ = nullptr;
+    std::string ontology_;  ///< the ontology being parsed
+    std::string concept_name_;
+
+    /// Record a declaration from `begin` (an offset) to the last token read.
+    void note(const std::string& kind, const std::string& name, std::size_t begin) {
+        if (decls_) decls_->push_back(Declaration{kind, name, begin, p_ > 0 ? toks_[p_ - 1].end : begin});
+    }
 
     const Token& peek(std::size_t k = 0) const { return toks_[std::min(p_ + k, toks_.size() - 1)]; }
     bool at_end() const { return peek().kind == Token::Kind::end; }
@@ -171,7 +182,7 @@ private:
     }
     [[noreturn]] void fail(const std::string& what) const {
         const Token& t = peek();
-        throw ParseError(t.line, t.column, what + ", found " + (t.kind == Token::Kind::string ? "\"" + t.text + "\"" : "'" + t.text + "'"));
+        throw ParseError(t.line, t.column, what + ", found " + (t.kind == Token::Kind::string ? "\"" + t.text + "\"" : "'" + t.text + "'"), t.begin);
     }
     const Token& expect(const std::string& lit) {
         if (!is(lit)) fail("expected '" + lit + "'");
@@ -212,12 +223,25 @@ private:
         } else if (is("ontology")) s.ontologies.push_back(ontology());
         else if (is("location")) s.locations.push_back(location());
         else if (is("service")) s.services.push_back(service());
-        else if (is("intent")) s.intents.push_back(intent());
-        else if (is("pathways")) pathways(s);
-        else if (is("property")) s.properties.push_back(property());
-        else if (is("equations")) equations(s);
-        else if (is("generate")) s.generates.push_back(generate());
-        else if (is("tbox")) tbox(s);
+        else if (is("intent")) {
+            const std::size_t b = peek().begin;
+            s.intents.push_back(intent());
+            note("intent", s.intents.back().name, b);
+        } else if (is("pathways")) pathways(s);
+        else if (is("property")) {
+            const std::size_t b = peek().begin;
+            s.properties.push_back(property());
+            note("property", s.properties.back().name, b);
+        } else if (is("equations")) equations(s);
+        else if (is("generate")) {
+            const std::size_t b = peek().begin;
+            s.generates.push_back(generate());
+            note("generate", s.generates.back().source, b);
+        } else if (is("tbox")) {
+            const std::size_t b = peek().begin;
+            tbox(s);
+            note("tbox", "tbox", b);
+        }
         else if (accept("concurrency")) {
             // concurrency : 'concurrency' ('polyadic' | 'interleaving') ';' ;
             if (accept("polyadic")) s.polyadic = true;
@@ -244,31 +268,38 @@ private:
 
     // ontology : 'ontology' STRING '{' concept* '}' ;
     OntologyDecl ontology() {
+        const std::size_t whole = peek().begin;
         expect("ontology");
         const std::size_t begin = peek().begin;
         OntologyDecl o;
         o.name = string();
+        ontology_ = o.name;
         expect("{");
         while (is("concept")) concept_();
         const Token& close = expect("}");
         o.text = src_.substr(begin, close.end - begin);
+        note("ontology", o.name, whole);
         return o;
     }
     // concept : 'concept' STRING '{' fieldDecl* '}' ;
     void concept_() {
+        const std::size_t b = peek().begin;
         expect("concept");
-        string();
+        concept_name_ = string();
         expect("{");
         while (peek().kind == Token::Kind::string) field_decl();
         expect("}");
+        note("concept", ontology_ + "/" + concept_name_, b);
     }
     // fieldDecl : STRING ':' 'LIST'? (nativeType | 'CONCEPT' STRING) ;
     void field_decl() {
-        string();
+        const std::size_t b = peek().begin;
+        const std::string n = string();
         expect(":");
         accept("LIST");
         if (accept("CONCEPT")) string();
         else native_type();
+        note("field", ontology_ + "/" + concept_name_ + "." + n, b);
     }
     // nativeType : 'STRING' | 'DOUBLE' | 'INTEGER' | 'BOOLEAN' | 'DATE' | 'YEAR' | 'MONTH' | 'DAY' | 'WEEK' ;
     onto::NativeType native_type() {
@@ -279,13 +310,22 @@ private:
 
     // location : 'location' ID ('{' variable* '}' | ';') ;
     Location location() {
+        const std::size_t b = peek().begin;
         expect("location");
         Location l;
         l.name = id();
-        if (accept(";")) return l;
+        if (accept(";")) {
+            note("location", l.name, b);
+            return l;
+        }
         expect("{");
-        while (is("var")) l.variables.push_back(variable());
+        while (is("var")) {
+            const std::size_t vb = peek().begin;
+            l.variables.push_back(variable());
+            note("variable", l.name + "." + l.variables.back().name, vb);
+        }
         expect("}");
+        note("location", l.name, b);
         return l;
     }
     // variable : 'var' ID ':' nativeType ('=' number)? ('in' interval)? 'exact'? ';' ;
@@ -339,6 +379,7 @@ private:
     // service : 'service' ID 'at' ID ('ontology' STRING)? '{' member* '}' ;
     // member  : local | record | function ;
     Service service() {
+        const std::size_t sb = peek().begin;
         expect("service");
         Service s;
         s.name = id();
@@ -347,26 +388,31 @@ private:
         if (accept("ontology")) s.ontology = string();
         expect("{");
         while (!is("}")) {
+            const std::size_t mb = peek().begin;
             if (accept("local")) {
                 // local : 'local' ID ':' nativeType ';' ;
                 std::string n = id();
                 expect(":");
                 s.locals.emplace_back(n, native_type());
                 expect(";");
+                note("local", s.name + "." + n, mb);
             } else if (accept("record")) {
                 // record : 'record' ID ':' STRING ';' ;
                 std::string n = id();
                 expect(":");
                 s.records.emplace_back(n, string());
                 expect(";");
+                note("record", s.name + "." + n, mb);
             } else if (is("function")) {
                 s.functions.push_back(function());
+                note("function", s.name + "." + s.functions.back().name, mb);
             } else {
                 fail("expected 'local', 'record', 'function' or '}'");
             }
         }
         s.close = peek().begin;
         expect("}");
+        note("service", s.name, sb);
         return s;
     }
 
@@ -652,7 +698,11 @@ private:
     void pathways(Specification& s) {
         expect("pathways");
         expect("{");
-        while (!is("}")) s.pathways.push_back(pathway());
+        while (!is("}")) {
+            const std::size_t b = peek().begin;
+            s.pathways.push_back(pathway());
+            note("pathway", s.pathways.back().to_string(), b);
+        }
         expect("}");
     }
     // pathway : 'require' endpoint '->' endpoint ';' | 'forbid' endpoint '->' endpoint ';' | 'disable' ID ';'
@@ -688,6 +738,7 @@ private:
         expect("{");
         do {
             Equation e;
+            const std::size_t b = peek().begin;
             e.line = peek().line;
             if (accept("mu")) e.least = true;
             else if (accept("nu")) e.least = false;
@@ -696,6 +747,7 @@ private:
             expect("=");
             e.body = hml();
             expect(";");
+            note("equation", e.name, b);
             s.equations.push_back(std::move(e));
         } while (!is("}"));
         expect("}");
@@ -1015,12 +1067,187 @@ private:
 
 Specification parse(const std::string& text) { return Parser(text).specification(); }
 
-Specification parse_file(const std::string& path) {
-    std::ifstream in(path);
-    if (!in) throw std::runtime_error("cannot read " + path);
+// ---------------------------------------------------------------- @inject
+
+namespace {
+namespace fs = std::filesystem;
+
+std::string canonical_path(const std::string& p) {
+    std::error_code ec;
+    const auto c = fs::weakly_canonical(fs::absolute(p, ec), ec);
+    return ec ? p : c.string();
+}
+
+std::optional<std::string> read_disk(const std::string& path) {
+    std::ifstream in(path, std::ios::binary);
+    if (!in) return std::nullopt;
     std::stringstream ss;
     ss << in.rdbuf();
-    return parse(ss.str());
+    return ss.str();
 }
+
+struct Expander {
+    FileReader read;
+    bool tolerant;
+    Source& out;
+    std::vector<std::string> stack;  // the files being expanded
+
+    /// Expand `text` (of `file`) at the end of out.text; `node` collects its injections.
+    void run(const std::string& text, const std::string& file, Injection& node) {
+        std::size_t seg = 0;  // start of the current run of this file's text
+        auto flush = [&](std::size_t upto) {
+            if (upto > seg) {
+                out.segments.push_back(SourceSegment{out.text.size(), out.text.size() + (upto - seg), file, seg});
+                out.text.append(text, seg, upto - seg);
+            }
+        };
+        int line = 1, col = 1;
+        auto step = [&](std::size_t& i) {
+            if (text[i] == '\n') {
+                ++line;
+                col = 1;
+            } else {
+                ++col;
+            }
+            ++i;
+        };
+        std::size_t i = 0;
+        while (i < text.size()) {
+            if (text.compare(i, 2, "//") == 0) {
+                while (i < text.size() && text[i] != '\n') step(i);
+                continue;
+            }
+            if (text.compare(i, 2, "/*") == 0) {
+                const auto e = text.find("*/", i + 2);
+                const std::size_t stop = e == std::string::npos ? text.size() : e + 2;
+                while (i < stop) step(i);
+                continue;
+            }
+            if (text[i] == '"') {
+                step(i);
+                while (i < text.size() && text[i] != '"') {
+                    if (text[i] == '\\' && i + 1 < text.size()) step(i);
+                    step(i);
+                }
+                if (i < text.size()) step(i);
+                continue;
+            }
+            if (text.compare(i, 7, "@inject") != 0) {
+                step(i);
+                continue;
+            }
+            // @inject "path" ;?
+            const std::size_t begin = i;
+            const int dl = line, dc = col;
+            std::size_t j = i + 7;
+            while (j < text.size() && (text[j] == ' ' || text[j] == '\t')) ++j;
+            if (j >= text.size() || text[j] != '"')
+                throw ParseError(dl, dc, "expected a path in double quotes after @inject", std::string::npos, file);
+            const auto close = text.find('"', j + 1);
+            if (close == std::string::npos || text.find('\n', j + 1) < close)
+                throw ParseError(dl, dc, "unterminated path after @inject", std::string::npos, file);
+            const std::string written = text.substr(j + 1, close - j - 1);
+            std::size_t end = close + 1;
+            {
+                std::size_t k = end;
+                while (k < text.size() && (text[k] == ' ' || text[k] == '\t')) ++k;
+                if (k < text.size() && text[k] == ';') end = k + 1;
+            }
+            const fs::path base = file.empty() ? fs::current_path() : fs::path(file).parent_path();
+            const std::string target = canonical_path(fs::path(written).is_absolute() ? written : (base / written).string());
+            Injection child;
+            child.file = target;
+            child.written = written;
+            child.from = file;
+            child.line = dl;
+            child.column = dc;
+            child.begin = begin;
+            child.end = end;
+            flush(begin);
+            // the directive itself becomes white space (one blank per character: offsets of what
+            // follows stay meaningful within the run), then the file's content
+            std::optional<std::string> content;
+            if (std::find(stack.begin(), stack.end(), target) != stack.end()) {
+                std::string cycle;
+                for (auto it = std::find(stack.begin(), stack.end(), target); it != stack.end(); ++it) cycle += fs::path(*it).filename().string() + " -> ";
+                child.error = "circular injection: " + cycle + fs::path(target).filename().string();
+            } else if (!(content = out.files.contains(target) ? std::optional(out.files.at(target)) : read(target))) {
+                child.error = "cannot read " + written + " (" + target + ")";
+            }
+            if (!child.error.empty() && !tolerant) throw ParseError(dl, dc, child.error, std::string::npos, file);
+            if (child.error.empty()) {
+                out.files.emplace(target, *content);
+                stack.push_back(target);
+                out.text += "\n";  // the injected text starts on a line of its own
+                out.segments.push_back(SourceSegment{out.text.size() - 1, out.text.size(), file, begin});
+                run(*content, target, child);
+                out.text += "\n";
+                out.segments.push_back(SourceSegment{out.text.size() - 1, out.text.size(), file, end});
+                stack.pop_back();
+            }
+            node.children.push_back(std::move(child));
+            while (i < end) step(i);
+            seg = end;
+        }
+        flush(text.size());
+    }
+};
+}  // namespace
+
+SourcePosition Source::at(std::size_t offset) const {
+    SourcePosition p;
+    const SourceSegment* s = nullptr;
+    for (const auto& x : segments)
+        if (x.begin <= offset && offset < x.end) s = &x;
+    if (!s && !segments.empty()) s = offset >= segments.back().end ? &segments.back() : &segments.front();
+    if (!s) return p;
+    p.file = s->file;
+    p.offset = s->file_offset + (offset >= s->begin ? std::min(offset, s->end) - s->begin : 0);
+    const auto it = files.find(s->file);
+    if (it == files.end()) return p;
+    const std::string& t = it->second;
+    for (std::size_t k = 0; k < p.offset && k < t.size(); ++k) {
+        if (t[k] == '\n') {
+            ++p.line;
+            p.column = 1;
+        } else {
+            ++p.column;
+        }
+    }
+    return p;
+}
+
+Source expand(const std::string& text, const std::string& path, const FileReader& read, bool tolerant) {
+    Source out;
+    const std::string file = path.empty() ? std::string() : canonical_path(path);
+    out.files.emplace(file, text);
+    out.root.file = file;
+    Expander x{read ? read : FileReader(read_disk), tolerant, out, {file}};
+    x.run(text, file, out.root);
+    return out;
+}
+
+Source expand_file(const std::string& path, const FileReader& read, bool tolerant) {
+    const std::string file = canonical_path(path);
+    const auto content = read ? read(file) : read_disk(file);
+    if (!content) throw std::runtime_error("cannot read " + path);
+    return expand(*content, file, read, tolerant);
+}
+
+Specification parse(const Source& source) {
+    try {
+        Specification s = Parser(source.text).specification();
+        s.source = std::make_shared<const Source>(source);
+        return s;
+    } catch (const ParseError& e) {
+        if (e.offset == std::string::npos || !e.file.empty()) throw;
+        const auto p = source.at(e.offset);
+        throw ParseError(p.line, p.column, e.message, p.offset, p.file);
+    }
+}
+
+Specification parse_file(const std::string& path) { return parse(expand_file(path)); }
+
+std::vector<std::string> keyword_list() { return {keywords.begin(), keywords.end()}; }
 
 }  // namespace spec
