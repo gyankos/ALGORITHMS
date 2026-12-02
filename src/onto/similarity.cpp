@@ -116,7 +116,7 @@ Numberbatch::Numberbatch(const std::string& path, std::string language, double m
 }
 
 void Numberbatch::line(const std::string& l) {
-    // columns = line.split(" "); the concept is /c/en/<columns[0]>
+    // columns = line.split(" ")
     std::vector<std::string> cols;
     std::size_t b = 0;
     for (;;) {
@@ -127,10 +127,20 @@ void Numberbatch::line(const std::string& l) {
     }
     while (!cols.empty() && cols.back().empty()) cols.pop_back();
     if (cols.empty()) return;
-    std::string word = cols[0];
-    const auto slash = word.find('/');
-    if (slash != std::string::npos) word = word.substr(0, slash);  // parts[3] of "/c/en/<word>"
-    if (!language_.empty() && language_ != "en") return;
+    std::string word = cols[0], lang = "en";
+    if (word.rfind("/c/", 0) == 0) {
+        // the multilingual file (numberbatch-19.08.txt.gz): /c/<language>/<word>[/<pos>...]
+        const auto l2 = word.find('/', 3);
+        if (l2 == std::string::npos) return;
+        lang = word.substr(3, l2 - 3);
+        const auto w2 = word.find('/', l2 + 1);
+        word = word.substr(l2 + 1, w2 == std::string::npos ? std::string::npos : w2 - l2 - 1);
+    } else {
+        // the English file (numberbatch-en-19.08.txt.gz), as the original reads it: /c/en/<word>
+        const auto slash = word.find('/');
+        if (slash != std::string::npos) word = word.substr(0, slash);
+    }
+    if (!language_.empty() && language_ != lang) return;
     for (auto& c : word)
         if (c == '_') c = ' ';
     std::vector<float> v;

@@ -3,6 +3,7 @@
 // GNU GPL v3 or later (see COPYING).
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 #include <fstream>
 #include <iostream>
 #include <set>
@@ -281,6 +282,23 @@ static void test_numberbatch() {
     CHECK(os.str() == slurp(data("numberbatch.expected")));  // ConceptNet5SingleConceptSimilarity, on the JDK
 }
 
+static void test_numberbatch_multilingual() {
+    // the multilingual format: /c/<language>/<word>
+    const std::string path = "numberbatch-multi-test.txt";
+    {
+        std::ofstream out(path);
+        out << "4 3\n/c/en/twitter_account 1 0 0\n/c/en/account 0.9 0.1 0\n/c/it/conto 0 1 0\n/c/en/user/n 0 0 1\n";
+    }
+    Numberbatch en(path, "en");
+    CHECK(en.size() == 3);
+    CHECK(en.vector("twitter account") != nullptr && en.vector("user") != nullptr && en.vector("conto") == nullptr);
+    Numberbatch all(path);
+    CHECK(all.size() == 4 && all.vector("conto") != nullptr);
+    CHECK(en.normalised_distance("Account", "Account") < 1e-12);
+    CHECK(en.normalised_distance("User", "Account") > 0.9);
+    std::remove(path.c_str());
+}
+
 static void test_matrix() {
     LabelledMatrix::Builder b;
     b.put("a", "x", 1);
@@ -472,6 +490,7 @@ int main() {
     test_against_java();
     test_corrected();
     test_numberbatch();
+    test_numberbatch_multilingual();
     test_matrix();
     test_discovery();
     test_refusal();

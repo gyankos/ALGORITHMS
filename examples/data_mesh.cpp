@@ -29,6 +29,7 @@
 // As in a data mesh, no two microservices share a container: no shared
 // memory, hence no race; they only exchange values by calls.
 #include <iostream>
+#include <memory>
 #include <set>
 
 #include "onto/services.hpp"
@@ -41,6 +42,9 @@ using mdf::Number;
 using mdf::Rational;
 using mdf::Var;
 namespace A = amb::arch;
+
+/// The embedding: bigram similarity, or ConceptNet Numberbatch if a file is given.
+static onto::Embedding* embedding = nullptr;
 
 struct Mesh {
     amb::nat stock, revenue, sum, count, rep_revenue, rep_rating, model;
@@ -167,8 +171,7 @@ static Mesh build(ServiceArchitecture& s, const std::set<std::string>& users) {
 }
 
 static void run(const std::string& user, const std::vector<Number>& inputs) {
-    DiceDistance e;
-    ServiceArchitecture s(e);
+    ServiceArchitecture s(*embedding);
     const Mesh m = build(s, {user});
     const A::Architecture arch = s.lower();
     const A::Compiled c = arch.compile();
@@ -191,9 +194,17 @@ static void run(const std::string& user, const std::vector<Number>& inputs) {
     for (const auto& f : finals) std::cout << "    final: " << f << "\n";
 }
 
-int main() {
-    DiceDistance e;
-    ServiceArchitecture s(e);
+int main(int argc, char** argv) {
+    // usage: data_mesh [numberbatch-19.08.txt.gz | numberbatch-en-19.08.txt.gz]
+    std::unique_ptr<onto::Embedding> owned;
+    if (argc > 1) {
+        std::cout << "loading " << argv[1] << " (English entries)...\n";
+        owned = std::make_unique<Numberbatch>(argv[1], "en");
+    } else {
+        owned = std::make_unique<DiceDistance>();
+    }
+    embedding = owned.get();
+    ServiceArchitecture s(*embedding);
     build(s, {"purchaser", "ceo", "data_scientist"});
     const A::Architecture arch = s.lower();  // static: alignments and probes resolved before deployment
 

@@ -5,8 +5,10 @@
 //  * `dice_bigram`: LowConfidenceRank.sim, the "Strike a Match" letter-pair
 //    similarity 2|P(a) ∩ P(b)| / (|P(a)| + |P(b)|) on lower-cased words.
 //  * `Numberbatch`: ConceptNet5SingleConceptSimilarity.  It loads ConceptNet
-//    Numberbatch word vectors (the original downloads numberbatch-en-19.08.txt.gz;
-//    here the file is given, plain or gzipped).  The distance of two names is 1
+//    Numberbatch word vectors, from the English file numberbatch-en-19.08.txt.gz
+//    (bare words, which the original downloads) or from the multilingual
+//    numberbatch-19.08.txt.gz (/c/<language>/<word> URIs, which the original
+//    does not read: give a language, e.g. "en", to keep one), plain or gzipped.  The distance of two names is 1
 //    minus the best cosine between the vectors of the vocabulary entries whose
 //    bigram similarity to each name is at least maxTheta (0.8).
 //  * `DiceDistance`: 1 - dice_bigram, an embedding that needs no data (used
@@ -58,9 +60,11 @@ double cosine(const Eigen::VectorXd& a, const Eigen::VectorXd& b);
 
 class Numberbatch : public Embedding {
 public:
-    /// Load a Numberbatch file (first line: header; then "word v1 … vn").
-    /// `language`: keep only that language ("" for all; the file of the
-    /// original is English-only, whose concepts are /c/en/<word>).
+    /// Load a Numberbatch file (first line: header; then "word v1 … vn", or
+    /// "/c/<language>/<word> v1 … vn" in the multilingual file).
+    /// `language`: keep only that language ("" for all; the English file's
+    /// words count as "en").  With several languages, a word present in more
+    /// than one keeps the vector of its last line.
     explicit Numberbatch(const std::string& path, std::string language = "", double max_theta = 0.8);
     double normalised_distance(const std::string& left, const std::string& right) override;
     std::size_t size() const noexcept { return vectors_.size(); }
