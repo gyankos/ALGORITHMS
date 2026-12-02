@@ -371,6 +371,9 @@ struct TBoxReport {
     std::vector<std::string> errors;
 };
 
+namespace place {
+struct Placement;
+}
 namespace gen {
 struct Synthesis;  // spec/generate.hpp
 }
@@ -389,6 +392,8 @@ struct Report {
     ConcurrencyReport concurrency;
     /// the code generated for the functions without a body (the specification then verified is its spec)
     std::shared_ptr<const gen::Synthesis> synthesis;
+    /// the activities placed in the services, when the rules name none (see spec/place.hpp)
+    std::shared_ptr<const place::Placement> placement;
     std::vector<GeneratedModel> generated;
     bool composed = false;   ///< the probes resolved and the pathways respected: deployable
     bool verified = false;   ///< every contract proven

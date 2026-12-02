@@ -42,6 +42,7 @@
 #include "spec/declare.hpp"
 #include "spec/tbox.hpp"
 #include "spec/generate.hpp"
+#include "spec/place.hpp"
 
 namespace spec {
 
@@ -1047,10 +1048,19 @@ std::pair<std::size_t, std::size_t> run_lengths(const Graph& g) {
 std::string Report::to_string() const {
     std::ostringstream o;
     o << "architecture " << architecture << "\n";
+    if (placement) o << "\n== placement of the activities (the hub ontology of the rules, aligned with the services)\n"
+                      << placement->to_string(placement->spec);
     if (synthesis) {
         o << "\n== generated code (While, from the requirements)\n";
         for (const auto& d : synthesis->decisions) o << "  " << d.to_string(synthesis->spec) << "\n";
         for (const auto& f : synthesis->failures) o << "  FAILED: " << f.to_string(synthesis->spec) << "\n";
+        // the locations created or completed from the requirements
+        for (const auto& l : synthesis->spec.locations)
+            if (std::any_of(synthesis->decisions.begin(), synthesis->decisions.end(), [&](const gen::Decision& d) {
+                    return (d.kind == gen::Decision::Kind::created_location || d.kind == gen::Decision::Kind::created_variable) && d.target &&
+                           d.target->name == l.name;
+                }))
+                o << "\n" << gen::print(l);
         std::set<std::size_t> shown;
         for (const auto& g : synthesis->generated)
             if (shown.insert(g.service).second) o << "\n" << gen::print(g.owner(synthesis->spec));
@@ -1147,6 +1157,45 @@ Report run_checked(const Specification& spec, const RunOptions& opt);
 }
 
 Report run(const Specification& spec, const RunOptions& opt) {
+    if (place::needs_placement(spec)) {
+        // the activities of the rules placed in the services: the placements in order, the first certified
+        auto pl = std::make_shared<place::Placement>(place::rank(spec));
+        Report first;
+        bool have_first = false;
+        if (pl->failures.empty()) {
+            for (const auto& a : pl->ranked) {
+                const Specification placed = place::apply(spec, pl->activities, a);
+                Report rep = run(placed, opt);
+                place::Attempt at;
+                at.assignment = a;
+                at.certified = rep.certified;
+                at.errors = rep.errors;
+                for (const auto& p : rep.properties)
+                    if (!p.holds) at.errors.push_back("property " + p.name + " fails");
+                for (const auto& p : rep.pathways)
+                    if (!p.holds) at.errors.push_back("pathway " + p.text + " fails");
+                pl->attempts.push_back(at);
+                if (rep.certified) {
+                    pl->chosen = pl->attempts.size() - 1;
+                    pl->spec = placed;
+                    rep.placement = pl;
+                    return rep;
+                }
+                if (!have_first) {
+                    first = std::move(rep);
+                    have_first = true;
+                }
+            }
+            pl->failures.push_back(place::Failure{place::Failure::Kind::none_certified, std::nullopt});
+        }
+        if (!have_first) first.architecture = spec.name;
+        for (const auto& f : pl->failures) first.errors.push_back("placement: " + f.to_string(pl->activities));
+        first.certified = false;
+        first.placement = pl;
+        // (the input, for printing the candidates)
+        if (pl->spec.services.empty()) pl->spec = spec;
+        return first;
+    }
     if (!gen::needs_synthesis(spec)) {
         // the conditions on calls and returns, read in their function's scope (old, new, results)
         Specification scoped = spec;

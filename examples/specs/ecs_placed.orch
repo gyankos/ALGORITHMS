@@ -1,0 +1,161 @@
+// Control test (S): the ECS shooter of ecs_shooter.orch, from the ontologies
+// and the services' names only.  The rules are those of ecs_declarative.orch,
+// written over the use cases' activities (verb_object: move_character,
+// fire_projectile, …) that name no service.  The placement aligns each
+// activity -- the hub ontology of the rules: its name and its data -- with
+// the services, and keeps the first placement whose generated code is
+// certified; tests/test_spec.cpp compares it with ecs_shooter.orch.
+architecture PlacedShooter;
+
+embedding bigram;
+tariff 0.001 per step;
+// Poly-DECLARE: steps of different threads that commute happen together
+concurrency polyadic;
+
+// the engine's structure (the UML class diagram), flat as well: Entity, Component, Property
+
+// ---------------------------------------------------------------- the structure: TBox axioms
+//
+// What Declare and HML cannot say: what the data is made of.  The fields of
+// the ontologies are the roles; the ontologies add implicit axioms (a field's
+// type, at most one value unless LIST).  Checked by finite model finding.
+ontology "Components" {
+  concept "Position" { "X": INTEGER "Y": INTEGER }
+  concept "Velocity" { "DX": INTEGER "DY": INTEGER }
+  concept "Health" { "HP": INTEGER }
+  concept "Faction" { "Team": INTEGER }
+  concept "Projectile" { "Damage": INTEGER }
+}
+// the engine's structure (the UML class diagram), flat as well: Entity, Component, Property
+ontology "Engine" {
+  concept "Entity" {
+    "Id": STRING
+    "Tag": LIST STRING
+    "Components": LIST CONCEPT "Component"
+    "Children": LIST CONCEPT "Entity"
+    "Properties": LIST CONCEPT "Property"
+  }
+  concept "Component" { "Id": STRING }
+  concept "Property" { "Key": STRING "Value": STRING }
+  concept "Sprite" { "Image": STRING }
+  concept "ShipMovement" { "Speed": INTEGER }
+}
+ontology "Gameplay" {
+  concept "Shot" { "Team": INTEGER }
+}
+
+tbox bound 6 {
+  // the engine (the SROIQ reading of the UML class diagram)
+  "Entity" sub exactly 1 "Id";                                          // Entity ⊑ (=1 hasId.xsd:string)
+  "Component" sub exactly 1 "Id" and exactly 1 inverse "Components" . "Entity";   // =1 hasComponent⁻.Entity
+  "Property" sub exactly 1 "Key" and exactly 1 "Value" and exactly 1 inverse "Properties" . "Entity";
+  functional inverse "Children";                                        // Func(hasChild⁻): at most one parent
+  functional inverse "Components";                                      // Func(hasComponent⁻)
+  functional inverse "Properties";                                      // Func(hasProperty⁻)
+  irreflexive "Children";                                               // Irr(hasChild)
+  disjointroles "Properties", "Children";                               // Dis(hasProperty, hasChild)
+  disjoint "Entity", "Component", "Property";
+  "Manages" then "Children" subrole "Manages";                          // manages ∘ hasChild ⊑ manages
+  key "Property" (inverse "Properties", "Key");                         // HasKey(Property, (hasProperty⁻), (hasKey))
+  key "Entity" ("Id");                                                  // identifiers identify
+  key "Component" ("Id");
+  // the shooter's components are components, of distinct kinds
+  "Position" sub "Component";
+  "Velocity" sub "Component";
+  "Health" sub "Component";
+  "Faction" sub "Component";
+  "Projectile" sub "Component";
+  "Sprite" sub "Component";
+  "ShipMovement" sub "Component";
+  disjoint "Position", "Velocity", "Health", "Faction", "Projectile", "Sprite", "ShipMovement";
+  // the game's entities, by their constituents (Fire Projectile spawns one of these)
+  "ProjectileEntity" equiv "Entity" and some "Components" . "Position" and some "Components" . "Velocity"
+                     and some "Components" . "Sprite" and some "Components" . "Projectile" and some "Components" . "Faction";
+  "Ship" equiv "Entity" and some "Components" . "ShipMovement" and some "Tag" . {"ship"};
+  entails "Ship" sub some "Components" . "Component";
+  entails "ProjectileEntity" sub atleast 5 "Components";
+  witness "ProjectileEntity";
+  witness "Ship";
+}
+
+// the component storage: one ambient, where the systems may race
+
+// ---------------------------------------------------------------- the data: its start and its invariants
+// (no location is declared: World and Screen, and their variables, come from these conditions)
+
+property initially : { World.player_x == 50 && World.enemy_x == 55 && World.enemy_hp == 30 && World.shots == 0
+                       && World.shot_x == 0 && World.shot_team == 0 && World.entities == 2
+                       && Screen.frames == 0 && Screen.drawn_x == 0 };
+property invariants : always { World.player_x in [0, 100] && World.enemy_x in [0, 100] && World.enemy_hp in [0, 30]
+                               && World.shots >= 0 && World.shot_x in [0, 100] && World.shot_team in [0, 2]
+                               && World.entities >= 2 && Screen.frames >= 0 && Screen.drawn_x in [0, 100] };
+
+// ---------------------------------------------------------------- the services: names only (where they run, what they speak)
+
+service Entities at World ontology "Components" { }
+service Movement at World ontology "Components" { }
+service Projectiles at World ontology "Components" { }
+service Damage at World ontology "Components" { }
+service Collision at World ontology "Components" { }
+service Render at Screen ontology "Components" { }
+service Game at Loop ontology "Gameplay" { }
+service EnemyAI at AI { }
+
+// ---------------------------------------------------------------- the users
+
+intent player : tick_game(1);
+intent enemy : attack_by_enemy();
+
+// ---------------------------------------------------------------- the use cases: who calls whom (inclusions), with which data
+
+// a tick of the game: Move Character, Fire Projectile, Resolve Projectile Hit, Render Frame
+property tick_moves : Response(call tick_game, call move_character where { move_character.dx == tick_game.input });
+property tick_fires : Response(call tick_game, call fire_projectile where { fire_projectile.team == 1 });
+property tick_resolves : Response(call tick_game, call resolve_hit);
+property tick_renders : Response(call tick_game, call render_frame where { render_frame.x == move_character.result });
+// the enemy fires with its own faction
+property enemy_fires : Response(call attack_by_enemy, call fire_projectile where { fire_projectile.team == 2 });
+// Fire Projectile <<include>> Spawn Entity
+property fire_spawns : Succession(call fire_projectile, call spawn_entity);
+// Resolve Projectile Hit <<include>> Apply Damage, only on a hit: a link, and a guard on the call.
+// On a call, old(x) is x as the caller saw it when it was called: the shot resolved is the one in
+// flight then -- the enemy may fire meanwhile (World.shot_team := 2), so a guard on the current
+// World.shot_team would be racy (check-then-act), and the property on it would fail
+property a_hit_damages : possibly <link resolve_hit -> apply_damage> tt;
+property damage_on_hits : always [call apply_damage]
+    { apply_damage.amount == 10 && old(World.shots) >= 1 && old(World.shot_team) == 1
+      && old(World.shot_x) - old(World.enemy_x) in [-10, 10] };
+
+// the order of a tick
+property move_then_fire : Precedence(call move_character, call fire_projectile where { fire_projectile.team == 1 });
+property fire_then_resolve : Precedence(call fire_projectile, call resolve_hit);
+property resolve_then_render : Precedence(call resolve_hit, call render_frame);
+
+// ---------------------------------------------------------------- what each function does (on its return; old(x): at its call)
+
+property spawn_counts : always [return spawn_entity]
+    { World.entities == old(World.entities) + 1 && spawn_entity.result == World.entities };
+property move_moves : always [return move_character]
+    { World.player_x == old(World.player_x) + move_character.dx && move_character.result == World.player_x };
+property fire_shoots : always [return fire_projectile]
+    { World.shots == old(World.shots) + 1 && World.shot_team == fire_projectile.team && World.shot_x == World.player_x
+      && fire_projectile.result == spawn_entity.result };
+property apply_damages : always [return apply_damage]
+    { World.enemy_hp == old(World.enemy_hp) - apply_damage.amount && apply_damage.result == World.enemy_hp };
+property resolve_reports : always [return resolve_hit] { resolve_hit.result == World.enemy_hp };
+property render_draws : always [return render_frame]
+    { Screen.frames == old(Screen.frames) + 1 && Screen.drawn_x == render_frame.x };
+property tick_result : always [return tick_game] { tick_game.result == resolve_hit.result };
+property attack_result : always [return attack_by_enemy] { attack_by_enemy.result >= 3 };
+
+// ---------------------------------------------------------------- the same checks as the hand-written game
+
+property two_entities : Exactly(call spawn_entity, 2);
+property frame_after_move : Succession(call move_character, call render_frame where { render_frame.x == World.player_x });
+property a_hit_is_possible : possibly { World.enemy_hp == 20 };
+property a_miss_is_possible : possibly ({ World.enemy_hp == 30 } and [-] ff);
+property no_deadlock : deadlockfree;
+pathways {
+  require Game -> Projectiles;
+  forbid EnemyAI -> Damage;
+}

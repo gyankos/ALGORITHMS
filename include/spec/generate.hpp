@@ -56,6 +56,7 @@ struct FunctionRef {
 struct Decision {
     enum class Kind {
         created_location,  ///< a location its requirements' variables need (`target`: one of them)
+        created_variable,  ///< a variable of a location (`target`), its initial value `expr`, its invariant `range`
         created_service,   ///< a service called in the requirements, not declared
         created_function,  ///< a function called in the requirements, not declared (API derived)
         caller,            ///< `in` calls `callee` (`requirement`: the link or the inclusion)
@@ -121,5 +122,6 @@ void scope_conditions(Specification& s);
 /// The concrete syntax of a function, of a service.
 std::string print(const FunctionDecl& f, int indent = 2);
 std::string print(const Service& s);
+std::string print(const Location& l);
 
 }  // namespace spec::gen

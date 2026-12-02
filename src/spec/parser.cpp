@@ -626,15 +626,18 @@ private:
         return e;
     }
 
-    // intent : 'intent' ID ':' ID '.' ID '(' (number (',' number)*)? ')' ';' ;
+    // intent : 'intent' ID ':' ID ('.' ID)? '(' (number (',' number)*)? ')' ';' ;
     Intent intent() {
         expect("intent");
         Intent i;
         i.name = id();
         expect(":");
-        i.service = id();
-        expect(".");
+        // S.f, or an activity f the placement puts in a service
         i.function = id();
+        if (accept(".")) {
+            i.service = i.function;
+            i.function = id();
+        }
         expect("(");
         if (!is(")")) {
             i.data.push_back(number());

@@ -1027,6 +1027,76 @@ requirements. The generated code is certified, and the users get the same answer
 hand-written game (20 or 30, and 3 or 4). `tests/test_spec.cpp` prints the generated services,
 puts them back in the source, and checks that the result parses, deploys and verifies as it is.
 
+**Locations from the rules.** A target `X.v`, where `X` is neither a service nor a user, is a
+variable of the location `X`. A location that is not declared is created, with its variables
+taken from the rules:
+
+* the initial value comes from a property that is a data condition (`{ X.v == k && … }`, which
+  holds at the start);
+* the invariant comes from a property `always { X.v in [a, b] && … }`.
+
+Both properties are then also verified.
+
+### Placement: activities aligned with the services
+
+The rules may name activities instead of functions. Examples are `call fire_projectile`,
+`fire_projectile.team`, `link resolve_hit -> apply_damage` and
+`intent player : tick_game(1)`. An endpoint that is not a declared service is such an
+activity. The placement (`include/spec/place.hpp`) chooses a service for each activity. The
+activity then becomes the function `S.<verb>`, where the verb is the first word of the
+activity's name (use cases are named verb_object). The rules are rewritten, and the generator
+builds the code.
+
+Each activity is a concept of the hub ontology. Its fields are the data its steps carry in the
+rules: its own data, and the location variables its conditions mention. A candidate service is
+scored by two costs:
+
+* the bigram alignment of the activity's words with the service's name;
+* the alignment of the activity's concept with the service's ontology (`onto::OntologyAlignment`,
+  min-cost max-flow), or 1 if the service has no ontology.
+
+The cost is the mean of the two. Candidates are filtered and ordered as follows:
+
+1. **Logic, first.** An activity whose return conditions mention a location's variables can be
+   placed only in a service at that location.
+2. **The threshold.** An activity with no candidate within `threshold` (default 1) stops the
+   placement.
+3. **The order, after Chondamrongkul & Sun.** Placements are tried in this order:
+   * fewest declared services left dead;
+   * then fewest activities sharing a service;
+   * then lowest cost.
+
+   The first placement whose generated code is certified is chosen.
+
+### Control test: the ECS shooter, derived
+
+`test_control` in `tests/test_spec.cpp` compares the hand-written `ecs_shooter.orch` (R) with
+two derived versions:
+
+* **(D)** `ecs_declarative.orch`: the TBox and the rules only, with no ontology, location or
+  service.
+* **(S)** `ecs_placed.orch`: the ontologies and the services' names, with the same rules over
+  activities.
+
+| | functions in R's service | call graph (Jaccard) | APIs | answers | TBox | steps |
+|---|---|---|---|---|---|---|
+| D | 8/8 | 1.00 | 8/8 | R's | consistent, entailments hold | ×1.21 |
+| S | 8/8 | 1.00 | 8/8 | R's | consistent, entailments hold | ×1.21 |
+
+The extra steps come from the generated code's ghosts and snapshots. D also reconstructs R's
+locations: the same variables, initial values and invariants.
+
+Two observations follow from the test:
+
+* **Names carry the alignment.** In S, `resolve_hit` does not align with `Collision` by name.
+  It is placed there by minimal refactoring, since otherwise `Collision` would be dead. The hub
+  concepts do not tell the World systems apart, because they share the flat "Components"
+  ontology.
+* **Certification does not check the architecture.** In the negative control, the activities
+  have opaque names. Only 3 of the 8 activities land in R's service, yet the code is still
+  certified: the generated code meets the rules wherever it is placed. Only the pathways
+  constrain the architecture.
+
 ## Small-step semantics of the While language (on COtt)
 
 `mdf::sos::WhileSemantics` is a COtt `small_step_semantics<Config, Step>`. It implements the

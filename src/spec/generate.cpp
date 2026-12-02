@@ -472,6 +472,20 @@ std::string print(const FunctionDecl& f, int indent) {
     return o.str();
 }
 
+std::string print(const Location& l) {
+    std::ostringstream o;
+    if (l.variables.empty()) return "location " + l.name + ";\n";
+    o << "location " << l.name << " {\n";
+    for (const auto& v : l.variables) {
+        o << "  var " << v.name << " : " << onto::to_string(v.type);
+        if (v.init) o << " = " << expr_text(number(*v.init));
+        if (v.range) o << " in " << interval_text(*v.range) << (v.exact ? " exact" : "");
+        o << ";\n";
+    }
+    o << "}\n";
+    return o.str();
+}
+
 std::string print(const Service& s) {
     std::ostringstream o;
     o << "service " << s.name << " at " << s.location << (s.ontology ? " ontology \"" + *s.ontology + "\"" : "") << " {\n";
@@ -484,12 +498,15 @@ std::string print(const Service& s) {
 
 std::string Decision::to_string(const Specification& s) const {
     if (kind == Kind::created_location) return "location " + (target ? target->name : "?") + " created for the variables of the requirements";
+    if (kind == Kind::created_variable)
+        return "variable " + target->to_string() + " created, = " + expr_text(*expr) + (range ? " in " + interval_text(*range) : std::string());
     if (kind == Kind::created_service) return "service " + in.owner(s).name + " created at " + in.owner(s).location;
     const auto& f = in.in(s);
     const std::string where = in.owner(s).name + "." + f.name;
     const std::string callee_ = callee ? callee->owner(s).name + "." + callee->in(s).name : "";
     switch (kind) {
         case Kind::created_location:
+        case Kind::created_variable:
         case Kind::created_service: return "";
         case Kind::created_function: return where + " created (its API derived from the requirements)";
         case Kind::caller: return where + " calls " + callee_ + (requirement ? "   (from " + requirement->to_string() + ")" : "");
@@ -557,6 +574,114 @@ Synthesis synthesise(const Specification& in) {
     for (const auto& w : s.pathways)
         if (w.kind == Pathway::Kind::require) r.walk(w.formula(), w.formula());
     for (const auto& i : s.intents) r.mention(i.service + "." + i.function);
+
+    // ------------------------------------------------ the locations and their variables: from the requirements
+    // X.v with X neither a service nor a user is a variable of the location X.  Its initial value comes
+    // from a property that is a data condition (it holds at the start: X.v == k); its invariant from a
+    // property `always { … }` (X.v in [a, b], X.v >= a, X.v <= b) -- both are then verified as well
+    {
+        std::set<std::string> not_locations;
+        for (const auto& sv : s.services) not_locations.insert(sv.name);
+        for (const auto& e : r.mentioned) not_locations.insert(endpoint_service(e));
+        for (const auto& i : s.intents) not_locations.insert(i.name);
+        std::vector<std::pair<std::string, std::string>> vars;  // (location, variable), in order of mention
+        auto note = [&](const std::string& l, const std::string& v) {
+            if (std::find(vars.begin(), vars.end(), std::make_pair(l, v)) == vars.end()) vars.emplace_back(l, v);
+        };
+        std::function<void(const Expr&)> ex = [&](const Expr& x) {
+            if (x.kind == Expr::Kind::target && x.target.path.size() == 2 && !not_locations.contains(x.target.path[0]))
+                note(x.target.path[0], x.target.path[1]);
+            for (const auto& k : x.kids) ex(k);
+        };
+        std::function<void(const Cond&)> cd = [&](const Cond& c) {
+            for (const auto& x : c.sides) ex(x);
+            for (const auto& k : c.kids) cd(k);
+        };
+        std::function<void(const Hml&)> hm = [&](const Hml& h) {
+            if (h.kind == Hml::Kind::data) cd(h.data);
+            for (const auto& a : h.args)
+                if (a.where) cd(*a.where);
+            for (const auto& k : h.kids) hm(k);
+        };
+        for (const auto& p : s.properties)
+            if (!p.deadlockfree) hm(p.formula);
+        for (const auto& e : s.equations) hm(e.body);
+        // the locations of the services, even without variables
+        for (const auto& sv : s.services)
+            if (std::none_of(s.locations.begin(), s.locations.end(), [&](const Location& l) { return l.name == sv.location; }) &&
+                std::none_of(vars.begin(), vars.end(), [&](const auto& x) { return x.first == sv.location; }))
+                vars.emplace_back(sv.location, "");
+        // the initial values and the invariants
+        std::map<std::string, Q> init;
+        std::map<std::string, Interval> range;
+        auto qualified_of = [](const Expr& x) -> std::optional<std::string> {
+            if (x.kind == Expr::Kind::target && x.target.path.size() == 2) return x.target.path[0] + "." + x.target.path[1];
+            return std::nullopt;
+        };
+        auto number_of = [](const Expr& x) -> std::optional<Q> {
+            if (x.kind == Expr::Kind::number) return x.value;
+            if (x.kind == Expr::Kind::neg && x.kids[0].kind == Expr::Kind::number) return -x.kids[0].value;
+            return std::nullopt;
+        };
+        auto conjuncts = [](const Cond& c) {
+            std::vector<const Cond*> out;
+            std::function<void(const Cond&)> go = [&](const Cond& x) {
+                if (x.kind == Cond::Kind::conjunction)
+                    for (const auto& k : x.kids) go(k);
+                else out.push_back(&x);
+            };
+            go(c);
+            return out;
+        };
+        auto meet = [&](const std::string& v, const Interval& i) { range[v] = range.contains(v) ? range[v].meet(i) : i; };
+        for (const auto& p : s.properties) {
+            if (p.deadlockfree) continue;
+            if (p.formula.kind == Hml::Kind::data)
+                for (const Cond* c : conjuncts(p.formula.data))
+                    if (c->kind == Cond::Kind::compare && c->op == "==")
+                        if (auto v = qualified_of(c->sides[0]))
+                            if (auto k = number_of(c->sides[1])) init.emplace(*v, *k);
+            if (p.formula.kind == Hml::Kind::always && p.formula.kids[0].kind == Hml::Kind::data)
+                for (const Cond* c : conjuncts(p.formula.kids[0].data)) {
+                    if (c->kind == Cond::Kind::member)
+                        if (auto v = qualified_of(c->sides[0])) meet(*v, c->range);
+                    if (c->kind == Cond::Kind::compare)
+                        if (auto v = qualified_of(c->sides[0]))
+                            if (auto k = number_of(c->sides[1])) {
+                                if (c->op == ">=") meet(*v, Interval::at_least(*k));
+                                if (c->op == "<=") meet(*v, Interval::at_most(*k));
+                            }
+                }
+        }
+        for (const auto& [l, v] : vars) {
+            auto it = std::find_if(s.locations.begin(), s.locations.end(), [&](const Location& x) { return x.name == l; });
+            if (it == s.locations.end()) {
+                s.locations.push_back(Location{l, {}});
+                it = s.locations.end() - 1;
+                Decision d;
+                d.kind = Decision::Kind::created_location;
+                d.target = name_(l);
+                out.decisions.push_back(d);
+            }
+            if (v.empty() || std::any_of(it->variables.begin(), it->variables.end(), [&](const Variable& x) { return x.name == v; })) continue;
+            Variable var_;
+            var_.name = v;
+            var_.type = onto::NativeType::INTEGER;
+            const std::string q = l + "." + v;
+            var_.init = init.contains(q) ? init.at(q) : Q();
+            if (range.contains(q)) {
+                var_.range = range.at(q);
+                var_.exact = true;
+            }
+            it->variables.push_back(var_);
+            Decision d;
+            d.kind = Decision::Kind::created_variable;
+            d.target = qualified(q);
+            d.expr = number(*var_.init);
+            d.range = var_.range;
+            out.decisions.push_back(d);
+        }
+    }
 
     auto find = [&](const std::string& e) -> std::optional<FunctionRef> {
         for (std::size_t i = 0; i < s.services.size(); ++i)

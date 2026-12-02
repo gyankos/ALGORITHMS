@@ -12,6 +12,7 @@
 #include "spec/tbox.hpp"
 #include "spec/polyhedra.hpp"
 #include "spec/generate.hpp"
+#include "spec/place.hpp"
 #include <functional>
 #include <set>
 
@@ -789,6 +790,143 @@ static void test_synthesis() {
     CHECK(!spec::run(spec::parse(replace(src, "{ Projectiles.fire.team == 2 }", "{ Projectiles.fire.team == 2 && Projectiles.fire.team == 3 }"))).errors.empty());
 }
 
+// item 5: the control test.  The hand-written ECS shooter (R, ecs_shooter.orch) against
+//   (D) ecs_declarative.orch: the TBox and the rules only -- no ontology, location or service;
+//   (S) ecs_placed.orch: the ontologies and the services' names, the rules over unplaced activities;
+// and a negative control: S with opaque activity names (nothing for the alignment to go by).
+struct Comparison {
+    double placement = 0;          // R's functions found in the same service
+    double calls = 0;              // Jaccard of the call graphs (caller function -> callee function)
+    double api = 0;                // R's functions with as many parameters and a result iff R's has one
+    bool answers = false;          // the users' answers are R's
+    bool tbox = false;             // consistent, the entailments hold
+    double steps = 0;              // the players' worst measured run, over R's
+    std::string to_string() const {
+        char b[200];
+        std::snprintf(b, sizeof b, "placement %.2f, call graph %.2f, APIs %.2f, answers %s, TBox %s, steps x%.2f", placement, calls, api,
+                      answers ? "same" : "differ", tbox ? "ok" : "NOT ok", steps);
+        return b;
+    }
+};
+static std::set<std::string> call_graph(const spec::Report& r) {
+    std::set<std::string> out;
+    for (const auto& a : r.alignments) {
+        const auto colon = a.find(": ");
+        if (colon == std::string::npos) continue;
+        std::string rest = a.substr(colon + 2);
+        std::size_t at = 0;
+        while (at < rest.size()) {
+            auto comma = rest.find(", ", at);
+            if (comma == std::string::npos) comma = rest.size();
+            std::string e = rest.substr(at, comma - at);
+            e.erase(std::remove(e.begin(), e.end(), ' '), e.end());
+            out.insert(e);
+            at = comma + 2;
+        }
+    }
+    return out;
+}
+static Comparison compare_with(const spec::Report& R, const spec::Specification& RS, const spec::Report& X, const spec::Specification& XS) {
+    Comparison c;
+    auto functions = [](const spec::Specification& s) {
+        std::map<std::string, const spec::FunctionDecl*> out;
+        for (const auto& sv : s.services)
+            for (const auto& f : sv.functions) out[sv.name + "." + f.name] = &f;
+        return out;
+    };
+    const auto fr = functions(RS), fx = functions(XS);
+    std::size_t same = 0, api = 0;
+    for (const auto& [n, f] : fr)
+        if (fx.contains(n)) {
+            ++same;
+            const auto* g = fx.at(n);
+            if (g->params.size() == f->params.size() && g->result_type.has_value() == f->result_type.has_value()) ++api;
+        }
+    c.placement = fr.empty() ? 0 : double(same) / double(fr.size());
+    c.api = fr.empty() ? 0 : double(api) / double(fr.size());
+    const auto gr = call_graph(R), gx = call_graph(X);
+    std::size_t both = 0;
+    for (const auto& e : gr) both += gx.contains(e);
+    c.calls = gr.empty() && gx.empty() ? 1 : double(both) / double(gr.size() + gx.size() - both);
+    c.answers = R.intents.size() == X.intents.size();
+    for (std::size_t i = 0; c.answers && i < R.intents.size(); ++i) c.answers = R.intents[i].outputs == X.intents[i].outputs;
+    c.tbox = X.tbox.present && X.tbox.consistent && std::all_of(X.tbox.entailments.begin(), X.tbox.entailments.end(), [](const auto& e) { return e.second; });
+    std::size_t rs = 0, xs = 0;
+    for (const auto& i : R.intents) rs = std::max(rs, i.measured_max);
+    for (const auto& i : X.intents) xs = std::max(xs, i.measured_max);
+    c.steps = rs ? double(xs) / double(rs) : 0;
+    return c;
+}
+static void test_control() {
+    const spec::Specification RS = spec::parse(read("ecs_shooter.orch"));
+    const auto R = spec::run(RS);
+    CHECK(R.certified);
+    // (D): everything derived from the rules
+    const auto D = spec::run(spec::parse(read("ecs_declarative.orch")));
+    if (!D.certified) std::cerr << D.to_string();
+    CHECK(D.certified && D.synthesis && !D.placement);
+    if (D.synthesis) {
+        const auto cd = compare_with(R, RS, D, D.synthesis->spec);
+        std::cout << "  control (D) declarative:  " << cd.to_string() << "\n";
+        CHECK(cd.placement == 1 && cd.api == 1 && cd.calls >= 0.8 && cd.answers && cd.tbox);
+        // the locations, from the rules' conditions: R's variables, initial values and invariants
+        const auto& L = D.synthesis->spec.locations;
+        const auto w = std::find_if(L.begin(), L.end(), [](const spec::Location& l) { return l.name == "World"; });
+        CHECK(w != L.end() && w->variables.size() == 7);
+        for (const auto& rl : RS.locations)
+            for (const auto& rv : rl.variables)
+                for (const auto& dl : L)
+                    if (dl.name == rl.name)
+                        for (const auto& dv : dl.variables)
+                            if (dv.name == rv.name) CHECK(dv.init == rv.init && dv.range.has_value() == rv.range.has_value());
+    }
+    // (S): the activities placed by alignment, then the code generated
+    const std::string placed_src = read("ecs_placed.orch");
+    const spec::Specification SS = spec::parse(placed_src);
+    CHECK(spec::place::needs_placement(SS) && !spec::place::needs_placement(RS) && !spec::place::needs_placement(spec::parse(read("ecs_declarative.orch"))));
+    const auto S = spec::run(SS);
+    if (!S.certified) std::cerr << S.to_string();
+    CHECK(S.certified && S.placement && S.placement->ok() && S.synthesis);
+    if (S.placement && S.synthesis) {
+        const auto cs = compare_with(R, RS, S, S.synthesis->spec);
+        std::cout << "  control (S) placed:       " << cs.to_string() << "\n";
+        CHECK(cs.placement == 1 && cs.api == 1 && cs.calls >= 0.8 && cs.answers && cs.tbox);
+        // the location filters: render_frame can only be at Screen, the World activities only at World
+        const auto& P = *S.placement;
+        for (std::size_t i = 0; i < P.activities.size(); ++i)
+            if (P.activities[i].name == "render_frame") CHECK(P.candidates[i].size() == 1);
+        // resolve_hit does not align by name with Collision: minimal refactoring (no dead service) places it
+        for (std::size_t i = 0; i < P.activities.size(); ++i)
+            if (P.activities[i].name == "resolve_hit") CHECK(P.candidates[i].front().service != P.ranked.front().service[i]);
+    }
+    // negative control: opaque activity names -- the alignment has nothing to go by, and the placement,
+    // although its code may still satisfy the rules, is not R's
+    std::string opaque = placed_src;
+    const std::vector<std::string> acts = {"tick_game", "attack_by_enemy", "move_character", "fire_projectile", "spawn_entity", "resolve_hit", "apply_damage", "render_frame"};
+    for (std::size_t i = 0; i < acts.size(); ++i) {
+        std::size_t at;
+        while ((at = opaque.find(acts[i])) != std::string::npos) opaque.replace(at, acts[i].size(), "step" + std::string(1, char('q' + i)) + "x");
+    }
+    const auto N = spec::run(spec::parse(opaque));
+    CHECK(N.placement);
+    if (N.placement) {
+        // (the names differ from R's by construction: the services the activities went to are compared)
+        const std::vector<std::string> expected = {"Game", "EnemyAI", "Movement", "Projectiles", "Entities", "Collision", "Damage", "Render"};
+        const auto& P = *N.placement;
+        std::size_t right = 0;
+        if (P.chosen)
+            for (std::size_t i = 0; i < P.activities.size(); ++i) {
+                const std::size_t k = std::stoul(std::to_string(P.activities[i].name[4] - 'q'));
+                const auto& sv = P.spec.services[P.attempts[*P.chosen].assignment.service[i]].name;
+                right += sv == expected.at(k);
+            }
+        const double acc = double(right) / double(expected.size());
+        std::cout << "  control (N) opaque names: " << right << " of 8 activities in R's service"
+                  << (N.certified ? ", certified" : ", not certified") << " after " << P.attempts.size() << " placement(s)\n";
+        CHECK(acc < 0.9 || !N.certified);
+    }
+}
+
 int main() {
     test_parser();
     test_certified();
@@ -805,6 +943,7 @@ int main() {
     test_correlations();
     test_polyadic();
     test_synthesis();
+    test_control();
     if (failures) {
         std::cerr << failures << " failure(s)\n";
         return 1;

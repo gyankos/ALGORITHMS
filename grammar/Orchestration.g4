@@ -99,7 +99,7 @@ factor     : '-' factor | NUMBER | ID '(' arguments? ')' | target | '(' expressi
 // ---------------------------------------------------------------- users' intents
 
 // a user (a client: an ambient of its own) asking service.function on its data, waiting for the output
-intent : 'intent' ID ':' ID '.' ID '(' ( number ( ',' number )* )? ')' ';' ;
+intent : 'intent' ID ':' ID ( '.' ID )? '(' ( number ( ',' number )* )? ')' ';' ;   // S.f, or an activity to place
 
 // ---------------------------------------------------------------- desired pathways (after Chondamrongkul & Sun, SCP 2023)
 
