@@ -40,7 +40,7 @@ const std::set<std::string> keywords = {
     "service", "at", "local", "record", "function", "requires", "ensures", "result", "bounds", "skip", "if",
     "else", "while", "atomic", "return", "call", "probe", "true", "false", "intent", "pathways", "require",
     "forbid", "disable", "leadsto", "property", "deadlockfree", "always", "possibly", "eventually", "tt", "ff",
-    "or", "and", "event", "action"};
+    "or", "and", "event", "action", "link"};
 
 std::vector<Token> lex(const std::string& src) {
     std::vector<Token> out;
@@ -617,47 +617,40 @@ private:
         while (!is("}")) s.pathways.push_back(pathway());
         expect("}");
     }
-    // pathway : 'require' ID '->' ID ';' | 'forbid' ID '->' ID ';' | 'disable' ID ';' | 'leadsto' ID '.' ID '->' ID '.' ID ';' ;
+    // pathway : 'require' endpoint '->' endpoint ';' | 'forbid' endpoint '->' endpoint ';' | 'disable' ID ';'
+    //         | 'leadsto' endpoint '->' endpoint ';' ;
     Pathway pathway() {
         Pathway w;
-        if (accept("require") || (is("forbid") && (w.kind = Pathway::Kind::forbid, accept("forbid")))) {
-            w.from = id();
-            expect("->");
-            w.to = id();
-        } else if (accept("disable")) {
+        if (accept("disable")) {
             w.kind = Pathway::Kind::disable;
             w.to = id();
-        } else if (accept("leadsto")) {
-            w.kind = Pathway::Kind::leadsto;
-            w.from = id();
-            expect(".");
-            w.from_function = id();
-            expect("->");
-            w.to = id();
-            expect(".");
-            w.to_function = id();
         } else {
-            fail("expected 'require', 'forbid', 'disable', 'leadsto' or '}'");
+            if (accept("require")) w.kind = Pathway::Kind::require;
+            else if (accept("forbid")) w.kind = Pathway::Kind::forbid;
+            else if (accept("leadsto")) w.kind = Pathway::Kind::leadsto;
+            else fail("expected 'require', 'forbid', 'disable', 'leadsto' or '}'");
+            w.from = endpoint();
+            expect("->");
+            w.to = endpoint();
         }
         expect(";");
         return w;
     }
+    // endpoint : ID ('.' ID)? ;
+    std::string endpoint() {
+        std::string e = id();
+        if (accept(".")) e += "." + id();
+        return e;
+    }
 
-    // property : 'property' ID ':' ('deadlockfree' | ('always' | 'possibly' | 'eventually') hml) ';' ;
+    // property : 'property' ID ':' ('deadlockfree' | hml) ';' ;
     Property property() {
         expect("property");
         Property p;
         p.name = id();
         expect(":");
-        if (accept("deadlockfree")) {
-            p.kind = Property::Kind::deadlockfree;
-        } else {
-            if (accept("always")) p.kind = Property::Kind::always;
-            else if (accept("possibly")) p.kind = Property::Kind::possibly;
-            else if (accept("eventually")) p.kind = Property::Kind::eventually;
-            else fail("expected 'deadlockfree', 'always', 'possibly' or 'eventually'");
-            p.formula = hml();
-        }
+        if (accept("deadlockfree")) p.deadlockfree = true;
+        else p.formula = hml();
         expect(";");
         return p;
     }
@@ -677,9 +670,13 @@ private:
         while (accept("and")) d.kids.push_back(hml_atom());
         return d;
     }
-    // hmlAtom : 'tt' | 'ff' | '<' actions '>' hmlAtom | '<->' hmlAtom | '[' actions ']' hmlAtom | '(' hml ')' ;
+    // hmlAtom : 'tt' | 'ff' | '<' actions '>' hmlAtom | '<->' hmlAtom | '[' actions ']' hmlAtom
+    //         | ('always' | 'possibly' | 'eventually') hmlAtom | '(' hml ')' ;
     Hml hml_atom() {
         if (accept("tt")) return Hml{Hml::Kind::tt, false, {}, {}};
+        if (accept("always")) return Hml{Hml::Kind::always, false, {}, {hml_atom()}};
+        if (accept("possibly")) return Hml{Hml::Kind::possibly, false, {}, {hml_atom()}};
+        if (accept("eventually")) return Hml{Hml::Kind::eventually, false, {}, {hml_atom()}};
         if (accept("<->")) return Hml{Hml::Kind::diamond, true, {}, {hml_atom()}};
         if (accept("ff")) return Hml{Hml::Kind::ff, false, {}, {}};
         if (accept("(")) {
@@ -709,7 +706,7 @@ private:
         h.kids.push_back(hml_atom());
         return h;
     }
-    // actionSpec : 'event' STRING | 'call' ID '.' ID | 'return' ID '.' ID | 'action' STRING ;
+    // actionSpec : 'event' STRING | 'call' endpoint | 'return' endpoint | 'link' endpoint '->' endpoint | 'action' STRING ;
     ActionSpec action_spec() {
         ActionSpec a;
         if (accept("event")) {
@@ -718,13 +715,19 @@ private:
         } else if (accept("action")) {
             a.kind = ActionSpec::Kind::action;
             a.text = string();
-        } else if (accept("call") || (is("return") && (a.kind = ActionSpec::Kind::ret, accept("return")))) {
-            if (a.kind != ActionSpec::Kind::ret) a.kind = ActionSpec::Kind::call;
-            a.text = id();
-            expect(".");
-            a.text += "." + id();
+        } else if (accept("call")) {
+            a.kind = ActionSpec::Kind::call;
+            a.text = endpoint();
+        } else if (accept("return")) {
+            a.kind = ActionSpec::Kind::ret;
+            a.text = endpoint();
+        } else if (accept("link")) {
+            a.kind = ActionSpec::Kind::link;
+            a.text = endpoint();
+            expect("->");
+            a.to = endpoint();
         } else {
-            fail("expected 'event', 'call', 'return' or 'action'");
+            fail("expected 'event', 'call', 'return', 'link' or 'action'");
         }
         return a;
     }

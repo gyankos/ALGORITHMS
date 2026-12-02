@@ -756,6 +756,15 @@ struct Compiler {
         return cont;
     }
 
+    /// The event observed with a call across components, in the same transition
+    /// (a strong prefix): "link:<caller>-><callee>", the caller "C.f" (or the
+    /// client's name), the callee "D.g".  Pathways are HML formulas on it.
+    static std::string link(const Ctx& c, const std::string& callee) {
+        std::string from = c.fn ? c.comp + "." + c.fn->name : c.location;
+        if (!c.fn && from.rfind("client_", 0) == 0) from = from.substr(7);
+        return "link:" + from + "->" + callee;
+    }
+
     P compile_call(const Stm& s, P cont, const Ctx& c) {
         const Component& d = arch.component(s.component);
         const Function& g = arch.function(s.component, s.function);
@@ -781,7 +790,7 @@ struct Compiler {
                 into.push_back(tmp);
                 if (s.result) after = pre(amb::assign(*s.result, mdf::Var(tmp)), after);
             }
-            core = pre(send("call:" + callee, s.args), pre(recv("ret:" + callee, into), after));
+            core = strong(event(link(c, callee)), pre(send("call:" + callee, s.args), pre(recv("ret:" + callee, into), after)));
         } else {
             // another location: RPC by a messenger ambient
             const std::string k = std::to_string(++counter);
@@ -801,9 +810,9 @@ struct Compiler {
                 if (s.result) back = pre(amb::assign(*s.result, mdf::Var(r)), back);
             }
             const P reply = ambient(rt, amb::seq({amb::out(d.location), amb::in(c.location), recv(go)}, back));
-            const P request = ambient(rq, amb::seq({amb::out(c.location), amb::in(d.location), send("call:" + callee, payload),
-                                               recv("ret:" + callee, into)},
-                                              reply));
+            const P request = ambient(rq, amb::seq({amb::out(c.location), amb::in(d.location)},
+                                                   strong(event(link(c, callee)),
+                                                          pre(send("call:" + callee, payload), pre(recv("ret:" + callee, into), reply)))));
             core = amb::seq(fill, request);
             openers[d.location].push_back(pre(amb::open(rq), constant("Open:" + d.location)));
             openers[c.location].push_back(pre(amb::open(rt), pre(send(go), constant("Open:" + c.location))));

@@ -63,3 +63,4 @@ property no_deadlock : deadlockfree;
 property alice_served : eventually <event "alice.done"> tt;
 property bob_served : eventually <event "bob.done"> tt;
 property takes : possibly <call Warehouse.take> tt;
+property only_the_till : always [link alice -> Warehouse, link bob -> Warehouse] ff;   // users never reach the warehouse directly

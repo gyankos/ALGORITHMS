@@ -136,39 +136,52 @@ struct Intent {
     std::vector<Rational> data;
 };
 
-struct Pathway {
-    enum class Kind { require, forbid, disable, leadsto };
-    Kind kind = Kind::require;
-    std::string from, to;                  ///< services (disable: `to`)
-    std::string from_function, to_function;  ///< leadsto
-    std::string to_string() const;
-};
-
 // ---------------------------------------------------------------- properties
 
+/// A set of actions of the LTS.  Every call across components is observed in
+/// the transition of its request, with the event "@link:<caller>-><callee>"
+/// (the caller "S.f", or the user's name; the callee "T.g").
 struct ActionSpec {
-    enum class Kind { event, call, ret, action };
+    enum class Kind { event, call, ret, link, action };
     Kind kind = Kind::action;
-    std::string text;  ///< event, action: the text; call, ret: "S.f"
+    std::string text;  ///< event, action: the text; call, ret: "S" or "S.f"; link: the caller ("S", "S.f" or a user)
+    std::string to;    ///< link: the callee ("S" or "S.f")
     bool matches(const std::string& label) const;
     std::string to_string() const;
 };
 
+/// Hennessy-Milner logic, with the three modalities of the paths (HML with
+/// recursion: always φ = νX. φ ∧ [-]X, possibly φ = μX. φ ∨ <->X,
+/// eventually φ = μX. φ ∨ (<->tt ∧ [-]X)), so that the LTLf requirements of
+/// the pathways are formulas of the logic.
 struct Hml {
-    enum class Kind { tt, ff, diamond, box, conjunction, disjunction };
+    enum class Kind { tt, ff, diamond, box, conjunction, disjunction, always, possibly, eventually };
     Kind kind = Kind::tt;
     bool any = false;                 ///< diamond, box: '-' (every action)
     std::vector<ActionSpec> actions;  ///< diamond, box
-    std::vector<Hml> kids;            ///< diamond, box (1); conjunction, disjunction (≥ 2)
+    std::vector<Hml> kids;            ///< diamond, box, always, possibly, eventually (1); conjunction, disjunction (≥ 2)
     std::string to_string() const;
 };
 
 struct Property {
-    enum class Kind { deadlockfree, always, possibly, eventually };
     std::string name;
-    Kind kind = Kind::deadlockfree;
-    Hml formula;
+    bool deadlockfree = false;
+    Hml formula;  ///< unless deadlockfree
     std::string to_string() const;
+};
+
+/// A desired pathway (after Chondamrongkul & Sun, SCP 2023, there in LTLf),
+/// as an HML formula on the runs of the intents:
+///   require A -> B    eventually <link A -> B> tt        (every run uses the connection)
+///   forbid A -> B     always [link A -> B] ff            (no run does; also pruned before deployment)
+///   disable C         always [call C] ff                 (no run calls C; also pruned)
+///   leadsto S.f -> T.g  always [call S.f] eventually <call T.g> tt
+struct Pathway {
+    enum class Kind { require, forbid, disable, leadsto };
+    Kind kind = Kind::require;
+    std::string from, to;  ///< services, or "S.f" (disable: `to`)
+    std::string to_string() const;
+    Hml formula() const;
 };
 
 struct Specification {
@@ -208,7 +221,7 @@ struct PropertyResult {
 };
 
 struct PathwayResult {
-    std::string text;
+    std::string text, formula;
     bool holds = false;
     std::string detail;
 };

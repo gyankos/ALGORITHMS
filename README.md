@@ -563,11 +563,26 @@ specification declares the following:
 | `x := call S.f(e, …);` / `x := probe "name"(arg = e, …);` | a direct call / a call-like probe |
 | `intent u : S.f(7, 2);` | a user asks `S.f` on its own data and waits for the answer |
 | `pathways { require A -> B; forbid A -> B; disable C; leadsto S.f -> T.g; }` | the desired pathways |
-| `property p : deadlockfree;` or `always` / `possibly` / `eventually` with an HML formula | a property of the runs |
+| `property p : deadlockfree;` or `property p : φ;`, φ an HML formula | a property of the runs |
 
 HML formulas are built from `tt`, `ff`, `<acts> φ`, `<-> φ`, `[acts] φ`, `and` and `or`.
-An action set is `-` (any action) or a list of `event "u.done"`, `call S.f`,
-`return S.f` and `action "text"`.
+They also have the three path modalities of HML with recursion:
+
+* `always φ`, which is νX. φ ∧ [-]X;
+* `possibly φ`, which is μX. φ ∨ <->X;
+* `eventually φ`, which is μX. φ ∨ (<->tt ∧ [-]X).
+
+These modalities nest, for example `always [call S.f] eventually <call T.g> tt`. An action
+set is `-` (any action) or a list of the following:
+
+* `event "u.done"`;
+* `call S` or `call S.f`;
+* `return S` or `return S.f`;
+* `link A -> B`, a call from a caller (a service, a function or a user) to a callee;
+* `action "text"`.
+
+Every call across components is observed in the transition of its request, with the event
+`@link:<caller>-><callee>`. It is a strong prefix, so it costs no step.
 
 **Parser.** `tests/spec/check_grammar.sh` checks the grammar with the ANTLR 4.9.2 tool and
 its Java runtime: it parses every example and rejects a bad one. The library parses with a
@@ -583,15 +598,22 @@ single token.
 * *Intents.* Each intent is a client: an ambient of its own, with its own data, that
   invokes the function once. All the intents run together. Their LTS simulates every
   interleaving (it does not execute them), and the properties are checked on it.
-* *Pathways* follow Chondamrongkul & Sun, SCP 2023.
-  * `forbid A -> B` and `disable C` prune connections before deployment. Discovery does not
-    choose a pruned connection, and a direct call over one refuses the composition.
-  * `require A -> B` asks that the deployed call graph use the connection, starting from the
-    intents' entry points.
-  * `leadsto S.f -> T.g` asks that, in every run, each call of `S.f` is eventually followed
-    by a call of `T.g`.
-* *Properties.* `always φ` is AG φ, `possibly φ` is EF φ, and `eventually φ` is AF φ. A
-  failing property comes with a counterexample trace.
+* *Pathways* follow Chondamrongkul & Sun, SCP 2023, whose requirements are in LTLf. Here
+  each pathway is an HML formula, checked on the runs of the intents like any property:
+
+  | Pathway | Formula |
+  |---|---|
+  | `require A -> B` | `eventually <link A -> B> tt` |
+  | `forbid A -> B` | `always [link A -> B] ff` |
+  | `disable C` | `always [call C] ff` |
+  | `leadsto S -> T` | `always [call S] eventually <call T> tt` |
+
+  `forbid` and `disable` also prune connections before deployment. Discovery does not choose
+  a pruned connection, and a direct call over one refuses the composition. An endpoint is
+  a service, a function `S.f` or, as a caller, a user.
+* *Properties.* A failing property or pathway comes with a counterexample, built by
+  following the formula. For example, for `leadsto`, the run up to the call, then a run
+  that ends without the other call.
 * *Correctness.* The program is correct when all of these hold:
   * the probes resolve and nothing pruned is used;
   * every contract is proven;

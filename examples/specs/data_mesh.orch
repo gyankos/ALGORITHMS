@@ -167,3 +167,5 @@ property no_deadlock : deadlockfree;
 property served : eventually <event "purchaser.done"> tt;
 property ceo_served : eventually <event "ceo.done"> tt;
 property never_aborts : always [action "abort:"] ff;
+// the pathways are HML formulas too: a review reaching the network feeds the model
+property reviews_feed_model : always [link Gateway -> Social] eventually <link Social -> Learning> tt;

@@ -94,17 +94,26 @@ intent : 'intent' ID ':' ID '.' ID '(' ( number ( ',' number )* )? ')' ';' ;
 
 // ---------------------------------------------------------------- desired pathways (after Chondamrongkul & Sun, SCP 2023)
 
+// Each pathway is a formula of the logic below (the paper's LTLf requirements,
+// in HML with the path modalities):
+//   require A -> B      eventually <link A -> B> tt
+//   forbid A -> B       always [link A -> B] ff        (and the connection is pruned before deployment)
+//   disable C           always [call C] ff             (and every connection to C is pruned)
+//   leadsto S -> T      always [call S] eventually <call T> tt
 pathways : 'pathways' '{' pathway* '}' ;
 pathway
-    : 'require' ID '->' ID ';'                    // the connection must be used by the intents
-    | 'forbid' ID '->' ID ';'                     // the connection is pruned
-    | 'disable' ID ';'                            // the service is pruned (no connection to it)
-    | 'leadsto' ID '.' ID '->' ID '.' ID ';'      // every call of the first is followed by a call of the second
+    : 'require' endpoint '->' endpoint ';'
+    | 'forbid' endpoint '->' endpoint ';'
+    | 'disable' ID ';'
+    | 'leadsto' endpoint '->' endpoint ';'
     ;
+endpoint : ID ( '.' ID )? ;     // a service, a function S.f, or (as a caller) a user
 
 // ---------------------------------------------------------------- properties (Hennessy-Milner logic on the runs of the intents)
 
-property : 'property' ID ':' ( 'deadlockfree' | ( 'always' | 'possibly' | 'eventually' ) hml ) ';' ;
+// HML, with the modalities of the paths (HML with recursion):
+//   always φ = νX. φ ∧ [-]X,  possibly φ = μX. φ ∨ <->X,  eventually φ = μX. φ ∨ (<->tt ∧ [-]X)
+property : 'property' ID ':' ( 'deadlockfree' | hml ) ';' ;
 hml      : hmlAnd ( 'or' hmlAnd )* ;
 hmlAnd   : hmlAtom ( 'and' hmlAtom )* ;
 hmlAtom
@@ -112,14 +121,16 @@ hmlAtom
     | '<' actions '>' hmlAtom
     | '<->' hmlAtom               // <-> as one token: the lexer reads "<->" so, not as '<' '->'
     | '[' actions ']' hmlAtom
+    | ( 'always' | 'possibly' | 'eventually' ) hmlAtom
     | '(' hml ')'
     ;
 actions : '-' | actionSpec ( ',' actionSpec )* ;
 actionSpec
-    : 'event' STRING          // an event, e.g. "purchaser.done", "abort:…"
-    | 'call' ID '.' ID        // the call of a function
-    | 'return' ID '.' ID      // its answer
-    | 'action' STRING         // any action whose label contains the text
+    : 'event' STRING                    // an event, e.g. "purchaser.done", "abort:…"
+    | 'call' endpoint                   // the call of a function (S.f), or of any function of S
+    | 'return' endpoint                 // its answer
+    | 'link' endpoint '->' endpoint     // a call from a caller (service, function or user) to a callee
+    | 'action' STRING                   // any action whose label contains the text
     ;
 
 // ---------------------------------------------------------------- lexicon

@@ -22,4 +22,4 @@ service Adder at Y ontology "B" {
 intent u : Maker.make(3, 4);
 property both : eventually (<call Adder.add> tt or <return Adder.add> tt);
 property safe : always [action "abort:"] ff;
-property any : possibly <-> tt and [-] tt;
+property any : possibly (<-> tt and [-] tt);

@@ -50,9 +50,31 @@ std::string Pathway::to_string() const {
         case Kind::require: return "require " + from + " -> " + to;
         case Kind::forbid: return "forbid " + from + " -> " + to;
         case Kind::disable: return "disable " + to;
-        case Kind::leadsto: return "leadsto " + from + "." + from_function + " -> " + to + "." + to_function;
+        case Kind::leadsto: return "leadsto " + from + " -> " + to;
     }
     return "";
+}
+
+namespace {
+Hml act(Hml::Kind k, ActionSpec a, Hml then) { return Hml{k, false, {std::move(a)}, {std::move(then)}}; }
+Hml unary(Hml::Kind k, Hml f) { return Hml{k, false, {}, {std::move(f)}}; }
+const Hml tt{Hml::Kind::tt, false, {}, {}};
+const Hml ff{Hml::Kind::ff, false, {}, {}};
+}  // namespace
+
+Hml Pathway::formula() const {
+    switch (kind) {
+        case Kind::require:
+            return unary(Hml::Kind::eventually, act(Hml::Kind::diamond, ActionSpec{ActionSpec::Kind::link, from, to}, tt));
+        case Kind::forbid:
+            return unary(Hml::Kind::always, act(Hml::Kind::box, ActionSpec{ActionSpec::Kind::link, from, to}, ff));
+        case Kind::disable: return unary(Hml::Kind::always, act(Hml::Kind::box, ActionSpec{ActionSpec::Kind::call, to, {}}, ff));
+        case Kind::leadsto:
+            return unary(Hml::Kind::always,
+                         act(Hml::Kind::box, ActionSpec{ActionSpec::Kind::call, from, {}},
+                             unary(Hml::Kind::eventually, act(Hml::Kind::diamond, ActionSpec{ActionSpec::Kind::call, to, {}}, tt))));
+    }
+    return tt;
 }
 
 namespace {
@@ -65,14 +87,37 @@ bool contains_word(const std::string& label, const std::string& needle) {
     }
     return false;
 }
+/// "S.f" is named by "S.f", and by the service "S".
+bool names(const std::string& endpoint, const std::string& spec) {
+    return endpoint == spec || (spec.find('.') == std::string::npos && endpoint.rfind(spec + ".", 0) == 0);
+}
+/// The endpoint after `prefix` (an identifier with dots) in the label, at each occurrence.
+bool occurs(const std::string& label, const std::string& prefix, const std::string& spec) {
+    for (auto i = label.find(prefix); i != std::string::npos; i = label.find(prefix, i + 1)) {
+        if (i > 0 && ident(label[i - 1])) continue;
+        auto e = i + prefix.size();
+        while (e < label.size() && (ident(label[e]) || label[e] == '.')) ++e;
+        if (names(label.substr(i + prefix.size(), e - i - prefix.size()), spec)) return true;
+    }
+    return false;
+}
 }  // namespace
 
 bool ActionSpec::matches(const std::string& label) const {
     switch (kind) {
         case Kind::event: return contains_word(label, "@" + text) || label == text;
-        case Kind::call: return contains_word(label, "call:" + text);
-        case Kind::ret: return contains_word(label, "ret:" + text);
+        case Kind::call: return occurs(label, "call:", text);
+        case Kind::ret: return occurs(label, "ret:", text);
         case Kind::action: return label.find(text) != std::string::npos;
+        case Kind::link:
+            for (auto i = label.find("@link:"); i != std::string::npos; i = label.find("@link:", i + 1)) {
+                const auto arrow = label.find("->", i);
+                if (arrow == std::string::npos) break;
+                auto e = arrow + 2;
+                while (e < label.size() && (ident(label[e]) || label[e] == '.')) ++e;
+                if (names(label.substr(i + 6, arrow - i - 6), text) && names(label.substr(arrow + 2, e - arrow - 2), to)) return true;
+            }
+            return false;
     }
     return false;
 }
@@ -82,6 +127,7 @@ std::string ActionSpec::to_string() const {
         case Kind::event: return "event \"" + text + "\"";
         case Kind::call: return "call " + text;
         case Kind::ret: return "return " + text;
+        case Kind::link: return "link " + text + " -> " + to;
         case Kind::action: return "action \"" + text + "\"";
     }
     return "";
@@ -102,23 +148,18 @@ std::string Hml::to_string() const {
     switch (kind) {
         case Kind::tt: return "tt";
         case Kind::ff: return "ff";
-        case Kind::diamond: return "<" + acts() + "> " + kids[0].to_string();
+        case Kind::diamond: return any ? "<-> " + kids[0].to_string() : "<" + acts() + "> " + kids[0].to_string();
         case Kind::box: return "[" + acts() + "] " + kids[0].to_string();
         case Kind::conjunction: return join("and");
         case Kind::disjunction: return join("or");
+        case Kind::always: return "always " + kids[0].to_string();
+        case Kind::possibly: return "possibly " + kids[0].to_string();
+        case Kind::eventually: return "eventually " + kids[0].to_string();
     }
     return "";
 }
 
-std::string Property::to_string() const {
-    switch (kind) {
-        case Kind::deadlockfree: return "deadlockfree";
-        case Kind::always: return "always " + formula.to_string();
-        case Kind::possibly: return "possibly " + formula.to_string();
-        case Kind::eventually: return "eventually " + formula.to_string();
-    }
-    return "";
-}
+std::string Property::to_string() const { return deadlockfree ? "deadlockfree" : formula.to_string(); }
 
 namespace {
 
@@ -399,6 +440,21 @@ bool matches(const Hml& h, const std::string& label) {
     return false;
 }
 
+/// AF good: every maximal run from q reaches a state in `good` (least fixpoint).
+std::vector<bool> eventually(const Graph& g, std::vector<bool> good) {
+    for (bool changed = true; changed;) {
+        changed = false;
+        for (std::size_t q = 0; q < g.succ.size(); ++q) {
+            if (good[q] || g.succ[q].empty()) continue;
+            bool all = true;
+            for (const auto& [l, d] : g.succ[q]) all = all && good[d];
+            if (all) changed = good[q] = true;
+        }
+    }
+    return good;
+}
+
+/// The states satisfying h.
 std::vector<bool> sat(const Graph& g, const Hml& h) {
     const std::size_t n = g.succ.size();
     switch (h.kind) {
@@ -425,37 +481,43 @@ std::vector<bool> sat(const Graph& g, const Hml& h) {
             }
             return out;
         }
+        case Hml::Kind::eventually: return eventually(g, sat(g, h.kids[0]));
+        case Hml::Kind::always:     // νX. φ ∧ [-]X
+        case Hml::Kind::possibly: { // μX. φ ∨ <->X
+            auto x = sat(g, h.kids[0]);
+            const bool all = h.kind == Hml::Kind::always;
+            for (bool changed = true; changed;) {
+                changed = false;
+                for (std::size_t q = 0; q < n; ++q) {
+                    if (x[q] != all) continue;  // always: drop states with a bad successor; possibly: add states with a good one
+                    for (const auto& [l, d] : g.succ[q])
+                        if (x[d] != all) {
+                            x[q] = !all;
+                            changed = true;
+                            break;
+                        }
+                }
+            }
+            return x;
+        }
     }
     return std::vector<bool>(n, false);
 }
 
-/// AF good: every maximal run from q reaches a state in `good` (least fixpoint).
-std::vector<bool> eventually(const Graph& g, std::vector<bool> good) {
-    for (bool changed = true; changed;) {
-        changed = false;
-        for (std::size_t q = 0; q < g.succ.size(); ++q) {
-            if (good[q] || g.succ[q].empty()) continue;
-            bool all = true;
-            for (const auto& [l, d] : g.succ[q]) all = all && good[d];
-            if (all) changed = good[q] = true;
-        }
-    }
-    return good;
-}
-
-/// The shortest trace from the initial state to a state where `stop` holds, via states where `through` holds.
-std::optional<std::vector<std::string>> trace_to(const Graph& g, const std::function<bool(std::size_t)>& stop,
-                                                 const std::function<bool(std::size_t)>& through) {
+/// The shortest trace from `start` to a state where `stop` holds, via states where `through` holds.
+std::optional<std::vector<std::pair<std::string, std::size_t>>> trace_to(const Graph& g, std::size_t start,
+                                                                         const std::function<bool(std::size_t)>& stop,
+                                                                         const std::function<bool(std::size_t)>& through) {
     std::vector<long> parent(g.succ.size(), -2);
     std::vector<std::string> by(g.succ.size());
-    std::deque<std::size_t> q{g.initial};
-    parent[g.initial] = -1;
+    std::deque<std::size_t> q{start};
+    parent[start] = -1;
     while (!q.empty()) {
         const auto s = q.front();
         q.pop_front();
         if (stop(s)) {
-            std::vector<std::string> t;
-            for (long k = static_cast<long>(s); parent[k] >= 0; k = parent[k]) t.push_back(by[k]);
+            std::vector<std::pair<std::string, std::size_t>> t;
+            for (long k = static_cast<long>(s); parent[k] >= 0; k = parent[k]) t.emplace_back(by[k], static_cast<std::size_t>(k));
             std::reverse(t.begin(), t.end());
             return t;
         }
@@ -470,80 +532,57 @@ std::optional<std::vector<std::string>> trace_to(const Graph& g, const std::func
     return std::nullopt;
 }
 
-std::string show_trace(const std::vector<std::string>& t) {
+std::string show_trace(const std::vector<std::pair<std::string, std::size_t>>& t) {
     std::string s;
     const std::size_t from = t.size() > 12 ? t.size() - 12 : 0;
     if (from) s = "… (" + std::to_string(from) + " steps) ";
-    for (std::size_t i = from; i < t.size(); ++i) s += (i > from ? " · " : "") + t[i];
-    return t.empty() ? "(the initial state)" : s;
+    for (std::size_t i = from; i < t.size(); ++i) s += (i > from ? " · " : "") + t[i].first;
+    return t.empty() ? "(here)" : s;
 }
 
-PropertyResult check(const Graph& g, const Property& p) {
-    PropertyResult r{p.name, p.to_string(), false, ""};
-    const auto v = sat(g, p.formula);
+/// Why h fails at q: a counterexample, following the formula.
+std::string explain(const Graph& g, const Hml& h, std::size_t q) {
     auto all = [](std::size_t) { return true; };
-    switch (p.kind) {
-        case Property::Kind::deadlockfree: break;  // by the driver
-        case Property::Kind::always: {
-            const auto t = trace_to(g, [&](std::size_t q) { return !v[q]; }, all);
-            r.holds = !t;
-            if (t) {
-                r.detail = "violated after " + show_trace(*t);
-                // a box: the offending action
-                if (p.formula.kind == Hml::Kind::box) {
-                    std::size_t q = g.initial;
-                    for (const auto& l : *t)
-                        for (const auto& [m, d] : g.succ[q])
-                            if (m == l) {
-                                q = d;
-                                break;
-                            }
-                    const auto k = sat(g, p.formula.kids[0]);
-                    for (const auto& [m, d] : g.succ[q])
-                        if (matches(p.formula, m) && !k[d]) {
-                            r.detail += ", then " + m;
-                            break;
-                        }
+    switch (h.kind) {
+        case Hml::Kind::always: {
+            const auto k = sat(g, h.kids[0]);
+            const auto t = trace_to(g, q, [&](std::size_t r) { return !k[r]; }, all);
+            if (!t) return "";
+            const std::size_t r = t->empty() ? q : t->back().second;
+            const std::string more = explain(g, h.kids[0], r);
+            return "after " + show_trace(*t) + (more.empty() ? "" : ", " + more);
+        }
+        case Hml::Kind::box: {
+            const auto k = sat(g, h.kids[0]);
+            for (const auto& [l, d] : g.succ[q])
+                if (matches(h, l) && !k[d]) {
+                    const std::string more = explain(g, h.kids[0], d);
+                    return "then " + l + (more.empty() ? "" : ", " + more);
                 }
-            }
-            break;
+            return "";
         }
-        case Property::Kind::possibly: {
-            const auto t = trace_to(g, [&](std::size_t q) { return v[q]; }, all);
-            r.holds = t.has_value();
-            r.detail = t ? "witness: " + show_trace(*t) : "no reachable state satisfies it";
-            break;
+        case Hml::Kind::eventually: {
+            const auto k = sat(g, h.kids[0]);
+            const auto t = trace_to(g, q, [&](std::size_t r) { return g.succ[r].empty() && !k[r]; }, [&](std::size_t r) { return !k[r]; });
+            return t ? "a run ends without " + h.kids[0].to_string() + ": " + show_trace(*t)
+                     : "a cycle avoids " + h.kids[0].to_string() + " forever";
         }
-        case Property::Kind::eventually: {
-            const auto af = eventually(g, v);
-            r.holds = af[g.initial];
-            if (!r.holds) {
-                const auto t = trace_to(g, [&](std::size_t q) { return g.succ[q].empty() && !v[q]; },
-                                        [&](std::size_t q) { return !v[q]; });
-                r.detail = t ? "a run ends without it: " + show_trace(*t) : "a cycle avoids it forever";
-            }
-            break;
+        case Hml::Kind::possibly: return "no reachable state satisfies " + h.kids[0].to_string();
+        case Hml::Kind::diamond: return "no " + h.to_string().substr(0, h.to_string().find('>') + 1) + " step here";
+        case Hml::Kind::conjunction: {
+            for (const auto& k : h.kids)
+                if (!sat(g, k)[q]) return explain(g, k, q);
+            return "";
         }
+        default: return "";
     }
+}
+
+PropertyResult check(const Graph& g, const std::string& name, const Hml& f) {
+    PropertyResult r{name, f.to_string(), sat(g, f)[g.initial], ""};
+    if (!r.holds) r.detail = explain(g, f, g.initial);
     return r;
 }
-
-/// The deployed call graph: "S.f" ↦ the functions it calls.
-std::map<std::string, std::set<std::string>> call_graph(const A::Architecture& a) {
-    std::map<std::string, std::set<std::string>> out;
-    std::function<void(const std::string&, const A::Stm&)> walk = [&](const std::string& from, const A::Stm& s) {
-        if (s.kind == A::Stm::Kind::call) out[from].insert(s.component + "." + s.function);
-        for (const auto& k : s.kids) walk(from, k);
-    };
-    for (const auto& c : a.components())
-        for (const auto& f : c.functions) {
-            out[c.name + "." + f.name];
-            walk(c.name + "." + f.name, f.body);
-        }
-    return out;
-}
-
-std::string service_of(const std::string& qualified) { return qualified.substr(0, qualified.find('.')); }
 
 /// Longest and shortest runs from the initial state to a final one (the LTS of one intent is acyclic).
 std::pair<std::size_t, std::size_t> run_lengths(const Graph& g) {
@@ -601,7 +640,8 @@ std::string Report::to_string() const {
         if (aborted) o << ", " << aborted << " aborted";
         o << "\n";
     }
-    for (const auto& w : pathways) o << "  pathway " << w.text << ": " << (w.holds ? "holds" : "FAILS") << (w.detail.empty() ? "" : " -- " + w.detail) << "\n";
+    for (const auto& w : pathways)
+        o << "  pathway " << w.text << "  ≡  " << w.formula << ": " << (w.holds ? "holds" : "FAILS") << (w.holds || w.detail.empty() ? "" : " -- " + w.detail) << "\n";
     for (const auto& p : properties)
         o << "  property " << p.name << " (" << p.text << "): " << (p.holds ? "holds" : "FAILS") << (p.detail.empty() || p.holds ? "" : " -- " + p.detail) << "\n";
     for (const auto& i : intents)
@@ -707,7 +747,7 @@ Report run(const Specification& spec, const RunOptions& opt) {
         for (const auto& n : c.clients)
             if (key.find("@" + n + ".done") != std::string::npos) {
                 rep.deadlock_free = false;
-                const auto t = trace_to(gr, [&](std::size_t k) { return k == q; }, [](std::size_t) { return true; });
+                const auto t = trace_to(gr, gr.initial, [&](std::size_t k) { return k == q; }, [](std::size_t) { return true; });
                 rep.errors.push_back("deadlock in the runs of the intents: " + n + " waits forever, after " + show_trace(*t));
                 break;
             }
@@ -729,62 +769,19 @@ Report run(const Specification& spec, const RunOptions& opt) {
         rep.intents.push_back(ic);
     }
 
-    // pathways
-    const auto cg = call_graph(arch);
+    // pathways: HML formulas on the same runs
     for (const auto& w : spec.pathways) {
-        PathwayResult r{w.to_string(), true, ""};
-        if (w.kind == Pathway::Kind::require) {
-            // the functions reachable from the intents' entry points, and their calls
-            std::set<std::string> seen;
-            std::vector<std::string> todo;
-            for (const auto& i : spec.intents) todo.push_back(i.service + "." + i.function);
-            std::string via;
-            while (!todo.empty()) {
-                const auto f = todo.back();
-                todo.pop_back();
-                if (!seen.insert(f).second) continue;
-                if (auto it = cg.find(f); it != cg.end())
-                    for (const auto& h : it->second) {
-                        if (service_of(f) == w.from && service_of(h) == w.to && via.empty()) via = f + " -> " + h;
-                        todo.push_back(h);
-                    }
-            }
-            r.holds = !via.empty();
-            r.detail = r.holds ? "used by " + via : "no intent's computation calls " + w.to + " from " + w.from;
-        } else if (w.kind == Pathway::Kind::leadsto) {
-            const ActionSpec from{ActionSpec::Kind::call, w.from + "." + w.from_function};
-            const ActionSpec to{ActionSpec::Kind::call, w.to + "." + w.to_function};
-            std::vector<bool> good(gr.succ.size(), false);
-            for (std::size_t q = 0; q < gr.succ.size(); ++q)
-                for (const auto& [l, d] : gr.succ[q])
-                    if (to.matches(l)) good[q] = true;  // the call happens from here
-            const auto af = eventually(gr, good);
-            std::size_t calls = 0;
-            for (std::size_t q = 0; q < gr.succ.size() && r.holds; ++q)
-                for (const auto& [l, d] : gr.succ[q])
-                    if (from.matches(l)) {
-                        ++calls;
-                        if (!af[d]) {
-                            r.holds = false;
-                            r.detail = "after a call of " + from.text + ", a run never calls " + to.text;
-                        }
-                    }
-            if (r.holds) r.detail = calls ? "in every run" : "vacuously: " + from.text + " is never called";
-        } else {
-            r.detail = "pruned before deployment";
-        }
-        rep.pathways.push_back(r);
+        const Hml f = w.formula();
+        const PropertyResult pr = check(gr, w.to_string(), f);
+        rep.pathways.push_back(PathwayResult{w.to_string(), f.to_string(), pr.holds, pr.detail});
     }
 
     // properties
     rep.properties_hold = true;
     for (const auto& p : spec.properties) {
-        PropertyResult r;
-        if (p.kind == Property::Kind::deadlockfree) {
-            r = PropertyResult{p.name, "deadlockfree", rep.deadlock_free, rep.deadlock_free ? "" : "a deadlock is reachable"};
-        } else {
-            r = check(gr, p);
-        }
+        const PropertyResult r = p.deadlockfree
+            ? PropertyResult{p.name, "deadlockfree", rep.deadlock_free, rep.deadlock_free ? "" : "a deadlock is reachable"}
+            : check(gr, p.name, p.formula);
         rep.properties_hold = rep.properties_hold && r.holds;
         rep.properties.push_back(r);
     }

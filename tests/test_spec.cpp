@@ -53,18 +53,48 @@ static void test_parser() {
     CHECK(mesh.services.size() == 6);
     CHECK(mesh.intents.size() == 3);
     CHECK(mesh.pathways.size() == 4);
-    CHECK(mesh.properties.size() == 4);
+    CHECK(mesh.properties.size() == 5);
     CHECK(mesh.tariff && *mesh.tariff == spec::Rational(mdf::BigInt(1), mdf::BigInt(100)));
     CHECK(mesh.locations[1].variables[0].exact);
     CHECK(mesh.ontologies[0].text.find("concept \"Sale\"") != std::string::npos);
     CHECK(mesh.properties[3].to_string() == "always [action \"abort:\"] ff");
     CHECK(mesh.pathways[3].to_string() == "leadsto Social.post_review -> Learning.learn");
+    // pathways are HML formulas (the LTLf of Chondamrongkul & Sun, in HML with the path modalities)
+    CHECK(mesh.pathways[0].formula().to_string() == "eventually <link Gateway -> Enterprise> tt");
+    CHECK(mesh.pathways[2].formula().to_string() == "always [link Gateway -> Reports] ff");
+    CHECK(mesh.pathways[3].formula().to_string() ==
+          "always [call Social.post_review] eventually <call Learning.learn> tt");
+    {
+        spec::Pathway d{spec::Pathway::Kind::disable, "", "Reports"};
+        CHECK(d.formula().to_string() == "always [call Reports] ff");
+    }
+    // the modalities nest, and bind an atom
+    {
+        const auto q = spec::parse("architecture Q; property p : always ([link u -> S.f] eventually <return S> tt and possibly <-> tt) or ff;");
+        CHECK(q.properties[0].formula.kind == spec::Hml::Kind::disjunction);
+        CHECK(q.properties[0].formula.kids[0].kind == spec::Hml::Kind::always);
+        CHECK(q.properties[0].to_string() == "(always ([link u -> S.f] eventually <return S> tt and possibly <-> tt) or ff)");
+    }
+    // the actions
+    {
+        using K = spec::ActionSpec::Kind;
+        const std::string l = "Front: τ⟨call:Till.checkout⟩ @link:alice->Till.checkout {Till.checkout.items:=4}";
+        CHECK((spec::ActionSpec{K::link, "alice", "Till"}.matches(l)));
+        CHECK((spec::ActionSpec{K::link, "alice", "Till.checkout"}.matches(l)));
+        CHECK(!(spec::ActionSpec{K::link, "alice", "Till.check"}.matches(l)));
+        CHECK(!(spec::ActionSpec{K::link, "bob", "Till"}.matches(l)));
+        CHECK((spec::ActionSpec{K::call, "Till", ""}.matches(l)));
+        CHECK((spec::ActionSpec{K::call, "Till.checkout", ""}.matches(l)));
+        CHECK(!(spec::ActionSpec{K::call, "Til", ""}.matches(l)));
+        CHECK(!(spec::ActionSpec{K::ret, "Till", ""}.matches(l)));
+    }
 
     const auto shop = spec::parse(read("shop.orch"));
     CHECK(shop.threshold && *shop.threshold == 2);
     CHECK(shop.services[0].functions[0].contract.size() == 2);
     CHECK(shop.services[0].functions[0].body[2].kind == spec::Statement::Kind::loop);
     CHECK(shop.properties[3].to_string() == "possibly <call Warehouse.take> tt");
+    CHECK(shop.properties[4].to_string() == "always [link alice -> Warehouse, link bob -> Warehouse] ff");
 
     CHECK(spec::decimal("0.25") == spec::Rational(mdf::BigInt(1), mdf::BigInt(4)));
     CHECK(spec::decimal("12") == spec::Rational(mdf::BigInt(12)));
@@ -157,7 +187,7 @@ static void test_not_correct() {
         const auto r = spec::run(spec::parse(replace(shop, "property takes : possibly <call Warehouse.take> tt;",
                                                      "property never_takes : always [call Warehouse.take] ff;")));
         CHECK(!r.properties_hold && !r.certified);
-        CHECK(r.properties.back().detail.find("call:Warehouse.take") != std::string::npos);
+        CHECK(r.properties[3].detail.find("call:Warehouse.take") != std::string::npos);
     }
     // eventually: a run where it never happens (only bob's run takes if alice buys nothing)
     {
@@ -166,13 +196,21 @@ static void test_not_correct() {
         t = replace(t, "property takes : possibly <call Warehouse.take> tt;", "property takes : eventually <call Warehouse.take> tt;");
         const auto r = spec::run(spec::parse(t));
         CHECK(!r.properties_hold);
-        CHECK(r.properties.back().detail.find("a run ends without it") != std::string::npos);
+        CHECK(r.properties[3].detail.find("a run ends without <call Warehouse.take> tt") != std::string::npos);
+    }
+    // pathways from a user, and by service or by function
+    {
+        const auto r = spec::run(spec::parse(replace(shop, "require Till -> Warehouse;",
+            "require alice -> Till;\n  require Till.checkout -> Warehouse.take;\n  leadsto Till -> Warehouse;")));
+        CHECK(r.certified && r.pathways.size() == 3);
     }
     // pathways: a connection never used; a call never followed by another
     {
         auto t = replace(shop, "require Till -> Warehouse;", "require Warehouse -> Till;\n  leadsto Warehouse.take -> Till.checkout;");
         const auto r = spec::run(spec::parse(t));
         CHECK(r.pathways.size() == 2 && !r.pathways[0].holds && !r.pathways[1].holds && !r.certified);
+        CHECK(r.pathways[0].detail.find("a run ends without <link Warehouse -> Till> tt") != std::string::npos);
+        CHECK(r.pathways[1].detail.find("then ") != std::string::npos);  // the call of Warehouse.take, then a run without Till.checkout
     }
     // an intent that does not match its function
     {
