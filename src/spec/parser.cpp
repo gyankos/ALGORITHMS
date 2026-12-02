@@ -42,7 +42,8 @@ const std::set<std::string> keywords = {
     "forbid", "disable", "leadsto", "property", "deadlockfree", "always", "possibly", "eventually", "tt", "ff",
     "or", "and", "event", "action", "link", "equations", "mu", "nu", "generate", "traces", "length", "where",
     "tbox", "bound", "sub", "equiv", "disjoint", "functional", "irreflexive", "disjointroles", "subrole", "then", "key",
-    "entails", "witness", "top", "bottom", "not", "some", "only", "atleast", "atmost", "exactly", "inverse"};
+    "entails", "witness", "top", "bottom", "not", "some", "only", "atleast", "atmost", "exactly", "inverse",
+    "concurrency", "polyadic", "interleaving", "together"};
 
 /// The Declare templates (Bergami, GRADES-NDA 2023, Table 1; Poly-DECLARE, ComSIS, Fig. 1b).
 const std::set<std::string> templates = {
@@ -217,6 +218,13 @@ private:
         else if (is("equations")) equations(s);
         else if (is("generate")) s.generates.push_back(generate());
         else if (is("tbox")) tbox(s);
+        else if (accept("concurrency")) {
+            // concurrency : 'concurrency' ('polyadic' | 'interleaving') ';' ;
+            if (accept("polyadic")) s.polyadic = true;
+            else if (accept("interleaving")) s.polyadic = false;
+            else fail("expected 'polyadic' or 'interleaving'");
+            expect(";");
+        }
         else fail("expected a declaration");
     }
 
@@ -970,13 +978,23 @@ private:
         } else if (accept("return")) {
             a.kind = ActionSpec::Kind::ret;
             a.text = endpoint();
+        } else if (accept("together")) {
+            // 'together' '(' actionSpec (',' actionSpec)+ ')': a polyadic step with a constituent of each
+            a.kind = ActionSpec::Kind::together;
+            expect("(");
+            a.parts.push_back(action_spec());
+            do {
+                expect(",");
+                a.parts.push_back(action_spec());
+            } while (is(","));
+            expect(")");
         } else if (accept("link")) {
             a.kind = ActionSpec::Kind::link;
             a.text = endpoint();
             expect("->");
             a.to = endpoint();
         } else {
-            fail("expected 'event', 'call', 'return', 'link' or 'action'");
+            fail("expected 'event', 'call', 'return', 'link', 'together' or 'action'");
         }
         return a;
     }

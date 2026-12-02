@@ -173,12 +173,41 @@ bool ActionSpec::matches(const std::string& label) const {
                 if (names(label.substr(i + 6, arrow - i - 6), text) && names(label.substr(arrow + 2, e - arrow - 2), to)) return true;
             }
             return false;
+        case Kind::together: {
+            // the constituents of the step, each part matched by a distinct one
+            std::vector<std::string> cs;
+            const auto& sep = constituent_separator();
+            std::size_t from = 0;
+            for (auto at = label.find(sep); at != std::string::npos; at = label.find(sep, from)) {
+                cs.push_back(label.substr(from, at - from));
+                from = at + sep.size();
+            }
+            cs.push_back(label.substr(from));
+            if (cs.size() < parts.size()) return false;
+            std::vector<char> used(cs.size(), 0);
+            std::function<bool(std::size_t)> fit = [&](std::size_t k) {
+                if (k == parts.size()) return true;
+                for (std::size_t i = 0; i < cs.size(); ++i)
+                    if (!used[i] && parts[k].matches(cs[i])) {
+                        used[i] = 1;
+                        if (fit(k + 1)) return true;
+                        used[i] = 0;
+                    }
+                return false;
+            };
+            return fit(0);
+        }
     }
     return false;
 }
 
 std::string ActionSpec::to_string() const {
     switch (kind) {
+        case Kind::together: {
+            std::string s;
+            for (const auto& p : parts) s += (s.empty() ? "" : ", ") + p.to_string();
+            return "together(" + s + ")";
+        }
         case Kind::event: return "event \"" + text + "\"";
         case Kind::call: return "call " + text;
         case Kind::ret: return "return " + text;
@@ -503,6 +532,7 @@ struct Graph {
     std::size_t initial = 0;
     std::vector<bool> aborted;
     const std::vector<Equation>* equations = nullptr;  ///< of the specification
+    bool polyadic = false;                              ///< with polyadic steps (Poly-DECLARE)
 };
 
 template <class G>
@@ -518,6 +548,103 @@ Graph graph_of(const G& g) {
     out.lts = std::make_shared<LTS>(g.lts.R);
     for (std::size_t q = 0; q < g.states.size(); ++q) out.lts->Q.insert(q);  // isolated states too
     return out;
+}
+
+/// The variables a step writes ({X:=…}) and those its tests read ([…]).
+std::pair<std::set<std::string>, std::set<std::string>> effects(const std::string& label) {
+    std::set<std::string> w, r;
+    for (auto at = label.find('{'); at != std::string::npos; at = label.find('{', at + 1)) {
+        const auto e = label.find(":=", at);
+        const auto close = label.find('}', at);
+        if (e != std::string::npos && e < close) w.insert(label.substr(at + 1, e - at - 1));
+    }
+    for (auto at = label.find('['); at != std::string::npos; at = label.find('[', at + 1)) {
+        const auto close = label.find(']', at);
+        if (close == std::string::npos) break;
+        const std::string guard = label.substr(at + 1, close - at - 1);
+        for (std::size_t i = 0; i < guard.size();) {
+            if (std::isalpha(static_cast<unsigned char>(guard[i])) || guard[i] == '_') {
+                std::size_t j = i;
+                while (j < guard.size() && (std::isalnum(static_cast<unsigned char>(guard[j])) || guard[j] == '_' || guard[j] == '.' || guard[j] == '#')) ++j;
+                const std::string name = guard.substr(i, j - i);
+                if (name.find('.') != std::string::npos) r.insert(name);
+                i = j;
+            } else {
+                ++i;
+            }
+        }
+    }
+    return {w, r};
+}
+
+/// The calls of a step ("S.f" of each call:S.f).
+std::vector<std::string> calls_of(const std::string& label) {
+    std::vector<std::string> out;
+    for (auto at = label.find("call:"); at != std::string::npos; at = label.find("call:", at + 1)) {
+        auto e = at + 5;
+        while (e < label.size() && (ident(label[e]) || label[e] == '.')) ++e;
+        out.push_back(label.substr(at + 5, e - at - 5));
+    }
+    return out;
+}
+
+/// Poly-DECLARE: two steps enabled together that commute -- each, then the other, reaches the same
+/// configuration both ways -- happen together: a polyadic step, labelled by both, is added.  Two
+/// steps enabled together that do not commute and touch the same variable (one writes what the
+/// other writes or tests) are a race.
+void add_polyadic(Graph& g, ConcurrencyReport& rep) {
+    rep.polyadic = true;
+    std::set<std::string> together, races;
+    const std::size_t n = g.succ.size();
+    std::vector<std::vector<std::pair<std::string, std::size_t>>> added(n);
+    for (std::size_t s = 0; s < n; ++s) {
+        const auto& out = g.succ[s];
+        for (std::size_t i = 0; i < out.size(); ++i)
+            for (std::size_t j = i + 1; j < out.size(); ++j) {
+                const auto& [l1, s1] = out[i];
+                const auto& [l2, s2] = out[j];
+                if (l1 == l2 || s1 == s2) continue;
+                std::optional<std::size_t> t;
+                for (const auto& [m, d] : g.succ[s1])
+                    if (m == l2)
+                        for (const auto& [m2, d2] : g.succ[s2])
+                            if (m2 == l1 && d2 == d) t = d;
+                if (t) {
+                    added[s].emplace_back(l1 < l2 ? l1 + constituent_separator() + l2 : l2 + constituent_separator() + l1, *t);
+                    for (const auto& a : calls_of(l1))
+                        for (const auto& b : calls_of(l2)) together.insert(a < b ? a + " ‖ " + b : b + " ‖ " + a);
+                    continue;
+                }
+                const auto [w1, r1] = effects(l1);
+                const auto [w2, r2] = effects(l2);
+                // two calls of the same function compete: the component serves one at a time, in
+                // either order -- a race on the order, not on the data
+                const auto c1 = calls_of(l1), c2 = calls_of(l2);
+                const bool compete = !c1.empty() && c1 == c2;
+                auto note = [&](const std::string& v, const std::string& a, const std::string& b) {
+                    races.insert(v + (compete ? " (competing calls of " + c1[0] + ", served one at a time)" : "") + ": " + a + "  /  " + b);
+                };
+                for (const auto& v : w1)
+                    if (w2.contains(v) || r2.contains(v)) note(v, l1, l2);
+                for (const auto& v : w2)
+                    if (r1.contains(v)) note(v, l2, l1);
+            }
+    }
+    for (std::size_t s = 0; s < n; ++s) {
+        rep.steps += added[s].size();
+        for (auto& x : added[s]) g.succ[s].push_back(std::move(x));
+        std::sort(g.succ[s].begin(), g.succ[s].end());
+    }
+    std::unordered_set<Rel> rels;
+    for (std::size_t s = 0; s < n; ++s)
+        for (const auto& [l, d] : g.succ[s]) rels.insert(Rel(s, l, d));
+    g.lts = std::make_shared<LTS>(rels);
+    for (std::size_t q = 0; q < n; ++q) g.lts->Q.insert(q);
+    rep.together.assign(together.begin(), together.end());
+    // one race per variable and pair of steps without their values
+    std::map<std::string, std::string> per;
+    for (const auto& r : races) per.emplace(r.substr(0, r.find_first_of(" :")), r);
+    for (const auto& [v, r] : per) rep.races.push_back(r);
 }
 
 bool matches(const Hml& h, const std::string& label) {
@@ -569,6 +696,7 @@ struct DeclareModel {
 
 DeclareModel declare_model(const Graph& g, const Hml& clause) {
     declare::Env env;
+    env.polyadic = g.polyadic;
     const Hml e = declare::expand(clause, env);
     auto al = std::make_shared<declare::Alphabet>(declare::alphabet(e, env));
     std::vector<Condition> conds;
@@ -943,6 +1071,11 @@ std::string Report::to_string() const {
         if (aborted) o << ", " << aborted << " aborted";
         o << "\n";
     }
+    if (concurrency.polyadic) {
+        o << "  concurrency: polyadic, " << concurrency.steps << " steps of two constituents\n";
+        for (const auto& t : concurrency.together) o << "    together: " << t << "\n";
+        for (const auto& r : concurrency.races) o << "    race on " << r << "\n";
+    }
     for (const auto& w : pathways)
         o << "  pathway " << w.text << "  ≡  " << w.formula << ": " << (w.holds ? "holds" : "FAILS") << (w.holds || w.detail.empty() ? "" : " -- " + w.detail) << "\n";
     for (const auto& p : properties)
@@ -1010,6 +1143,7 @@ Report run(const Specification& spec, const RunOptions& opt) {
         gm.source = gen.source;
         try {
             declare::Env env;
+            env.polyadic = spec.polyadic;
             Hml f;
             bool found = false;
             for (const auto& p : spec.properties)
@@ -1029,7 +1163,7 @@ Report run(const Specification& spec, const RunOptions& opt) {
             gm.formula = f.to_string();
             const Hml x = declare::expand(f, env);
             const auto al = declare::alphabet(x, env);
-            const auto graph = declare::build(x, env, al, declare::representative_letters(al));
+            const auto graph = declare::build(x, env, al, declare::representative_letters(al, spec.polyadic));
             gm.states = graph.states.size();
             gm.edges = graph.edge_count();
             gm.pruned = graph.pruned;
@@ -1100,6 +1234,10 @@ Report run(const Specification& spec, const RunOptions& opt) {
     if (!g.complete) rep.errors.push_back("the LTS of the intents exceeds " + std::to_string(opt.max_states) + " states: not checked");
     Graph gr = graph_of(g);
     gr.equations = &spec.equations;
+    if (spec.polyadic) {
+        gr.polyadic = true;
+        add_polyadic(gr, rep.concurrency);
+    }
     // the data conditions {c} of the properties: on the whole orchestration's registers
     gr.atom = [&](const Cond& cond) {
         auto used = std::make_shared<std::set<nat>>();

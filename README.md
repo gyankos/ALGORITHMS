@@ -842,6 +842,31 @@ use_cases: Succession(call Projectiles.fire, call Entities.spawn) and Response(c
   trace: τ⟨call:Projectiles.fire⟩ · τ⟨call:Entities.spawn⟩ · τ⟨call:Render.render⟩{Render.render.x=0}
 ```
 
+**Poly-DECLARE: concurrent steps.** The declaration `concurrency polyadic;` adds steps with
+several constituents, after Poly-DECLARE (Bergami et al., ComSIS):
+
+* **Polyadic steps.** In the runs, two steps of different threads that are enabled together
+  and commute (each one, then the other, reaches the same configuration either way) also
+  happen as one step, labelled by both constituents joined by ` ‖ `. An activity holds of a
+  step when some constituent matches it, and `together(a, b)` names a step with a
+  constituent for each.
+* **Precedences.** As Poly-DECLARE prescribes, a precedence is not released by a target
+  that happens together with the activation. For example, `Precedence(A, B)` is
+  ¬B W (A ∧ ¬B) instead of ¬B W A, and likewise for `Succession` and `AltPrecedence`.
+* **Generation.** Pairs of activities become steps too, unless their constituents write the
+  same variable: such a pair could not happen together.
+* **The report.** It lists which calls happen together, and the steps enabled together that
+  do not commute and touch the same variable. Two calls of the same function compete: the
+  component serves one at a time, so the race is on the order, not the data.
+
+In the shooter, the enemy's shot happens together with the damage
+(`possibly <together(call Damage.apply, call Projectiles.fire)> tt`). The check-then-act
+counterexample is now a single step: `{World.shot_team:=2} ‖ τ⟨call:Damage.apply⟩`.
+
+The ComSIS paper's `All` variants (every constituent satisfies the condition, not just
+one) are not added. Data conditions here are on the configuration after the step, which
+all constituents share, so "some constituent" and "every constituent" coincide.
+
 **Checking a Declare clause on the orchestration.** A clause holds at a state when every run
 from that state satisfies it. The clause's graph is built over the steps that actually
 occur in the LTS: each step is classified by which activities it is and which data

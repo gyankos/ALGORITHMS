@@ -17,8 +17,11 @@ declaration
     : embedding | tariff | threshold | synchronisation
     | ontology | location | service
     | intent | pathways | property
-    | equations | generate | tbox
+    | equations | generate | tbox | concurrency
     ;
+// Poly-DECLARE: with `polyadic`, two steps of different threads that commute (both orders reach the
+// same configuration) also happen together, as one step labelled by both constituents
+concurrency : 'concurrency' ( 'polyadic' | 'interleaving' ) ';' ;
 
 // ---------------------------------------------------------------- settings
 
@@ -193,6 +196,7 @@ actionSpec
     | 'call' endpoint                   // the call of a function (S.f), or of any function of S
     | 'return' endpoint                 // its answer
     | 'link' endpoint '->' endpoint     // a call from a caller (service, function or user) to a callee
+    | 'together' '(' actionSpec ( ',' actionSpec )+ ')'   // a polyadic step, a constituent for each
     | 'action' STRING                   // any action whose label contains the text
     ;
 

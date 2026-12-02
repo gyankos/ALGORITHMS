@@ -467,7 +467,11 @@ static void test_ecs() {
     // the check-then-act race: the enemy's shot lands between the check and the damage
     const auto race = spec::run(spec::parse(read("ecs_shooter.orch") + "property race : always [call Damage.apply] { World.shot_team == 1 };\n"));
     CHECK(!race.certified && !race.properties.back().holds);
-    CHECK(race.properties.back().detail.find("{World.shot_team:=2}, then World: τ⟨call:Damage.apply⟩") != std::string::npos);
+    // (with polyadic steps: the enemy's write of the faction together with the call of the damage)
+    const auto& rd = race.properties.back().detail;
+    const auto then = rd.rfind("then ");
+    CHECK(then != std::string::npos && rd.find("{World.shot_team:=2}", then) != std::string::npos &&
+          rd.find("call:Damage.apply", then) != std::string::npos);
     // Declare too strict: the inclusion of Apply Damage is conditional
     const auto strict = spec::run(spec::parse(read("ecs_shooter.orch") + "property strict : Response(call Collision.resolve, call Damage.apply);\n"));
     CHECK(!strict.properties.back().holds && strict.properties.back().detail.find("a run ends with") != std::string::npos);
@@ -644,6 +648,56 @@ property m : Response(call A.f where { A.f.x in [1, 5] }, call B.g where { B.g.y
     CHECK(correlated > 0);
 }
 
+/// Poly-DECLARE: polyadic steps, in the specification graph and in the runs.
+static void test_polyadic() {
+    // a precedence is not released by a target together with the activation
+    auto graph = [](const std::string& clause, bool polyadic) {
+        const auto sp = spec::parse("architecture X; property p : " + clause + ";");
+        spec::declare::Env env;
+        env.polyadic = polyadic;
+        const auto x = spec::declare::expand(sp.properties[0].formula, env);
+        const auto al = spec::declare::alphabet(x, env);
+        return spec::declare::build(x, env, al, spec::declare::representative_letters(al, true));
+    };
+    auto accepts_pair = [](const spec::declare::Graph& g) {
+        for (const auto& [l, d] : g.edges[g.initial])
+            if (g.letters[l].label.find(spec::constituent_separator()) != std::string::npos) return g.accepting[d] != 0;
+        return false;
+    };
+    CHECK(!accepts_pair(graph("Precedence(call S.a, call S.b)", true)));
+    CHECK(accepts_pair(graph("Precedence(call S.a, call S.b)", false)));
+    CHECK(!accepts_pair(graph("Succession(call S.a, call S.b)", true)));
+    CHECK(accepts_pair(graph("Response(call S.a, call S.b)", true)));  // the target together with its activation
+    // a pair whose constituents write the same variable is no step
+    {
+        const auto sp = spec::parse("architecture X; property p : Response(call S.a where { S.a.x > 0 }, call S.a where { S.a.x < 0 }) and Existence(call T.b where { T.b.y > 0 });");
+        spec::declare::Env env;
+        const auto x = spec::declare::expand(sp.properties[0].formula, env);
+        const auto al = spec::declare::alphabet(x, env);
+        bool pair_with_t = false;
+        for (const auto& l : spec::declare::representative_letters(al, true))
+            if (l.label.find(spec::constituent_separator()) != std::string::npos) pair_with_t = pair_with_t || l.label.find("T.b") != std::string::npos;
+        CHECK(pair_with_t);
+    }
+    // the runs of the shooter: what happens together, and the competing calls
+    const auto r = spec::run(spec::parse(read("ecs_shooter.orch")));
+    CHECK(r.concurrency.polyadic && r.concurrency.steps > 0);
+    const auto& t = r.concurrency.together;
+    CHECK(std::find(t.begin(), t.end(), "Damage.apply ‖ Projectiles.fire") != t.end());
+    CHECK(std::find(t.begin(), t.end(), "Movement.move ‖ Render.render") == t.end());
+    bool competing = false;
+    for (const auto& x : r.concurrency.races) competing = competing || x.find("competing calls of Projectiles.fire") != std::string::npos;
+    CHECK(competing);
+    // interleaving only: no polyadic step
+    std::string inter = read("ecs_shooter.orch");
+    inter.replace(inter.find("concurrency polyadic;"), 21, "concurrency interleaving;");
+    const auto ri = spec::run(spec::parse(inter));
+    CHECK(!ri.concurrency.polyadic && ri.concurrency.steps == 0);
+    bool together_fails = false;
+    for (const auto& p : ri.properties) together_fails = together_fails || (p.name == "fire_during_damage" && !p.holds);
+    CHECK(together_fails);
+}
+
 int main() {
     test_parser();
     test_certified();
@@ -658,6 +712,7 @@ int main() {
     test_tbox();
     test_polyhedra();
     test_correlations();
+    test_polyadic();
     if (failures) {
         std::cerr << failures << " failure(s)\n";
         return 1;

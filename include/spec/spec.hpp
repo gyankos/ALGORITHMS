@@ -154,11 +154,20 @@ struct Intent {
 /// A set of actions of the LTS.  Every call across components is observed in
 /// the transition of its request, with the event "@link:<caller>-><callee>"
 /// (the caller "S.f", or the user's name; the callee "T.g").
+/// A polyadic step (Poly-DECLARE) is labelled by its constituents joined by
+/// " ‖ ": two steps of different threads that commute (both orders reach the
+/// same configuration) happen together.
+inline const std::string& constituent_separator() {
+    static const std::string s = " ‖ ";
+    return s;
+}
+
 struct ActionSpec {
-    enum class Kind { event, call, ret, link, action };
+    enum class Kind { event, call, ret, link, action, together };
     Kind kind = Kind::action;
     std::string text;  ///< event, action: the text; call, ret: "S" or "S.f"; link: the caller ("S", "S.f" or a user)
     std::string to;    ///< link: the callee ("S" or "S.f")
+    std::vector<ActionSpec> parts;  ///< together: a polyadic step with a constituent matching each
     bool matches(const std::string& label) const;
     std::string to_string() const;
 };
@@ -282,6 +291,7 @@ struct Specification {
     std::optional<Rational> tariff;     ///< the fee per certified step
     std::optional<double> threshold;    ///< the highest alignment cost a probe accepts
     bool automatic_sync = true;
+    bool polyadic = false;  ///< concurrency polyadic: steps that commute happen together (Poly-DECLARE)
     std::vector<OntologyDecl> ontologies;
     std::vector<Location> locations;
     std::vector<Service> services;
@@ -356,9 +366,18 @@ struct TBoxReport {
     std::vector<std::string> errors;
 };
 
+/// The concurrency found in the runs (with `concurrency polyadic`).
+struct ConcurrencyReport {
+    bool polyadic = false;
+    std::size_t steps = 0;                       ///< polyadic steps added
+    std::vector<std::string> together;           ///< pairs of calls that happen together
+    std::vector<std::string> races;              ///< conflicting steps enabled together (data races)
+};
+
 struct Report {
     std::string architecture;
     TBoxReport tbox;
+    ConcurrencyReport concurrency;
     std::vector<GeneratedModel> generated;
     bool composed = false;   ///< the probes resolved and the pathways respected: deployable
     bool verified = false;   ///< every contract proven

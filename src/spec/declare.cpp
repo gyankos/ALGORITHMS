@@ -58,24 +58,28 @@ L iff(const L& a, const L& b) { return conj(imp(a, b), imp(b, a)); }
 
 L existence(std::size_t n) { return n <= 1 ? F(prop(0)) : F(conj(prop(0), next(existence(n - 1)))); }
 
-/// The LTLf of each template (A = argument 0, B = argument 1).
-L ltlf(const std::string& t, std::size_t n) {
+/// The LTLf of each template (A = argument 0, B = argument 1).  Polyadic
+/// (Poly-DECLARE): a step may have several constituents, and a B together
+/// with the first A does not count as after it -- the precedences require
+/// the A strictly before (¬B W (A ∧ ¬B)).
+L ltlf(const std::string& t, std::size_t n, bool polyadic) {
     const L A = prop(0), B = prop(1);
+    const L first = polyadic ? conj(A, neg(B)) : A;  // what releases a precedence
     if (t == "Init") return A;
     if (t == "End") return F(conj(A, next(wnext(ff_()))));  // the last step is A
     if (t == "Existence") return existence(n);
     if (t == "Absence") return neg(existence(n));
     if (t == "Exactly") return conj(existence(n), neg(existence(n + 1)));
-    if (t == "Precedence") return W(neg(B), A);              // no B before an A
+    if (t == "Precedence") return W(neg(B), first);          // no B before an A
     if (t == "ChainPrecedence") return G(imp(next(A), B));   // an A is immediately preceded by a B
     if (t == "Response") return G(imp(A, F(B)));
     if (t == "ChainResponse") return G(imp(A, next(B)));
     if (t == "RespExistence") return imp(F(A), F(B));
     if (t == "CoExistence") return conj(imp(F(A), F(B)), imp(F(B), F(A)));
-    if (t == "Succession") return conj(W(neg(B), A), G(imp(A, F(B))));
+    if (t == "Succession") return conj(W(neg(B), first), G(imp(A, F(B))));
     if (t == "ChainSuccession") return G(iff(A, next(B)));
     if (t == "AltResponse") return G(imp(A, next(until(neg(A), B))));
-    if (t == "AltPrecedence") return conj(W(neg(B), A), G(imp(A, next(W(neg(A), B)))));
+    if (t == "AltPrecedence") return conj(W(neg(B), first), G(imp(A, next(W(neg(A), B)))));
     if (t == "Choice") return disj(F(A), F(B));
     if (t == "ExclChoice") return conj(disj(F(A), F(B)), neg(conj(F(A), F(B))));
     if (t == "NotCoExistence") return neg(conj(F(A), F(B)));
@@ -149,7 +153,7 @@ Hml T(const L& f, const std::vector<DeclareAct>& args, Env& env) {
 }  // namespace
 
 Hml declare_to_hml(const Hml& clause, Env& env) {
-    return T(ltlf(clause.name, clause.count.value_or(1)), clause.args, env);
+    return T(ltlf(clause.name, clause.count.value_or(1), env.polyadic), clause.args, env);
 }
 
 Hml expand(const Hml& h, Env& env) {
@@ -359,6 +363,10 @@ void borders(const Cond& c, std::map<std::string, std::set<double>>& out) {
 bool owns(const ActionSpec& a, const std::string& v) {
     std::string e;
     switch (a.kind) {
+        case ActionSpec::Kind::together:
+            for (const auto& p : a.parts)
+                if (owns(p, v)) return true;
+            return false;
         case ActionSpec::Kind::call:
         case ActionSpec::Kind::ret: e = a.text; break;
         case ActionSpec::Kind::link: e = a.to; break;
@@ -371,6 +379,11 @@ bool owns(const ActionSpec& a, const std::string& v) {
 std::string representative(const ActionSpec& a) {
     auto fn = [](const std::string& e) { return e.find('.') == std::string::npos ? e + ".?" : e; };
     switch (a.kind) {
+        case ActionSpec::Kind::together: {
+            std::string s;
+            for (const auto& p : a.parts) s += (s.empty() ? "" : constituent_separator()) + representative(p);
+            return s;
+        }
         case ActionSpec::Kind::event: return "@" + a.text;
         case ActionSpec::Kind::call: return "τ⟨call:" + fn(a.text) + "⟩";
         case ActionSpec::Kind::ret: return "τ⟨ret:" + fn(a.text) + "⟩";
@@ -381,13 +394,20 @@ std::string representative(const ActionSpec& a) {
 }
 }  // namespace
 
-std::vector<Letter> representative_letters(const Alphabet& a) {
+std::vector<Letter> representative_letters(const Alphabet& a, bool polyadic) {
     // the labels
     std::vector<std::string> labels;
     for (const auto& s : a.activities) {
         const auto l = representative(s);
         if (std::find(labels.begin(), labels.end(), l) == labels.end()) labels.push_back(l);
     }
+    const std::size_t singles = labels.size();
+    if (polyadic)  // pairs of constituents (checked below for write conflicts)
+        for (std::size_t i = 0; i < singles; ++i)
+            for (std::size_t j = i + 1; j < singles; ++j)
+                if (labels[i].find(constituent_separator()) == std::string::npos &&
+                    labels[j].find(constituent_separator()) == std::string::npos)
+                    labels.push_back(labels[i] + constituent_separator() + labels[j]);
     labels.push_back("τ");  // a step that is none of the activities
     // each condition: its variables, and its convex pieces (true / false); nullopt: not linear
     const std::size_t k = a.conditions.size();
@@ -432,6 +452,23 @@ std::vector<Letter> representative_letters(const Alphabet& a) {
             }
         }
         if (relevant.size() > 12) throw std::runtime_error("more than 12 data conditions describe one step");
+        // a pair whose constituents write the same variable cannot happen together
+        if (const auto at = l.find(constituent_separator()); at != std::string::npos) {
+            const std::string l1 = l.substr(0, at), l2 = l.substr(at + constituent_separator().size());
+            auto writes_of = [&](const std::string& one) {
+                std::set<std::string> w;
+                for (std::size_t i = 0; i < k; ++i)
+                    for (std::size_t act : a.attached[i])
+                        if (act != SIZE_MAX && a.activities[act].matches(one))
+                            for (const auto& v : vars_of[i])
+                                if (owns(a.activities[act], v)) w.insert(v);
+                return w;
+            };
+            const auto w1 = writes_of(l1), w2 = writes_of(l2);
+            bool conflict = false;
+            for (const auto& v : w1) conflict = conflict || w2.contains(v);
+            if (conflict) continue;
+        }
         // every valuation of the relevant conditions, in convex pieces
         for (std::size_t mask = 0; mask < (std::size_t{1} << relevant.size()); ++mask) {
             std::vector<poly::Polyhedron> cells{poly::Polyhedron::top()};

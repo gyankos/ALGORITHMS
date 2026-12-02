@@ -30,6 +30,7 @@ struct Env {
     };
     std::map<std::string, Def> defs;
     std::size_t fresh = 0;
+    bool polyadic = false;  ///< Poly-DECLARE: steps with several constituents
     std::string fresh_name() { return "_Z" + std::to_string(fresh++); }
 };
 
@@ -78,7 +79,9 @@ Alphabet alphabet(const Hml& expanded, const Env& env);
 /// variables of the conditions on its activities; a step of no activity, the
 /// variables of the conditions on any step); the others keep their values.
 /// Conditions that are not linear are free: either truth value, no constraint.
-std::vector<Letter> representative_letters(const Alphabet& a);
+/// Polyadic: also every pair of activities as one step (their constituents), unless both
+/// write the same variable (they could not happen together: a race).
+std::vector<Letter> representative_letters(const Alphabet& a, bool polyadic = false);
 
 /// The graph of a formula over the given letters.
 struct Graph {

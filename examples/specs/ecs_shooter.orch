@@ -21,6 +21,8 @@ architecture Shooter;
 embedding bigram;
 tariff 0.001 per step;
 threshold 2;
+// Poly-DECLARE: steps of different threads that commute happen together
+concurrency polyadic;
 
 ontology "Components" {
   concept "Position" { "X": INTEGER "Y": INTEGER }
@@ -237,6 +239,11 @@ property one_faction : always { World.shot_team in [0, 2] };
 // some interleaving hits the enemy, some does not
 property a_hit_is_possible : possibly { World.enemy_hp == 20 };
 property a_miss_is_possible : possibly ({ World.enemy_hp == 30 } and [-] ff);
+
+// concurrency (Poly-DECLARE): the enemy may fire while the damage is applied -- the root of the
+// check-then-act race below -- while the player's own steps never happen together
+property fire_during_damage : possibly <together(call Damage.apply, call Projectiles.fire)> tt;
+property own_steps_in_order : always [together(call Movement.move, call Render.render)] ff;
 
 // the game as equations: health is kept, and a frame is eventually rendered
 equations game {
