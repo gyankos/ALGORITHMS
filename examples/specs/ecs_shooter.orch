@@ -259,3 +259,5 @@ property use_cases : Succession(call Projectiles.fire, call Entities.spawn)
                      and Precedence(call Movement.move, call Collision.resolve);
 generate use_cases traces 6 length [3, 7];
 generate Rendered traces 3 length [1, 3];
+// a correlation between two events: the frame drawn is the position moved to
+generate frame_after_move traces 4 length [2, 4];

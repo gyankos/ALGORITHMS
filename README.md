@@ -798,6 +798,39 @@ property or a variable. The pipeline is Declare → LTLf → HML (T) → graph, 
 * **The first configuration.** A formula with data conditions on the initial state starts
   with an `@start` step that carries that first configuration.
 
+**Data correlations through the Galois connection.** Data conditions can relate several
+variables and several events, for example
+`Response(call A.f where { A.f.x in [1, 5] }, call B.g where { B.g.y == A.f.x + 1 })`.
+They are handled by an abstract domain of convex polyhedra (`spec/polyhedra.hpp`): a
+polyhedron is a conjunction of linear constraints over rationals, manipulated exactly by
+Fourier–Motzkin elimination. The Galois connection is the usual one: α maps a set of stores
+to the smallest polyhedron containing it, and γ maps a polyhedron to its points. Negations,
+`!=`, disjunctions and the complement of an interval are split into convex pieces, so α∘γ is
+exact on the graph's conditions.
+
+* **Steps.** A step is a combination of truth values of the conditions describing it, one
+  convex piece of that combination each.
+* **What a step writes.** A step writes its own payload: for `call S.f`, the variables
+  `S.f.*` that its conditions mention. The other variables in its conditions (another
+  event's payload) are only read, which is what makes a correlation. A step of no activity
+  writes the variables no activity owns (the global state).
+* **The data in the graph.** Each graph state carries a polyhedron. A step's effect is
+  `post(P, W, C) = (∃W. P) ∧ C`, and a step whose result is empty is not an edge.
+  `pre(Q, W, C) = ∃W. (C ∧ Q)` is its adjoint: the states from which the step can choose its
+  values and land in Q. It is checked in `spec_tests` (post(P) meets Q exactly when P meets
+  pre(Q), on every combination tested), and code generation will use it.
+* **Trace values.** Values are found once per trace, so they stay consistent: each write
+  creates a fresh copy of the variable, and a point of the conjunction of the steps' pieces
+  is chosen, preferring integers. A step shows what it writes and the values it is
+  correlated with:
+
+```
+trace: τ⟨call:A.f⟩{A.f.x=1} · τ⟨call:B.g⟩{B.g.y=2}
+trace: τ⟨call:Render.render⟩{Render.render.x=1, World.player_x=1}
+```
+
+A condition that is not linear stays free (either truth value, no constraint on the data).
+
 Traces are then generated as in the paper: a bounded BFS builds a trie of distinct
 prefixes; from its deepest prefixes, simple paths lead to accepting states; those paths are
 padded with circuits, using min-coin change, up to the length range. For the ECS example

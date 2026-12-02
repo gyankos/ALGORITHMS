@@ -117,7 +117,7 @@ if(NOT MSVC)
   target_compile_options(services_lib PRIVATE -Wall -Wextra -Wpedantic)
 endif()
 # The orchestration language (grammar/Orchestration.g4): parser, driver, CLI.
-add_library(spec_lib src/spec/parser.cpp src/spec/driver.cpp src/spec/declare.cpp src/spec/tbox.cpp)
+add_library(spec_lib src/spec/parser.cpp src/spec/driver.cpp src/spec/declare.cpp src/spec/tbox.cpp src/spec/polyhedra.cpp)
 find_library(CADICAL_LIB cadical REQUIRED)
 find_path(CADICAL_INCLUDE cadical.hpp REQUIRED)
 target_include_directories(spec_lib PRIVATE ${CADICAL_INCLUDE})

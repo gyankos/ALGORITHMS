@@ -16,6 +16,7 @@
 #include <string>
 #include <vector>
 
+#include "spec/polyhedra.hpp"
 #include "spec/spec.hpp"
 
 namespace spec::declare {
@@ -49,7 +50,13 @@ struct Letter {
     std::vector<char> matched;                 ///< per activity of the alphabet
     std::vector<char> valuation;               ///< per data condition of the alphabet
     std::map<std::string, double> payload;     ///< a witness of the valuation (generation)
+    /// generation: the data of the step -- the variables it writes (its payload), and the convex
+    /// piece of its valuation (the conditions true, the others false) they satisfy afterwards
+    std::optional<poly::Polyhedron> cell;
+    std::set<std::string> writes;
+    std::set<std::string> reads;   ///< the other variables of the conditions on its activities (correlations)
     std::string to_string() const;
+    std::string to_string(const std::map<std::string, double>& values) const;  ///< with these payload values
 };
 
 /// The activities and the data conditions a formula (with its definitions) mentions.
@@ -64,9 +71,13 @@ struct Alphabet {
 Alphabet alphabet(const Hml& expanded, const Env& env);
 
 /// The steps to generate from: one representative label per activity (and
-/// one matching none), times the atoms of the data conditions -- the values
-/// of the variables split at the constants the conditions compare them with,
-/// a witness per combination of truth values (the atomisation of the paper).
+/// one matching none), times the atoms of the data conditions that describe
+/// it -- each combination of their truth values, split into convex polyhedra
+/// (the atomisation of the paper, for linear conditions over any number of
+/// variables: correlations included).  A step writes its payload (the
+/// variables of the conditions on its activities; a step of no activity, the
+/// variables of the conditions on any step); the others keep their values.
+/// Conditions that are not linear are free: either truth value, no constraint.
 std::vector<Letter> representative_letters(const Alphabet& a);
 
 /// The graph of a formula over the given letters.
@@ -83,6 +94,12 @@ struct Graph {
 /// Throws if the graph exceeds max_states.
 Graph build(const Hml& expanded, const Env& env, const Alphabet& a, std::vector<Letter> letters,
             std::size_t max_states = 20000);
+
+/// The values of a trace's steps: the payload of each step, consistent along
+/// the trace (each variable keeps its value until a step writes it again),
+/// found as a point of the conjunction of the steps' pieces over renamed
+/// copies of the variables (one per write), preferring integers.
+std::vector<std::map<std::string, double>> witness(const Graph& g, const std::vector<std::size_t>& trace);
 
 /// Up to `n` distinct accepted traces of length in [min, max] (as sequences of
 /// letters), by BoundedBFS and FastDepthGT.

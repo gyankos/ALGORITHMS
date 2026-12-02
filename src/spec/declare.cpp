@@ -186,12 +186,14 @@ Hml expand(const Hml& h, Env& env) {
 
 // ================================================================ the alphabet
 
-std::string Letter::to_string() const {
+std::string Letter::to_string() const { return to_string(payload); }
+
+std::string Letter::to_string(const std::map<std::string, double>& values) const {
     std::string s = label;
-    if (!payload.empty()) {
+    if (!values.empty()) {
         s += "{";
         bool first = true;
-        for (const auto& [k, v] : payload) {
+        for (const auto& [k, v] : values) {
             std::ostringstream o;
             o << v;
             s += (first ? "" : ", ") + k + "=" + o.str();
@@ -352,6 +354,20 @@ void borders(const Cond& c, std::map<std::string, std::set<double>>& out) {
                 out[c.sides[i].target.to_string()].insert(value(c.sides[1 - i], {}));
 }
 
+/// Whether the variable is part of the activity's payload: the parameters of the function called
+/// (S.f.x for call S.f, any S.… for call S), the variables of an event or action named so.
+bool owns(const ActionSpec& a, const std::string& v) {
+    std::string e;
+    switch (a.kind) {
+        case ActionSpec::Kind::call:
+        case ActionSpec::Kind::ret: e = a.text; break;
+        case ActionSpec::Kind::link: e = a.to; break;
+        case ActionSpec::Kind::event:
+        case ActionSpec::Kind::action: e = a.text; break;
+    }
+    return v.rfind(e + ".", 0) == 0;
+}
+
 std::string representative(const ActionSpec& a) {
     auto fn = [](const std::string& e) { return e.find('.') == std::string::npos ? e + ".?" : e; };
     switch (a.kind) {
@@ -373,58 +389,78 @@ std::vector<Letter> representative_letters(const Alphabet& a) {
         if (std::find(labels.begin(), labels.end(), l) == labels.end()) labels.push_back(l);
     }
     labels.push_back("τ");  // a step that is none of the activities
-    // the atoms: the variables' values split at the borders
-    std::map<std::string, std::set<double>> b;
-    for (const auto& c : a.conditions) borders(c, b);
-    std::vector<std::pair<std::string, std::vector<double>>> points;
-    for (const auto& [var, cs] : b) {
-        std::set<double> p;
-        if (cs.empty()) p = {0, 1};
-        double prev = std::numeric_limits<double>::quiet_NaN();
-        for (double c : cs) {
-            p.insert(c - 1);
-            p.insert(c);
-            p.insert(c + 1);
-            if (!std::isnan(prev)) p.insert((prev + c) / 2);
-            prev = c;
-        }
-        points.emplace_back(var, std::vector<double>(p.begin(), p.end()));
-    }
-    std::vector<std::pair<std::vector<char>, std::map<std::string, double>>> valuations;
-    std::set<std::vector<char>> seen;
-    std::vector<std::size_t> digit(points.size(), 0);
-    for (std::size_t tried = 0; tried < 100000; ++tried) {
-        std::map<std::string, double> w;
-        for (std::size_t i = 0; i < points.size(); ++i) w[points[i].first] = points[i].second[digit[i]];
-        std::vector<char> val;
-        for (const auto& c : a.conditions) val.push_back(holds(c, w));
-        if (seen.insert(val).second) valuations.emplace_back(val, w);
-        std::size_t i = 0;
-        while (i < points.size() && ++digit[i] == points[i].second.size()) digit[i++] = 0;
-        if (i == points.size()) break;
-    }
-    // the variables of a condition, to show in the payload of the steps it describes
-    std::vector<std::set<std::string>> vars_of(a.conditions.size());
-    for (std::size_t i = 0; i < a.conditions.size(); ++i) {
+    // each condition: its variables, and its convex pieces (true / false); nullopt: not linear
+    const std::size_t k = a.conditions.size();
+    std::vector<std::set<std::string>> vars_of(k);
+    std::vector<std::optional<std::vector<poly::Polyhedron>>> yes(k), no(k);
+    for (std::size_t i = 0; i < k; ++i) {
         std::map<std::string, std::set<double>> v;
         borders(a.conditions[i], v);
-        for (const auto& [k, x] : v) vars_of[i].insert(k);
+        for (const auto& [x, cs] : v) vars_of[i].insert(x);
+        yes[i] = poly::pieces(a.conditions[i], true);
+        no[i] = poly::pieces(a.conditions[i], false);
     }
     std::vector<Letter> out;
-    for (const auto& l : labels)
-        for (const auto& [val, w] : valuations) {
-            Letter x;
-            x.label = l;
-            for (const auto& s : a.activities) x.matched.push_back(s.matches(l));
-            x.valuation = val;
-            for (std::size_t i = 0; i < a.conditions.size(); ++i) {
-                bool shown = false;
-                for (std::size_t act : a.attached[i]) shown = shown || act == SIZE_MAX || x.matched[act];
-                if (shown)
-                    for (const auto& v : vars_of[i]) x.payload[v] = w.at(v);
+    for (const auto& l : labels) {
+        Letter base;
+        base.label = l;
+        for (const auto& s : a.activities) base.matched.push_back(s.matches(l));
+        bool activity = false;
+        for (char m : base.matched) activity = activity || m;
+        // the conditions describing the step: those on its activities, and those on any step
+        std::vector<std::size_t> relevant;
+        for (std::size_t i = 0; i < k; ++i) {
+            bool on_it = false, on_any = false;
+            for (std::size_t act : a.attached[i]) {
+                if (act == SIZE_MAX) on_any = true;
+                else if (base.matched[act]) on_it = true;
             }
-            out.push_back(std::move(x));
+            if (on_it || on_any) relevant.push_back(i);
+            // the payload, what the step writes: the variables of its activities (call S.f: S.f.*) in
+            // the conditions on them; the others (another event's payload: a correlation) are read.
+            // A step of no activity writes the variables owned by no activity (the global state).
+            for (const auto& v : vars_of[i]) {
+                if (on_it) {
+                    for (std::size_t act = 0; act < a.activities.size(); ++act)
+                        if (base.matched[act] && owns(a.activities[act], v)) base.writes.insert(v);
+                    if (!base.writes.contains(v)) base.reads.insert(v);
+                } else if (!activity && on_any) {
+                    bool owned = false;
+                    for (const auto& act : a.activities) owned = owned || owns(act, v);
+                    if (!owned) base.writes.insert(v);
+                }
+            }
         }
+        if (relevant.size() > 12) throw std::runtime_error("more than 12 data conditions describe one step");
+        // every valuation of the relevant conditions, in convex pieces
+        for (std::size_t mask = 0; mask < (std::size_t{1} << relevant.size()); ++mask) {
+            std::vector<poly::Polyhedron> cells{poly::Polyhedron::top()};
+            Letter x = base;
+            x.valuation.assign(k, 0);
+            for (std::size_t r = 0; r < relevant.size() && !cells.empty(); ++r) {
+                const std::size_t i = relevant[r];
+                const bool truth = (mask >> r) & 1;
+                x.valuation[i] = truth;
+                const auto& p = truth ? yes[i] : no[i];
+                if (!p) continue;  // not linear: free
+                std::vector<poly::Polyhedron> next;
+                for (const auto& c : cells)
+                    for (const auto& q : *p) {
+                        auto m = c.meet(q);
+                        if (!m.empty()) next.push_back(m);
+                    }
+                cells = std::move(next);
+            }
+            for (const auto& c : cells) {
+                Letter y = x;
+                y.cell = c;
+                if (auto pt = c.point())
+                    for (const auto& v : y.writes)
+                        if (pt->contains(v)) y.payload[v] = pt->at(v).to_double();
+                out.push_back(std::move(y));
+            }
+        }
+    }
     return out;
 }
 
@@ -542,74 +578,96 @@ std::size_t Graph::edge_count() const {
 
 Graph build(const Hml& expanded, const Env& env, const Alphabet& a, std::vector<Letter> letters, std::size_t max_states) {
     Progress pr{env, a, {}};
-    Graph g;
+    // a state: the formula still to satisfy, and (when generating) the polyhedron of the data
+    struct S {
+        Hml f;
+        poly::Polyhedron p;
+        bool start = false;
+    };
+    std::vector<S> st;
+    std::vector<std::vector<std::pair<std::size_t, std::size_t>>> edges;
     std::map<std::string, std::size_t> index;
-    std::vector<Hml> formula;
-    auto state = [&](Hml h) {
-        const auto key = h.to_string();
+    auto state = [&](S x) {
+        const auto key = x.start ? std::string("<start>") : x.f.to_string() + " | " + x.p.key();
         auto it = index.find(key);
-        if (it != index.end()) return it->second;
-        if (formula.size() >= max_states)
+        if (it != index.end()) return std::make_pair(it->second, false);
+        if (st.size() >= max_states)
             throw std::runtime_error("the graph of the specification exceeds " + std::to_string(max_states) + " states");
-        index.emplace(key, formula.size());
-        formula.push_back(std::move(h));
-        g.edges.emplace_back();
-        return formula.size() - 1;
+        index.emplace(key, st.size());
+        st.push_back(std::move(x));
+        edges.emplace_back();
+        return std::make_pair(st.size() - 1, true);
+    };
+    const bool data = std::any_of(letters.begin(), letters.end(), [](const Letter& l) { return l.cell.has_value(); });
+    std::set<std::string> all_vars;
+    for (const auto& l : letters) all_vars.insert(l.writes.begin(), l.writes.end());
+    for (const auto& c : a.conditions) {
+        std::map<std::string, std::set<double>> v;
+        borders(c, v);
+        for (const auto& [x, cs] : v) all_vars.insert(x);
+    }
+    auto step_data = [&](const poly::Polyhedron& p, const Letter& l) {
+        return l.cell ? poly::post(p, l.writes, *l.cell) : p;
     };
     std::vector<std::string> unfolding;
-    // the initial state: the data conditions at the start need a first configuration
+    std::deque<std::size_t> todo;
+    std::size_t initial;
+    std::vector<Letter> all = letters;
     bool start_data = false;
     try {
-        g.initial = state(pr.now(expanded, nullptr, unfolding));
+        initial = state(S{pr.now(expanded, nullptr, unfolding), poly::Polyhedron::top()}).first;
+        todo.push_back(initial);
     } catch (const std::invalid_argument& e) {
         if (std::string(e.what()) != "data") throw;
         start_data = true;
     }
-    std::vector<Letter> all = letters;
     if (start_data) {
-        // a virtual first step, "@start", carrying the initial configuration
-        g.initial = state(h_ff());  // placeholder, replaced below
-        formula[g.initial] = h_tt();
-        index.clear();
-        index.emplace("<start>", g.initial);
-        std::set<std::vector<char>> vals;
-        for (const auto& l : letters)
-            if (vals.insert(l.valuation).second) {
-                Letter s = l;
-                s.label = "@start";
-                std::fill(s.matched.begin(), s.matched.end(), 0);
-                all.push_back(s);
-                unfolding.clear();
-                const std::size_t d = state(pr.now(expanded, &s.valuation, unfolding));
-                g.edges[g.initial].emplace_back(all.size() - 1, d);
-            }
+        // a virtual first step, "@start", carrying the first configuration: it writes every variable
+        initial = state(S{h_tt(), poly::Polyhedron::top(), true}).first;
+        std::set<std::string> seen;
+        for (const auto& l : letters) {
+            bool activity = false;
+            for (char m : l.matched) activity = activity || m;
+            if (data ? activity : false) continue;  // generating: the valuations of a step of no activity
+            const auto key = std::string(l.valuation.begin(), l.valuation.end()) + (l.cell ? l.cell->key() : "");
+            if (!seen.insert(key).second) continue;
+            Letter s0 = l;
+            s0.label = "@start";
+            std::fill(s0.matched.begin(), s0.matched.end(), 0);
+            s0.writes = all_vars;
+            all.push_back(s0);
+            unfolding.clear();
+            const auto p = step_data(poly::Polyhedron::top(), s0);
+            if (p.empty()) continue;
+            const auto [d, fresh] = state(S{pr.now(expanded, &s0.valuation, unfolding), p});
+            edges[initial].emplace_back(all.size() - 1, d);
+            if (fresh) todo.push_back(d);
+        }
     }
-    std::deque<std::size_t> todo;
-    for (std::size_t q = 0; q < formula.size(); ++q)
-        if (q != g.initial || !start_data) todo.push_back(q);
     std::set<std::size_t> done;
     while (!todo.empty()) {
         const std::size_t q = todo.front();
         todo.pop_front();
         if (!done.insert(q).second) continue;
-        if (formula[q].kind == Hml::Kind::ff) continue;  // dead
+        if (st[q].f.kind == Hml::Kind::ff) continue;  // dead
         for (std::size_t i = 0; i < letters.size(); ++i) {
             unfolding.clear();
-            Hml next = pr.now(pr.step(formula[q], letters[i]), &letters[i].valuation, unfolding);
+            Hml next = pr.now(pr.step(st[q].f, letters[i]), &letters[i].valuation, unfolding);
             if (next.kind == Hml::Kind::ff) continue;  // a step that violates
-            const std::size_t before = formula.size();
-            const std::size_t d = state(std::move(next));
-            g.edges[q].emplace_back(i, d);
-            if (d >= before) todo.push_back(d);
+            poly::Polyhedron p = step_data(st[q].p, letters[i]);
+            if (p.empty()) continue;  // the data cannot be so
+            const auto [d, fresh] = state(S{std::move(next), std::move(p)});
+            edges[q].emplace_back(i, d);
+            if (fresh) todo.push_back(d);
         }
     }
     // accepting, then pruning the states from which no accepting one is reachable
-    const std::size_t n = formula.size();
+    const std::size_t n = st.size();
     std::vector<char> acc(n, 0), live(n, 0);
-    for (std::size_t q = 0; q < n; ++q) acc[q] = !(start_data && q == g.initial) && Progress::end(formula[q]);
+    for (std::size_t q = 0; q < n; ++q) acc[q] = !st[q].start && Progress::end(st[q].f);
     std::vector<std::vector<std::size_t>> pred(n);
     for (std::size_t q = 0; q < n; ++q)
-        for (const auto& [l, d] : g.edges[q]) pred[d].push_back(q);
+        for (const auto& [l, d] : edges[q]) pred[d].push_back(q);
     std::deque<std::size_t> back;
     for (std::size_t q = 0; q < n; ++q)
         if (acc[q]) {
@@ -625,29 +683,62 @@ Graph build(const Hml& expanded, const Env& env, const Alphabet& a, std::vector<
                 back.push_back(p);
             }
     }
-    std::vector<std::size_t> renumber(n, SIZE_MAX);
     Graph out;
     out.letters = std::move(all);
+    if (!live[initial]) {  // unsatisfiable: nothing left
+        out.pruned = n;
+        return out;
+    }
+    std::vector<std::size_t> renumber(n, SIZE_MAX);
     for (std::size_t q = 0; q < n; ++q)
         if (live[q]) {
             renumber[q] = out.states.size();
-            out.states.push_back(start_data && q == g.initial ? "<start>" : formula[q].to_string());
+            out.states.push_back(st[q].start ? "<start>" : st[q].f.to_string() + (data ? " | " + st[q].p.key() : ""));
             out.accepting.push_back(acc[q]);
         }
     out.pruned = n - out.states.size();
     out.edges.resize(out.states.size());
     for (std::size_t q = 0; q < n; ++q)
         if (live[q])
-            for (const auto& [l, d] : g.edges[q])
+            for (const auto& [l, d] : edges[q])
                 if (live[d]) out.edges[renumber[q]].emplace_back(l, renumber[d]);
-    if (!live[g.initial]) {  // unsatisfiable: nothing left
-        out.states.clear();
-        out.accepting.clear();
-        out.edges.clear();
-        out.pruned = n;
-        return out;
+    out.initial = renumber[initial];
+    return out;
+}
+
+std::vector<std::map<std::string, double>> witness(const Graph& g, const std::vector<std::size_t>& trace) {
+    // rename: each write makes a fresh copy of the variable; the steps' pieces over the current copies
+    std::map<std::string, std::size_t> version;
+    auto name = [&](const std::string& v) { return v + "#" + std::to_string(version[v]); };
+    std::vector<poly::Constraint> all;
+    std::vector<std::map<std::string, std::string>> written(trace.size());
+    for (std::size_t i = 0; i < trace.size(); ++i) {
+        const Letter& l = g.letters.at(trace[i]);
+        for (const auto& v : l.writes) {
+            ++version[v];
+            written[i][v] = name(v);
+        }
+        for (const auto& v : l.reads)
+            if (!l.writes.contains(v)) written[i][v] = name(v);  // shown: the value it is correlated with
+        if (!l.cell) continue;
+        for (const auto& c : l.cell->constraints()) {
+            poly::Constraint r{poly::Linear{{}, c.e.constant}, c.strict};
+            for (const auto& [x, a] : c.e.coef) r.e.coef[name(x)] = a;
+            all.push_back(r);
+        }
     }
-    out.initial = renumber[g.initial];
+    std::vector<std::map<std::string, double>> out(trace.size());
+    const poly::Polyhedron p(all);
+    const auto pt = p.point();
+    if (!pt) return out;  // cannot happen on a path of the graph (its polyhedra are exact)
+    for (std::size_t i = 0; i < trace.size(); ++i)
+        for (const auto& [v, n] : written[i]) {
+            auto it = pt->find(n);
+            // a write no constraint mentions: any value (the step's own witness)
+            const auto& l = g.letters.at(trace[i]);
+            if (it != pt->end()) out[i][v] = it->second.to_double();
+            else if (l.payload.contains(v)) out[i][v] = l.payload.at(v);
+        }
     return out;
 }
 

@@ -1039,7 +1039,9 @@ Report run(const Specification& spec, const RunOptions& opt) {
             std::set<std::string> shown;
             for (const auto& t : declare::traces(graph, 4 * gen.traces, gen.min_length, gen.max_length)) {
                 std::string line;
-                for (std::size_t l : t) line += (line.empty() ? "" : " · ") + graph.letters[l].to_string();
+                const auto values = declare::witness(graph, t);  // consistent along the trace
+                for (std::size_t i = 0; i < t.size(); ++i)
+                    line += (line.empty() ? "" : " · ") + graph.letters[t[i]].to_string(values[i]);
                 if (line.empty()) line = "(the empty trace)";
                 if (shown.insert(line).second && gm.traces.size() < gen.traces) gm.traces.push_back(line);
             }

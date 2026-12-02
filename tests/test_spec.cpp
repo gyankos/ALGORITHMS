@@ -10,6 +10,7 @@
 #include "spec/spec.hpp"
 #include "spec/declare.hpp"
 #include "spec/tbox.hpp"
+#include "spec/polyhedra.hpp"
 #include <functional>
 #include <set>
 
@@ -462,7 +463,7 @@ static void test_ecs() {
     if (!r.certified) std::cerr << r.to_string();
     CHECK(r.certified);
     CHECK(r.intents.size() == 2 && r.intents[0].outputs == (std::vector<std::string>{"20", "30"}));
-    CHECK(r.generated.size() == 2 && r.generated[0].states > 0 && !r.generated[0].traces.empty());
+    CHECK(r.generated.size() == 3 && r.generated[0].states > 0 && !r.generated[0].traces.empty());
     // the check-then-act race: the enemy's shot lands between the check and the damage
     const auto race = spec::run(spec::parse(read("ecs_shooter.orch") + "property race : always [call Damage.apply] { World.shot_team == 1 };\n"));
     CHECK(!race.certified && !race.properties.back().holds);
@@ -558,6 +559,91 @@ static void test_tbox() {
     CHECK(parse_fails_at("architecture X;\ntbox bound 0 { }", 2));
 }
 
+static spec::Cond cond_of(const std::string& text) {
+    return spec::parse("architecture X; property p : { " + text + " };").properties[0].formula.data;
+}
+
+/// The polyhedra: the Galois connection with the conditions, and the transformers.
+static void test_polyhedra() {
+    using namespace spec::poly;
+    auto one = [](const std::string& c) { return (*pieces(cond_of(c)))[0]; };
+    CHECK(one("x >= 1 && x <= 3").point()->at("x") == Q(mdf::BigInt(1)));
+    CHECK(one("x > 1 && x < 2 && y == x + 1").point().has_value());
+    CHECK(pieces(cond_of("x > 1 && x < 1"))->empty());
+    CHECK(pieces(cond_of("x != 2"))->size() == 2);
+    CHECK(pieces(cond_of("!(x in [0, 10))"))->size() == 2);
+    CHECK(!pieces(cond_of("x * y > 2")).has_value());           // not linear
+    CHECK(one("x <= 3 && x >= 3").key() == one("x == 3").key());  // canonical
+    CHECK(one("x <= 3 && x <= 5 && x <= 4").key() == one("x <= 3").key());  // redundancy removed
+    // ∃: the projection of x - y == 1 && x in [0, 2] on y is y in [-1, 1]
+    const auto p = one("x - y == 1 && x in [0, 2]").forget({"x"});
+    CHECK(p.key() == one("y in [-1, 1]").key());
+    CHECK(one("x in [0, 5]").includes(one("x in [1, 2]")) && !one("x in [1, 2]").includes(one("x in [0, 5]")));
+    // every point of every piece satisfies the condition (γ∘α is exact on these)
+    for (const char* c : {"x != 2 && x in [0, 4]", "!(x - y in [1, 3]) && y > 0", "x + 2 * y == 7 || x < -3", "!(x <= y && y <= 2 * x)"}) {
+        for (const bool truth : {true, false}) {
+            const auto ps = pieces(cond_of(c), truth);
+            for (const auto& piece : *ps) {
+                const auto pt = piece.point();
+                CHECK(pt.has_value());
+                std::map<std::string, double> v;
+                for (const auto& [k, q] : *pt) v[k] = q.to_double();
+                if (!v.contains("x")) v["x"] = 0;
+                if (!v.contains("y")) v["y"] = 0;
+                CHECK(spec::declare::holds(cond_of(c), v) == truth);
+            }
+        }
+    }
+    // the adjunction of the transformers: post(P) meets Q iff P meets pre(Q), for every P, Q, step
+    const std::vector<std::string> cs = {"x in [0, 3]", "x - y >= 2", "y in [1, 4] && x <= y", "x + y == 5", "x > 10", "y < 0"};
+    int checked = 0;
+    for (const auto& a : cs)
+        for (const auto& b : cs)
+            for (const auto& c : cs)
+                for (const std::set<std::string>& w : {std::set<std::string>{"x"}, std::set<std::string>{"y"}, std::set<std::string>{"x", "y"}}) {
+                    const auto P = one(a), Qp = one(b), C = one(c);
+                    CHECK(post(P, w, C).meet(Qp).empty() == P.meet(pre(Qp, w, C)).empty());
+                    ++checked;
+                }
+    CHECK(checked == 6 * 6 * 6 * 3);
+}
+
+/// Correlations in generated traces: the data of every step satisfies its conditions, along the trace.
+static void test_correlations() {
+    const auto sp = spec::parse(R"(architecture C;
+property m : Response(call A.f where { A.f.x in [1, 5] }, call B.g where { B.g.y == A.f.x + 1 })
+             and Precedence(call A.f, call B.g) and Existence(call B.g where { B.g.y >= 3 });
+)");
+    spec::declare::Env env;
+    const auto x = spec::declare::expand(sp.properties[0].formula, env);
+    const auto al = spec::declare::alphabet(x, env);
+    const auto g = spec::declare::build(x, env, al, spec::declare::representative_letters(al));
+    const auto ts = spec::declare::traces(g, 40, 2, 5);
+    CHECK(ts.size() == 40);
+    std::size_t correlated = 0;
+    for (const auto& t : ts) {
+        const auto values = spec::declare::witness(g, t);
+        std::map<std::string, double> store;
+        for (std::size_t i = 0; i < t.size(); ++i) {
+            for (const auto& [k, v] : values[i]) store[k] = v;
+            const auto& l = g.letters[t[i]];
+            for (std::size_t c = 0; c < al.conditions.size(); ++c) {
+                bool relevant = false;
+                for (std::size_t act : al.attached[c]) relevant = relevant || act == SIZE_MAX || l.matched[act];
+                if (!relevant) continue;
+                if (spec::declare::holds(al.conditions[c], store) != static_cast<bool>(l.valuation[c])) {
+                    std::cerr << "  step " << i << " " << l.to_string(values[i]) << ": " << spec::to_string(al.conditions[c]) << "\n";
+                    CHECK(false);
+                }
+            }
+            if (l.label.find("B.g") != std::string::npos && store.contains("A.f.x") && store["B.g.y"] == store["A.f.x"] + 1) ++correlated;
+        }
+        for (const auto& v : values)
+            for (const auto& [k, q] : v) CHECK(q == static_cast<double>(static_cast<long>(q)));  // integers, here
+    }
+    CHECK(correlated > 0);
+}
+
 int main() {
     test_parser();
     test_certified();
@@ -570,6 +656,8 @@ int main() {
     test_equations_and_declare_on_runs();
     test_ecs();
     test_tbox();
+    test_polyhedra();
+    test_correlations();
     if (failures) {
         std::cerr << failures << " failure(s)\n";
         return 1;
