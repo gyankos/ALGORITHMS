@@ -1,0 +1,244 @@
+// formallogic -- components of While functions, deployed in ambients, compiled
+// to finite-control mobile ambients with Multi-CCS synchronisation and
+// FRA-style registers.
+// GNU GPL v3 or later (see COPYING).
+//
+// The architecture (after Wright#, Chondamrongkul, Sun & Warren, SEKE 2019:
+// components with ports, connectors with roles, attachments):
+//
+//  * Locations are ambients.  Each owns its variables: only the functions of
+//    the components deployed there read or write them.  Values leave a
+//    location only by message passing, as arguments and results of calls.
+//  * A component lives in one location and offers functions (its ports).  It
+//    is a single process serving one invocation at a time:
+//        Srv_C = Σ_f  call_C_f?(params_f) . body_f . ret_C_f!(result_f) . Srv_C
+//    so two functions of one component never run concurrently.  A function
+//    may call functions of the same component (inlined, since the component
+//    is busy serving the caller) or of other components; recursion, direct or
+//    mutual, is rejected.
+//  * Connectors are compiled from the calls (the roles caller/callee):
+//      - same location: a local Multi-CCS handshake on call_D_g / ret_D_g;
+//      - other location: an RPC by mobile ambients.  The caller computes the
+//        arguments, puts them in the payload registers of a messenger
+//            rq_k[ out L . in M . call_D_g!(payload) . ret_D_g?(r) .
+//                  rt_k[ out M . in L . go_k? . x:=r . continuation ] ]
+//        which the callee's location opens (open rq_k), and whose reply rt_k
+//        the caller's location opens (open rt_k . go_k!).  The continuation of
+//        the caller travels with the messenger: the caller is blocked.
+//  * Clients (the environment) live in ambients of their own and invoke one
+//    function with inputs read FRA-style (any value, locally or globally fresh).
+//
+// Each function is a While statement (mdf::Stm, or the extension below with
+// calls and atomic blocks) with an API contract, from the interval domain of
+// mdf/contract.hpp: input intervals for its parameters, an output interval for
+// its result, and optional bounds on internal variables.  A location variable
+// may carry an invariant, which every function writing it must maintain.
+//
+// Race conditions can only arise inside a location: two functions of
+// *different* components deployed in the same location that access the same
+// location variable, one of them writing it.  `races()` lists them.  They are
+// prevented by locks: a lock process per variable,
+//        Lock_v = lock_v? . unlock_v? . Lock_v
+// and an atomic region acquires all its locks in one Multi-CCS transaction
+//        ⌊lock_v1!⌋ . ⌊lock_v2!⌋ . … . lock_vn! . body . unlock_v1! . … . unlock_vn!
+// so there is no deadlock on lock order.  Atomic regions are declared by the
+// programmer (atomic { … }), or inserted by SyncPolicy::automatic around each
+// maximal call-free run of statements that touches a racy variable.
+//
+// Verification (`verify`) is modular, assume-guarantee: each function is
+// reduced to a plain While program and checked by mdf::absint::verify:
+//   * its parameters are inputs, in their input intervals;
+//   * the location variables it reads are inputs within their invariants, and
+//     the ones that another component of the location writes are re-read
+//     within their invariants before every statement outside atomic regions
+//     (interference);
+//   * a call x := D.g(e⃗) checks each argument against g's input interval (an
+//     obligation) and gives x any value of g's output interval;
+//   * the result must lie in the output interval, the bounded internal
+//     variables and the written location variables in their bounds.
+// The compiled system then checks at run time only what was not proven
+// (Monitoring::unproven): a call whose arguments are not guaranteed is refused,
+// and the computation aborts (event @abort:…) instead of running outside the
+// contract; clients always check the inputs they pass.
+#pragma once
+
+#include <map>
+#include <optional>
+#include <set>
+#include <string>
+#include <vector>
+
+#include "ambient/data.hpp"
+#include "mdf/contract.hpp"
+
+namespace amb::arch {
+
+using mdf::absint::InputSpec;
+using mdf::absint::Interval;
+
+/// A While statement extended with calls and atomic regions.
+struct Stm {
+    enum class Kind { skip, assign, seq, ite, loop, call, atomic };
+    Kind kind = Kind::skip;
+    nat var = 0;                  ///< assign
+    std::optional<Expr> value;    ///< assign
+    std::optional<BExpr> cond;    ///< ite, loop
+    std::vector<Stm> kids;        ///< seq; ite (then, else); loop (body); atomic (body)
+    std::optional<nat> result;    ///< call: x in x := D.g(args)
+    std::string component, function;
+    std::vector<Expr> args;
+    std::set<nat> locks;          ///< atomic: the variables to lock (empty: every location variable it accesses)
+};
+
+Stm skip();
+Stm assign(nat x, Expr e);
+Stm seq(std::vector<Stm> ss);
+Stm ite(BExpr b, Stm t, Stm f);
+Stm loop(BExpr b, Stm body);
+Stm call(nat x, std::string component, std::string function, std::vector<Expr> args);  ///< x := D.g(args)
+Stm call(std::string component, std::string function, std::vector<Expr> args);         ///< D.g(args)
+Stm atomic(Stm body);
+/// A plain While statement (mdf/syntax.hpp) as a body.
+Stm from_while(const mdf::Stm& s);
+
+std::string show(const Stm& s, const Naming& names = {}, int indent = 0);
+
+/// The contract of a function's API.
+struct Api {
+    std::map<nat, InputSpec> inputs;  ///< parameter ↦ input interval
+    std::optional<Interval> output;   ///< interval of the result
+    std::map<nat, Interval> internal; ///< optional bounds on internal variables
+
+    Api& input(nat p, Interval range, bool exact_only = false) {
+        inputs[p] = InputSpec{std::move(range), exact_only};
+        return *this;
+    }
+    Api& returns(Interval range) {
+        output = std::move(range);
+        return *this;
+    }
+    Api& bound(nat x, Interval range) {
+        internal[x] = std::move(range);
+        return *this;
+    }
+};
+
+struct Function {
+    std::string name;
+    std::vector<nat> params;     ///< registers private to the component
+    Stm body;
+    std::optional<Expr> result;  ///< returned value, if any
+    Api api;
+};
+
+struct Component {
+    std::string name;
+    std::string location;
+    std::vector<Function> functions;
+};
+
+struct Client {
+    std::string name;
+    std::string component, function;
+    std::vector<InputMode> modes;  ///< how each argument is read
+    bool repeat = false;           ///< invoke again after each answer
+    std::vector<nat> args;         ///< its registers (created by Architecture::client)
+    std::optional<nat> result;
+};
+
+struct Race {
+    std::string location;
+    nat var = 0;
+    std::string first, second;  ///< "C.f", "D.g"
+    bool write_write = false;   ///< both write (else one reads, the other writes)
+};
+
+struct FunctionReport {
+    std::string function;  ///< "C.f"
+    bool verified = true;
+    struct Item {
+        std::string what;  ///< "argument 1 of Calc.sqrt", "result", "bound of A.x", "invariant of A.x"
+        nat label = 0;
+        Interval required, computed;
+        bool proven = false;
+    };
+    std::vector<Item> obligations;
+    std::vector<std::string> warnings;
+    std::set<nat> unproven_args;      ///< synthetic call-site argument variables not proven (internal use)
+    std::set<std::string> unproven;   ///< "result", "bound:<x>", "arg:<site>:<i>"
+    std::string to_string() const;
+};
+
+enum class SyncPolicy { none, automatic };
+enum class Monitoring { unproven, always, never };
+
+struct CompileOptions {
+    SyncPolicy sync = SyncPolicy::automatic;
+    Monitoring monitoring = Monitoring::unproven;
+    mdf::MathConfig math{};
+};
+
+struct Compiled {
+    P system;
+    Defs defs;
+    RegisterTable regs;
+    FiniteControl control;
+    std::vector<std::string> notes;  ///< what is not protected, what is monitored
+    std::vector<FunctionReport> reports;
+};
+
+class Architecture {
+public:
+    void location(const std::string& name);
+    /// A variable of a location (an ambient), with an optional initial value and invariant.
+    nat variable(const std::string& location, const std::string& name, std::optional<mdf::Number> init = {},
+                 std::optional<Interval> invariant = {});
+    void component(const std::string& name, const std::string& location);
+    /// A register private to a component (parameters, temporaries): "C.name".
+    nat local(const std::string& component, const std::string& name);
+    void define(const std::string& component, Function f);
+    /// A client invoking component.function; returns it (with its registers).
+    const Client& client(const std::string& name, const std::string& component, const std::string& function,
+                         std::vector<InputMode> modes = {}, bool repeat = false);
+
+    const RegisterTable& registers() const noexcept { return regs_; }
+    const std::vector<Component>& components() const noexcept { return components_; }
+    const std::vector<std::string>& locations() const noexcept { return locations_; }
+    const std::vector<Client>& clients() const noexcept { return clients_; }
+    const Function& function(const std::string& component, const std::string& name) const;
+    const Component& component(const std::string& name) const;
+    std::optional<Interval> invariant(nat x) const;
+
+    /// Throws std::invalid_argument on: a variable used outside its location or
+    /// component, an unknown callee, a wrong arity, recursion, a call or a
+    /// nested atomic block inside an atomic block, a contract on a non-parameter.
+    void validate() const;
+
+    /// Location variables read / written by C.f (with the same-component calls inlined).
+    std::set<nat> reads_of(const std::string& component, const std::string& function) const;
+    std::set<nat> writes_of(const std::string& component, const std::string& function) const;
+
+    std::vector<Race> races() const;
+    /// The racy variables of a location.
+    std::set<nat> racy(const std::string& location) const;
+
+    /// Verify every function; with SyncPolicy::automatic, as protected by the
+    /// atomic regions the compiler inserts (no interference inside them).
+    std::vector<FunctionReport> verify(const mdf::MathConfig& math = {}, SyncPolicy sync = SyncPolicy::none) const;
+
+    Compiled compile(const CompileOptions& opt = {}) const;
+
+private:
+    RegisterTable regs_;
+    std::vector<std::string> locations_;
+    std::vector<Component> components_;
+    std::vector<Client> clients_;
+    std::map<nat, Interval> invariants_;
+};
+
+/// "client_<name>": the ambient of a client.
+std::string client_ambient(const std::string& name);
+/// The membership test e ∈ I as a test of the While language.
+BExpr in_interval(const Expr& e, const Interval& range);
+
+}  // namespace amb::arch

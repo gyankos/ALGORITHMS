@@ -1,0 +1,506 @@
+// formallogic -- tests of finite-control mobile ambients with Multi-CCS,
+// registers (concrete / FRA-style symbolic) and components.
+// GNU GPL v3 or later (see COPYING).
+#include <deque>
+#include <iostream>
+#include <set>
+
+#include <hml/hml.h>
+
+#include "ambient/architecture.hpp"
+#include "mdf/program_graph.hpp"
+
+static int failures = 0;
+#define CHECK(c)                                                                         \
+    do {                                                                                 \
+        if (!(c)) {                                                                      \
+            ++failures;                                                                  \
+            std::cerr << __FILE__ << ":" << __LINE__ << ": CHECK failed: " #c << "\n";   \
+        }                                                                                \
+    } while (0)
+
+using namespace amb;
+using mdf::Number;
+using mdf::Var;
+
+static std::size_t stuck_states(const LTS& lts) {
+    return mdf::holds(lts, hml_formula::LBOX(Act(true), hml_formula::FALSEHOOD())).size();
+}
+
+static bool has_action(const LTS& lts, const std::string& needle) {
+    for (const auto& a : lts.A)
+        if (a.find(needle) != std::string::npos) return true;
+    return false;
+}
+
+static StringSet actions_with(const LTS& lts, const std::string& needle) {
+    StringSet s;
+    for (const auto& a : lts.A)
+        if (a.find(needle) != std::string::npos) s.insert(a);
+    return s;
+}
+
+// ---------------------------------------------------------------------------
+
+static void test_sync() {
+    auto it = [](Item::Kind k, const std::string& c) {
+        Item i;
+        i.kind = k;
+        i.chan = c;
+        return i;
+    };
+    const Item as = it(Item::Kind::send, "a"), ar = it(Item::Kind::recv, "a"), bs = it(Item::Kind::send, "b");
+    auto r = sync({as}, {ar});
+    CHECK(r.size() == 1 && r[0].empty());  // Sync(ā, a, τ)
+    r = sync({as, bs}, {ar});
+    CHECK(r.size() == 1 && r[0].size() == 1 && r[0][0].chan == "b");  // Sync(ā b̄, a, b̄)
+    CHECK(sync({bs}, {ar}).empty());  // no complementary pair: no synchronisation
+    // values: a!(2) with a?(x) leaves x:=2
+    Item s = as, v = ar;
+    s.args = {mdf::Int(2)};
+    v.params = {7};
+    r = sync({s}, {v});
+    CHECK(r.size() == 1 && r[0].size() == 1 && r[0][0].kind == Item::Kind::effect && r[0][0].eff->reg == 7);
+    v.params = {};
+    CHECK(sync({s}, {v}).empty());  // arity mismatch
+}
+
+static void test_mobility() {
+    // n[in m.out m.0] | m[0]  →In  m[n[out m]]  →Out  n[] | m[]
+    P p = par({ambient("n", seq({in("m"), out("m")}, nil())), ambient("m", nil())});
+    auto g = process_lts(p, {});
+    CHECK(g.complete);
+    CHECK(g.states.size() == 3);
+    CHECK(has_action(g.lts, "n in m"));
+    CHECK(has_action(g.lts, "n out m"));
+    // open n.a!.0 | n[a?.0] → a!.0 | a?.0 → 0
+    P q = par({pre(open("n"), pre(send("a"), nil())), ambient("n", pre(recv("a"), nil()))});
+    auto h = process_lts(q, {});
+    CHECK(h.states.size() == 3);
+    CHECK(has_action(h.lts, "open n"));
+    // communication is local: n[a!] | a? does not reduce, n[a! | a?] does
+    CHECK(reductions(normalize(par({ambient("n", pre(send("a"), nil())), pre(recv("a"), nil())}), {}), {}).empty());
+    CHECK(reductions(normalize(ambient("n", par({pre(send("a"), nil()), pre(recv("a"), nil())})), {}), {}).size() == 1);
+    // the step inside an ambient is labelled with its path
+    auto r = reductions(normalize(ambient("m", ambient("n", par({pre(send("a"), nil()), pre(recv("a"), nil())}))), {}), {});
+    CHECK(r.size() == 1 && r[0].first.where == "m/n");
+}
+
+static void test_restriction() {
+    // (νa)a!.0 | a?.0: the two a are different names (the binder is renamed apart)
+    P p = par({res("a", pre(send("a"), nil())), pre(recv("a"), nil())});
+    CHECK(reductions(normalize(p, {}), {}).empty());
+    P q = res("a", par({pre(send("a"), nil()), pre(recv("a"), nil())}));
+    CHECK(reductions(normalize(q, {}), {}).size() == 1);
+    // S-Res: a restricted channel is not observable
+    Options open_sys{false};
+    CHECK(reductions(normalize(res("a", pre(send("a"), nil())), {}), {}, open_sys).empty());
+    CHECK(reductions(normalize(pre(send("a"), nil()), {}), {}, open_sys).size() == 1);
+    // unused restrictions are dropped: (νa)0 ≡ 0
+    CHECK(normalize(res("a", nil()), {}).key == "0");
+}
+
+static void test_strong_prefix() {
+    // ⌊l1!⌋.l2!.@cs  |  l1?  |  l2?   → one τ step acquiring both
+    P acq = strong(send("l1"), pre(send("l2"), pre(event("cs"), nil())));
+    P both = par({acq, pre(recv("l1"), nil()), pre(recv("l2"), nil())});
+    auto r = reductions(normalize(both, {}), {});
+    CHECK(r.size() == 1);
+    // with only one lock available, the transaction cannot happen (atomicity)
+    P one = par({acq, pre(recv("l1"), nil())});
+    CHECK(reductions(normalize(one, {}), {}).empty());
+    // S-Pref3 needs the continuation to move: ⌊a!⌋.0 is stuck even with a partner
+    CHECK(reductions(normalize(par({strong(send("a"), nil()), pre(recv("a"), nil())}), {}), {}).empty());
+    // ⌊τ⌋.P moves as P (S-Pref1); effects inside a transaction stay in order
+    P t = par({strong(tau(), pre(send("a"), nil())), pre(recv("a"), nil())});
+    CHECK(reductions(normalize(t, {}), {}).size() == 1);
+}
+
+/// Dining philosophers: with forks taken one at a time the system can
+/// deadlock; with Multi-CCS strong prefixes (both forks in one transaction) not.
+static void test_philosophers() {
+    for (bool atomic_take : {false, true}) {
+        Defs d;
+        const int n = 3;
+        std::vector<P> sys;
+        for (int i = 0; i < n; ++i) {
+            const std::string f = "f" + std::to_string(i), g = "f" + std::to_string((i + 1) % n);
+            const std::string phil = "Phil" + std::to_string(i), fork = "Fork" + std::to_string(i);
+            P eat = pre(event("eat" + std::to_string(i)), pre(send("dn_" + f), pre(send("dn_" + g), constant(phil))));
+            d[phil] = atomic_take ? strong(send("up_" + f), pre(send("up_" + g), eat))
+                                  : pre(send("up_" + f), pre(send("up_" + g), eat));
+            d[fork] = pre(recv("up_" + f), pre(recv("dn_" + f), constant(fork)));
+            sys.push_back(constant(phil));
+            sys.push_back(constant(fork));
+        }
+        P p = par(sys);
+        CHECK(finite_control(p, d).ok);
+        AmbientSemantics sem(d);  // the COtt semantics
+        auto g = process_lts(p, d);
+        CHECK(g.complete);
+        const std::size_t stuck = stuck_states(g.lts);
+        if (atomic_take) CHECK(stuck == 0);
+        else CHECK(stuck == 1);  // everyone holds the left fork
+        // HML: from the start, philosopher 0 can always eventually eat (atomic version)
+        if (atomic_take) {
+            auto eat0 = actions_with(g.lts, "@eat0");
+            CHECK(!eat0.empty());
+            auto reach = mdf::holds(g.lts, std::vector<System>{pos(0, hml_formula::LDIAM(eat0, hml_formula{}))});
+            CHECK(reach.contains(0));
+            // and from every reachable state (AG EF eat0)
+            auto ag = mdf::holds(g.lts, std::vector<System>{pos(0, hml_formula::LDIAM(eat0, hml_formula{})),
+                                                            inv(1, hml_formula::REC(0))});
+            CHECK(ag.contains(0));
+        }
+    }
+}
+
+static void test_finite_control() {
+    Defs d;
+    d["K"] = pre(recv("a"), par({ambient("n", nil()), constant("K")}));
+    CHECK(!finite_control(constant("K"), d).ok);  // recursion under |
+    d["K"] = pre(recv("a"), ambient("n", constant("K")));
+    CHECK(!finite_control(constant("K"), d).ok);  // nesting grows: n is never opened
+    d["K"] = pre(recv("a"), ambient("n", pre(recv("go"), constant("K"))));
+    d["O"] = pre(open("n"), pre(send("go"), constant("O")));
+    auto fc = finite_control(par({constant("K"), constant("O")}), d);
+    CHECK(fc.ok);
+    CHECK(fc.transient.contains("n"));
+    CHECK(fc.ambient_bound == 1);
+    d["U"] = constant("U");
+    bool threw = false;
+    try {
+        normalize(constant("U"), d);
+    } catch (const std::invalid_argument&) {
+        threw = true;
+    }
+    CHECK(threw);  // unguarded recursion
+}
+
+// --------------------------------------------------------------------------- data
+
+/// Every concrete run is simulated by the symbolic LTS (γ-related states).
+static bool simulated(const P& p, const Defs& d, const RegisterTable& regs, const std::vector<Number>& inputs) {
+    std::deque<std::pair<Concrete, std::vector<Symbolic>>> todo;
+    todo.push_back({initial_concrete(p, d, regs), {initial_symbolic(p, d, regs)}});
+    CHECK(abstracts(todo.front().second[0], todo.front().first));
+    std::set<std::string> seen;
+    while (!todo.empty()) {
+        auto [c, ss] = todo.front();
+        todo.pop_front();
+        if (!seen.insert(c.key).second) continue;
+        for (auto& [cs, c2] : concrete_steps(c, d, regs, inputs)) {
+            std::vector<Symbolic> next;
+            for (const Symbolic& s : ss)
+                for (auto& [st, s2] : symbolic_steps(s, d, regs))
+                    if (abstracts(s2, c2)) next.push_back(s2);
+            if (next.empty()) {
+                std::cerr << "not simulated: " << show(c, regs) << " --" << cs.action << "--> " << show(c2, regs) << "\n";
+                return false;
+            }
+            todo.push_back({c2, next});
+        }
+    }
+    return true;
+}
+
+static void test_data() {
+    RegisterTable regs;
+    const nat x = regs.add({"x", "top", "", std::nullopt, false});
+    const nat y = regs.add({"y", "top", "", std::nullopt, false});
+    // read x; read y; if x == y then @eq else @neq
+    P p = seq({input(x), input(y)},
+              sum({pre(guard(mdf::AVal(Var(x), mdf::Rop::Eq, Var(y))), pre(event("eq"), nil())),
+                   pre(guard(mdf::Not(mdf::AVal(Var(x), mdf::Rop::Eq, Var(y)))), pre(event("neq"), nil()))}));
+    auto g = symbolic_lts(p, {}, regs);
+    CHECK(g.complete);
+    // read x (fresh), read y (= x, or fresh); the = branch decides the test
+    CHECK(has_action(g.lts, "read y=x"));
+    CHECK(has_action(g.lts, "read y•"));
+    // the branching of the if is two transitions from one configuration
+    std::size_t branching = 0;
+    for (std::size_t q = 0; q < g.states.size(); ++q) {
+        std::size_t guards = 0;
+        for (const Rel& r : g.lts.R)
+            if (r.src == q && r.label.find("[") != std::string::npos) ++guards;
+        if (guards == 2) ++branching;
+    }
+    CHECK(branching == 1);  // only after y•: after y=x the test is decided
+    // concrete runs
+    auto c1 = concrete_lts(p, {}, regs, {Number(1), Number(1)});
+    CHECK(has_action(c1.lts, "@eq") && !has_action(c1.lts, "@neq"));
+    auto c2 = concrete_lts(p, {}, regs, {Number(1), Number(2)});
+    CHECK(has_action(c2.lts, "@neq") && !has_action(c2.lts, "@eq"));
+    CHECK(simulated(p, {}, regs, {Number(1), Number(1)}));
+    CHECK(simulated(p, {}, regs, {Number(1), Number(2)}));
+    // FRA modes: a globally fresh input refuses a value already seen
+    P q = seq({input(x, InputMode::global_fresh), input(y, InputMode::global_fresh)}, pre(event("ok"), nil()));
+    CHECK(!has_action(concrete_lts(q, {}, regs, {Number(3), Number(3)}).lts, "@ok"));
+    CHECK(has_action(concrete_lts(q, {}, regs, {Number(3), Number(4)}).lts, "@ok"));
+    P l = seq({input(x), input(y, InputMode::local_fresh)}, pre(event("ok"), nil()));
+    CHECK(!has_action(concrete_lts(l, {}, regs, {Number(3), Number(3)}).lts, "@ok"));
+    // assignments copy classes: x:=y makes the test x==y decided
+    P a = seq({input(y), amb::assign(x, Var(y))},
+              sum({pre(guard(mdf::AVal(Var(x), mdf::Rop::Eq, Var(y))), pre(event("eq"), nil())),
+                   pre(guard(mdf::AVal(Var(x), mdf::Rop::Ne, Var(y))), pre(event("neq"), nil()))}));
+    auto ga = symbolic_lts(a, {}, regs);
+    CHECK(has_action(ga.lts, "@eq") && !has_action(ga.lts, "@neq"));
+    CHECK(simulated(a, {}, regs, {Number(5)}));
+    // a loop over an unbounded counter: infinitely many concrete states, finitely many symbolic ones
+    Defs d;
+    d["L"] = sum({pre(guard(mdf::AVal(Var(x), mdf::Rop::Lt, Var(y))), pre(amb::assign(x, Var(x) + mdf::Int(1)), constant("L"))),
+                  pre(guard(mdf::AVal(Var(x), mdf::Rop::Ge, Var(y))), pre(event("done"), nil()))});
+    P loop = seq({input(y), amb::assign(x, mdf::Int(0))}, constant("L"));
+    auto gl = symbolic_lts(loop, d, regs);
+    CHECK(gl.complete && gl.states.size() < 10);
+    CHECK(simulated(loop, d, regs, {Number(4)}));
+    auto cl = concrete_lts(loop, d, regs, {Number(4)});
+    CHECK(cl.complete && cl.states.size() > gl.states.size());
+}
+
+// --------------------------------------------------------------------------- architecture
+
+using namespace amb::arch;
+using mdf::absint::Interval;
+using mdf::Rational;
+
+static std::set<std::string> final_values(const Compiled& c, nat var, const std::vector<Number>& inputs) {
+    auto g = concrete_lts(c.system, c.defs, c.regs, inputs, 200000);
+    CHECK(g.complete);
+    std::set<std::string> out;
+    std::set<size_t> has_succ;
+    for (const Rel& r : g.lts.R) has_succ.insert(r.src);
+    for (size_t q = 0; q < g.states.size(); ++q)
+        if (!has_succ.contains(q)) {
+            auto it = g.states[q]->store.find(var);
+            out.insert(it == g.states[q]->store.end() ? "unset" : it->second.to_string());
+        }
+    return out;
+}
+
+static void test_races() {
+    Architecture a;
+    a.location("A");
+    const nat counter = a.variable("A", "counter", Number(0), Interval::at_least(Rational(0)));
+    for (const std::string c : {"C1", "C2"}) {
+        a.component(c, "A");
+        const nat t = a.local(c, "t");
+        // t := counter; counter := t + 1   (a read-modify-write in two statements)
+        a.define(c, Function{"inc", {}, seq({arch::assign(t, Var(counter)), arch::assign(counter, Var(t) + mdf::Int(1))}), std::nullopt, {}});
+    }
+    a.client("k1", "C1", "inc");
+    a.client("k2", "C2", "inc");
+    const auto races = a.races();
+    CHECK(races.size() == 1);
+    CHECK(races[0].var == counter && races[0].write_write);
+    // a third component in another location cannot race on A's variables (and cannot use them)
+    a.location("B");
+    a.component("C3", "B");
+    bool threw = false;
+    try {
+        a.define("C3", Function{"bad", {}, arch::assign(counter, mdf::Int(0)), std::nullopt, {}});
+        a.validate();
+    } catch (const std::invalid_argument&) {
+        threw = true;
+    }
+    CHECK(threw);
+    Architecture ok;  // (rebuild without the bad function)
+    ok.location("A");
+    const nat cnt = ok.variable("A", "counter", Number(0), Interval::at_least(Rational(0)));
+    for (const std::string c : {"C1", "C2"}) {
+        ok.component(c, "A");
+        const nat t = ok.local(c, "t");
+        ok.define(c, Function{"inc", {}, seq({arch::assign(t, Var(cnt)), arch::assign(cnt, Var(t) + mdf::Int(1))}), std::nullopt, {}});
+    }
+    ok.client("k1", "C1", "inc");
+    ok.client("k2", "C2", "inc");
+
+    // verification: the invariant counter ≥ 0 holds under interference
+    for (const auto& r : ok.verify()) CHECK(r.verified);
+
+    // no synchronisation: the lost update is reachable
+    auto unsync = ok.compile({SyncPolicy::none});
+    CHECK(unsync.control.ok);
+    CHECK(final_values(unsync, cnt, {}) == (std::set<std::string>{"1", "2"}));
+    // automatic mutual exclusion: always 2
+    auto sync = ok.compile({SyncPolicy::automatic});
+    CHECK(sync.control.ok);
+    CHECK(final_values(sync, cnt, {}) == (std::set<std::string>{"2"}));
+    CHECK(sync.defs.contains("Lock:A.counter"));
+    // the symbolic LTS is finite and has no deadlock other than the final state
+    auto g = symbolic_lts(sync.system, sync.defs, sync.regs);
+    CHECK(g.complete);
+    CHECK(has_action(g.lts, "@k1.done") && has_action(g.lts, "@k2.done"));
+    // the clients reach the RPC over ambients: messengers move in and out
+    CHECK(has_action(g.lts, " in A"));
+    CHECK(has_action(g.lts, " out A"));
+    // HML: both clients are eventually served, along every path (AF)
+    auto done1 = actions_with(g.lts, "@k1.done");
+    auto af = mdf::holds(g.lts, std::vector<System>{even(0, hml_formula::LDIAM(done1, hml_formula{}))});
+    CHECK(af.contains(0));
+
+    // a programmer-declared atomic block works with SyncPolicy::none too
+    Architecture user;
+    user.location("A");
+    const nat c2 = user.variable("A", "counter", Number(0));
+    for (const std::string c : {"C1", "C2"}) {
+        user.component(c, "A");
+        const nat t = user.local(c, "t");
+        user.define(c, Function{"inc", {}, atomic(seq({arch::assign(t, Var(c2)), arch::assign(c2, Var(t) + mdf::Int(1))})), std::nullopt, {}});
+    }
+    user.client("k1", "C1", "inc");
+    user.client("k2", "C2", "inc");
+    CHECK(final_values(user.compile({SyncPolicy::none}), c2, {}) == (std::set<std::string>{"2"}));
+}
+
+static void test_rpc_contracts() {
+    for (bool front_contract : {false, true}) {
+        Architecture a;
+        a.location("Front");
+        a.location("Back");
+        a.component("Geometry", "Back");
+        a.component("Api", "Front");
+        const nat r = a.local("Geometry", "r");
+        Api geo;
+        geo.input(r, Interval::at_least(Rational(0))).returns(Interval::at_least(Rational(0)));
+        a.define("Geometry", Function{"square", {r}, skip(), Var(r) * Var(r), geo});
+        const nat x = a.local("Api", "x");
+        const nat s = a.local("Api", "s");
+        Api api;
+        if (front_contract) api.input(x, Interval::closed(Rational(0), Rational(100)));
+        api.returns(Interval::at_least(Rational(0)));
+        a.define("Api", Function{"area", {x}, call(s, "Geometry", "square", {Var(x)}), Var(s), api});
+        const Client& k = a.client("user", "Api", "area");
+        const nat res = *k.result;
+        CHECK(a.races().empty());
+
+        auto reports = a.verify();
+        CHECK(reports.size() == 2);
+        for (const auto& rep : reports) {
+            if (rep.function == "Geometry.square") CHECK(rep.verified);
+            if (rep.function == "Api.area") CHECK(rep.verified == front_contract);  // the argument of square
+        }
+
+        auto c = a.compile();
+        CHECK(c.control.ok);
+        // a good input: the RPC goes Front → Back → Front
+        auto g = concrete_lts(c.system, c.defs, c.regs, {Number(3)});
+        CHECK(g.complete);
+        CHECK(has_action(g.lts, "@user.done"));
+        CHECK(has_action(g.lts, "rq#") && has_action(g.lts, "open rq#") && has_action(g.lts, "open rt#"));
+        CHECK(final_values(c, res, {Number(3)}) == (std::set<std::string>{"9"}));
+        // a bad input: the computation aborts before leaving the contract
+        auto bad = concrete_lts(c.system, c.defs, c.regs, {Number(-2)});
+        CHECK(has_action(bad.lts, "@abort:"));
+        CHECK(!has_action(bad.lts, "@user.done"));
+        if (front_contract) CHECK(has_action(bad.lts, "@abort:client_user"));  // refused at the client
+        else CHECK(has_action(bad.lts, "@abort:Api.area"));                    // refused at the call to square
+        // the symbolic LTS is finite whatever the input domain
+        auto sg = symbolic_lts(c.system, c.defs, c.regs);
+        CHECK(sg.complete);
+        CHECK(simulated(c.system, c.defs, c.regs, {Number(3)}));
+        CHECK(simulated(c.system, c.defs, c.regs, {Number(-2)}));
+    }
+}
+
+static void test_while_bodies() {
+    // a pure While body (mdf::Stm), an intra-component call (inlined), a loop
+    Architecture a;
+    a.location("L");
+    a.component("M", "L");
+    const nat n = a.local("M", "n"), i = a.local("M", "i"), acc = a.local("M", "acc");
+    const nat v = a.local("M", "v");
+    a.define("M", Function{"twice", {v}, skip(), Var(v) + Var(v), {}});
+    // acc := 0; i := 0; while i < n do (acc := acc + i; i := i + 1)
+    const mdf::Stm w = mdf::assign(acc, mdf::Int(0)) >> mdf::assign(i, mdf::Int(0)) >>
+                       mdf::While(mdf::lt(Var(i), Var(n)), mdf::assign(acc, Var(acc) + Var(i)) >> mdf::assign(i, Var(i) + mdf::Int(1)));
+    const nat t = a.local("M", "t");
+    Api api;
+    api.input(n, Interval::closed(Rational(0), Rational(10))).bound(acc, Interval::at_least(Rational(0)));
+    a.define("M", Function{"sum", {n}, seq({from_while(w), call(t, "M", "twice", {Var(acc)})}), Var(t), api});
+    const Client& k = a.client("c", "M", "sum");
+    const nat res = *k.result;
+    for (const auto& rep : a.verify())
+        if (rep.function == "M.sum") CHECK(rep.verified);
+    auto c = a.compile();
+    CHECK(c.control.ok);
+    CHECK(final_values(c, res, {Number(4)}) == (std::set<std::string>{"12"}));  // 2·(0+1+2+3)
+    auto sg = symbolic_lts(c.system, c.defs, c.regs);
+    CHECK(sg.complete);
+    // recursion is rejected
+    Architecture rec;
+    rec.location("L");
+    rec.component("R", "L");
+    rec.define("R", Function{"f", {}, call("R", "g", {}), std::nullopt, {}});
+    rec.define("R", Function{"g", {}, call("R", "f", {}), std::nullopt, {}});
+    bool threw = false;
+    try {
+        rec.validate();
+    } catch (const std::invalid_argument& e) {
+        threw = std::string(e.what()).find("recursive") != std::string::npos;
+    }
+    CHECK(threw);
+}
+
+/// Verification follows the synchronisation policy: inside the atomic regions
+/// of SyncPolicy::automatic there is no interference, so more is proven, and
+/// what is proven is not monitored at run time.
+static void test_verify_with_policy() {
+    Architecture a;
+    a.location("Bank");
+    const nat bal = a.variable("Bank", "balance", Number(100), Interval::at_least(Rational(0)));
+    a.component("T", "Bank");
+    const nat amt = a.local("T", "amount");
+    Api api;
+    api.input(amt, Interval::closed(Rational(0), Rational(10)));
+    a.define("T", Function{"deposit", {amt}, arch::assign(bal, Var(bal) + Var(amt)), Var(bal), api});
+    a.component("F", "Bank");
+    const nat b = a.local("F", "b");
+    a.define("F", Function{"fee", {},
+                           ite(mdf::ge(Var(bal), mdf::Int(11)),
+                               seq({arch::assign(b, Var(bal)), arch::assign(bal, Var(b) - mdf::Int(10))}), skip()),
+                           std::nullopt, {}});
+    a.client("t", "T", "deposit");
+    a.client("f", "F", "fee");
+    auto fee = [](const std::vector<FunctionReport>& rs) {
+        for (const auto& r : rs)
+            if (r.function == "F.fee") return r.verified;
+        return false;
+    };
+    CHECK(!fee(a.verify({}, SyncPolicy::none)));        // the test may be invalidated by T.deposit
+    CHECK(fee(a.verify({}, SyncPolicy::automatic)));    // not inside the atomic region
+    auto monitored = [](const Compiled& c) {
+        for (const auto& [k, d] : c.defs)
+            if (show(d).find("@abort:F.fee") != std::string::npos) return true;
+        return false;
+    };
+    const Compiled none = a.compile({SyncPolicy::none});
+    const Compiled sync = a.compile({SyncPolicy::automatic});
+    CHECK(monitored(none));
+    CHECK(!monitored(sync));
+    CHECK(!monitored(a.compile({SyncPolicy::automatic, Monitoring::never})));
+    // the result reads the racy balance: computed inside the region (a private temporary)
+    CHECK(sync.regs.find("T.deposit.result").has_value());
+    CHECK(final_values(sync, bal, {Number(5)}) == (std::set<std::string>{"95"}));
+    CHECK(final_values(none, bal, {Number(5)}) == (std::set<std::string>{"90", "95"}));  // the deposit can be lost
+}
+
+int main() {
+    test_sync();
+    test_verify_with_policy();
+    test_mobility();
+    test_restriction();
+    test_strong_prefix();
+    test_philosophers();
+    test_finite_control();
+    test_data();
+    test_races();
+    test_rpc_contracts();
+    test_while_bodies();
+    if (failures) {
+        std::cerr << failures << " failure(s)\n";
+        return 1;
+    }
+    std::cout << "ambient tests passed\n";
+    return 0;
+}

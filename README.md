@@ -4,7 +4,7 @@ This acronym stands for:
 
  ☐ Alignment of Ontologies
 
- ☐ Labelled Transition Systems with \(\pi \)-calculus, Free-Registry Automata, and Multi-CCS Concurrency. (`include/ccs`, `include/hml`): Regular CCS with the generation of its LTS, and Hennessy–Milner Logic with recursion on finite LTSs.
+ ☑ Labelled Transition Systems with \(\pi \)-calculus, Free-Registry Automata, and Multi-CCS Concurrency. (`include/ccs`, `include/hml`): Regular CCS with the generation of its LTS, and Hennessy–Milner Logic with recursion on finite LTSs. (`include/ambient`, `include/fra`): finite-control mobile ambients with Multi-CCS strong prefixes (atomic transactions), Fresh-Register Automata, and registers interpreted FRA-style so that the LTS stays finite over infinite data domains; While functions with interval contracts in components deployed in ambients, with race detection, automatic locks, and RPC by messenger ambients (see [Components in mobile ambients](#components-in-mobile-ambients-multi-ccs-fresh-registers-contracts)).
 
  ☑ Galois Connections (`include/lattice`): a generic library of ordered sets, lattices, closure operators, Galois connections and fixpoints. It is instantiated as the interval domain, which verifies **interval contracts** on While programs and guards their execution (`include/mdf/interval.hpp`, `contract.hpp`).
 
@@ -42,6 +42,7 @@ cd build && ctest            # all tests (dataflow, HML, program graphs, Matita 
 ./build/numeric              # safe functions, exact arithmetic, programs with diagnostics
 ./build/sos                  # small-step derivations of While programs, configuration graphs + HML
 ./build/contracts            # relational operators, Galois connections, interval contracts
+./build/ambients             # components in ambients: races, locks, RPC, contracts, LTSs
 ./build/finite_ccs           # COtt's finite CCS, its LTS and HML properties
 ./build/all_lib              # dataflow: the queries of all_lib.ma (faithful port)
 ./build/compare              # dataflow: faithful vs corrected analyses
@@ -58,6 +59,8 @@ No third-party dependencies.
 | `matita_dataflow` | While syntax, the dataflow analyses (`mdf::`, `mdf::fixed::`), numbers, safe math, interpreter, interval domain and contracts | `lattice_lib` |
 | `lattice_lib` | header-only: lattices, Galois connections, fixpoints | |
 | `operational_semantics_lib` | COtt (header-only): `language_semantics`, `small_step_semantics`, `small_step_to_lts` | (`hmllib` for `to_lts.h`) |
+| `fra_lib` | Fresh-Register Automata: runs, symbolic emptiness, words up to permutation | |
+| `ambient_lib` | ambient calculus + Multi-CCS (COtt), concrete/symbolic registers, components and their compilation | `matita_dataflow`, `hmllib`, `operational_semantics_lib`, `fra_lib` |
 | `mdf_lts` | `ProgramGraph`: While programs as `LTS`, dataflow facts as actions; `mdf::sos`: small-step semantics | `matita_dataflow`, `hmllib`, `operational_semantics_lib` |
 
 ## Program graphs: dataflow meets HML
@@ -289,6 +292,100 @@ that the two operands of `x*x` are the same value. So write `pow(x, 2)` rather t
 bound that holds only through a relation between variables (e.g. `sqrt(2·E/m) = |v|`) stays
 unproven and is checked at runtime. Outward rounding also means a bound exactly at the edge of
 an inexact result (e.g. `exp(-x) ≤ 1`) can't be proven; leave a little room.
+
+## Components in mobile ambients: Multi-CCS, fresh registers, contracts
+
+Three layers, each usable on its own. The headers explain the rules in full.
+
+**Fresh-Register Automata** (`include/fra/fra.hpp`, after Tzevelekos, POPL 2011). An FRA
+⟨Q, q0, σ0, δ, F⟩ reads names from an infinite set 𝔸. A transition either compares the input
+with a register (i), stores a name not currently in the registers (i•, locally fresh), or
+stores a name never seen before in the run (i⊛, globally fresh). Configurations are
+(q, σ, H), as in Definition 2. The library provides:
+
+* the concrete runs (`accepts`, `step`);
+* the finite symbolic graph over (q, dom σ), and the emptiness check built on it (`empty`, `witness`);
+* the accepted words up to name permutation, one per orbit (`accepted_words`, Proposition 6).
+
+The tests check the examples of the paper, and compare against brute force.
+
+**Finite-control mobile ambients with Multi-CCS** (`include/ambient/process.hpp`, `calculus.hpp`).
+
+* *Ambients.* `n[P]` with the capabilities `in n`, `out n` and `open n`, as in Charatonik,
+  Gordon & Talbot (ESOP 2002). `finite_control` checks a sufficient syntactic discipline
+  (recursion never under `|`, nor inside an ambient that is never opened) and bounds the
+  active ambients. This is *not* the paper's type system.
+* *Multi-CCS.* Gorrieri & Versari's calculus, with the SOS of Moschese's thesis:
+  * strong prefixes `⌊α⌋.P` make atomic transactions;
+  * labels are sequences of actions, and `Sync` merges two sequences, cancelling at least one complementary pair;
+  * communication is local to an ambient.
+* *Values travel as messages.* `a!(e⃗)` with `a?(x⃗)` becomes `x⃗ := e⃗`.
+* *Prefixes as effects.* A prefix can act on registers: a guard `[b]`, an assignment, an
+  input (FRA-style: any value, `x•` or `x⊛`), or an event `@e`.
+* *COtt and HML.* The reduction semantics is a COtt `small_step_semantics`, so its graph
+  becomes an HML `LTS`.
+
+Example: three dining philosophers deadlock when they take the forks one at a time. They do
+not when each takes both forks in one transaction, `⌊up_i!⌋.up_j!.eat`.
+
+**Registers** (`include/ambient/data.hpp`). Data stays out of the names.
+
+* *Concrete:* values from `mdf/numeric.hpp`, a history and an input word.
+* *Symbolic (FRA-style):* only the partition of the registers into classes known to be equal.
+  * An input has finitely many outcomes, whatever the domain: equal to one of the classes,
+    or `x•` / `x⊛`.
+  * An if-then-else is two transitions from one configuration, labelled `[b]` and `[!b]`,
+    unless the partition decides `b`.
+  * The symbolic LTS is finite, and the tests check that it simulates the concrete runs (`abstracts`).
+
+**Components** (`include/ambient/architecture.hpp`, after Wright#).
+
+* *Locations and variables.* Locations are ambients and own their variables.
+* *Components.* A component lives in one location and offers functions. Their bodies are
+  While statements (`from_while` takes a plain `mdf::Stm`) extended with calls and
+  `atomic` blocks. Each function has an `Api` contract: input intervals for its
+  parameters, an output interval, and optional bounds on internal variables.
+* *One invocation at a time.* A component is one process that serves one invocation at a
+  time, `Srv_C = Σ_f call_C_f?(params).body.ret_C_f!(result).Srv_C`. Recursion is rejected.
+* *Calls.* Values cross ambients only as arguments and results.
+  * A call within a location is a local handshake.
+  * A call to another location is an RPC by mobile ambients. A messenger
+    `rq[out L. in M. call! . ret? . rt[out M. in L. go?. …]]` carries the argument values
+    and the caller's continuation, and the two locations open it.
+* *Races* can only happen inside one location, between functions of *different* components
+  (`races()`). `SyncPolicy::automatic` wraps every maximal call-free run that touches a racy
+  variable in an atomic region. A region locks its variables in one Multi-CCS transaction,
+  `⌊lock_x!⌋.lock_y!. … unlock_x!.unlock_y!`, so lock order cannot cause a deadlock.
+* *Verification* (`verify`) is modular and assume-guarantee, by the interval abstract interpretation:
+  * a call checks its arguments against the callee's input intervals, and assumes the callee's output interval;
+  * outside atomic regions, a location variable that another component writes is re-read
+    within its invariant;
+  * whatever is not proven is checked at run time. A call outside the callee's input
+    contract is refused and the computation aborts (`@abort:…`); clients always check
+    their inputs.
+
+```cpp
+using namespace amb::arch;
+Architecture a;
+a.location("Bank");
+nat balance = a.variable("Bank", "balance", Number(100), Interval::at_least(Rational(0)));
+a.component("Teller", "Bank");
+nat amount = a.local("Teller", "amount"), old = a.local("Teller", "old");
+Api api; api.input(amount, Interval::closed(Rational(0), Rational(1000)));
+a.define("Teller", Function{"deposit", {amount},
+    seq({arch::assign(old, Var(balance)), arch::assign(balance, Var(old) + Var(amount))}),
+    Var(balance), api});
+// … a second component of Bank also writing balance …
+a.client("alice", "Teller", "deposit");
+for (auto& r : a.races()) …                       // Bank.balance, write/write
+Compiled c = a.compile({SyncPolicy::automatic});  // locks, contracts, finite-control check
+auto sym = amb::symbolic_lts(c.system, c.defs, c.regs);                 // finite, any input
+auto run = amb::concrete_lts(c.system, c.defs, c.regs, {Number(50)});  // one input word
+```
+
+`examples/ambients.cpp` shows a lost update that is reachable without synchronisation and
+gone with automatic locks. It also shows a contract that is proven only inside the atomic
+regions, and an input outside the contract that is refused before any RPC starts.
 
 ## Small-step semantics of the While language (on COtt)
 

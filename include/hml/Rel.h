@@ -54,7 +54,7 @@ struct Rel {
 
 namespace std {
     template <> struct hash<Rel> {
-        const size_t operator()(const Rel& ref) const {
+        size_t operator()(const Rel& ref) const {
             std::hash<std::string> sh;
             return (ref.src ^ ref.dst) * sh(ref.label);
         }

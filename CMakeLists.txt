@@ -73,10 +73,29 @@ target_link_libraries(finite_ccs operational_semantics_lib hmllib)
 # --------------------------------------------------------------------------
 add_library(mdf_lts src/mdf/program_graph.cpp src/mdf/sos.cpp)
 target_link_libraries(mdf_lts PUBLIC matita_dataflow hmllib operational_semantics_lib)
+# --------------------------------------------------------------------------
+# Fresh Register Automata (Tzevelekos, POPL 2011)
+# --------------------------------------------------------------------------
+add_library(fra_lib src/fra/fra.cpp)
+target_include_directories(fra_lib PUBLIC $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>)
+target_compile_features(fra_lib PUBLIC cxx_std_20)
+
+# --------------------------------------------------------------------------
+# Finite-control mobile ambients + Multi-CCS, registers, components
+# --------------------------------------------------------------------------
+add_library(ambient_lib src/ambient/process.cpp src/ambient/calculus.cpp src/ambient/data.cpp src/ambient/architecture.cpp)
+target_link_libraries(ambient_lib PUBLIC matita_dataflow hmllib operational_semantics_lib fra_lib)
+if(NOT MSVC)
+  target_compile_options(fra_lib PRIVATE -Wall -Wextra -Wpedantic)
+  target_compile_options(ambient_lib PRIVATE -Wall -Wextra -Wpedantic)
+endif()
+
 add_executable(ccs examples/main_ccs.cpp)
 target_link_libraries(ccs ccslib)
 
 if(MDF_BUILD_EXAMPLES)
+  add_executable(ambients examples/ambients.cpp)
+  target_link_libraries(ambients PRIVATE ambient_lib mdf_lts)
   foreach(example all_lib compare program_graph numeric sos contracts)
     add_executable(${example} examples/${example}.cpp)
     target_link_libraries(${example} PRIVATE matita_dataflow mdf_lts ccslib)
@@ -115,6 +134,14 @@ if(MDF_BUILD_TESTS)
   target_link_libraries(contract_tests PRIVATE matita_dataflow)
   add_test(NAME contract_tests COMMAND contract_tests)
 
+  add_executable(fra_tests tests/test_fra.cpp)
+  target_link_libraries(fra_tests PRIVATE fra_lib)
+  add_test(NAME fra_tests COMMAND fra_tests)
+
+  add_executable(ambient_tests tests/test_ambient.cpp)
+  target_link_libraries(ambient_tests PRIVATE ambient_lib mdf_lts)
+  add_test(NAME ambient_tests COMMAND ambient_tests)
+
   add_executable(cott_tests tests/test_cott.cpp)
   target_link_libraries(cott_tests PRIVATE operational_semantics_lib)
   add_test(NAME cott_tests COMMAND cott_tests)
@@ -151,10 +178,16 @@ if(MDF_BUILD_TESTS)
 endif()
 
 include(GNUInstallDirs)
-install(TARGETS matita_dataflow lattice_lib EXPORT matita_dataflowTargets
+target_include_directories(fra_lib PUBLIC $<INSTALL_INTERFACE:include>)
+install(TARGETS matita_dataflow lattice_lib fra_lib EXPORT matita_dataflowTargets
         ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR}
         LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR})
-install(DIRECTORY include/mdf include/lattice DESTINATION ${CMAKE_INSTALL_INCLUDEDIR})
+install(DIRECTORY include/mdf include/lattice include/fra DESTINATION ${CMAKE_INSTALL_INCLUDEDIR})
+# The ambient calculus and its dependencies (HML, COtt), as plain libraries and headers.
+install(TARGETS hmllib ambient_lib
+        ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR}
+        LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR})
+install(DIRECTORY include/ambient include/hml include/operational_semantics DESTINATION ${CMAKE_INSTALL_INCLUDEDIR})
 install(EXPORT matita_dataflowTargets
         NAMESPACE matita_dataflow::
         DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/matita_dataflow)
