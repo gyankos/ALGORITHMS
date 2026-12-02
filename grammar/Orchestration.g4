@@ -1,0 +1,131 @@
+// formallogic -- the orchestration language: one file describing a
+// microservice architecture (ontologies, locations, services and their
+// functions with contracts), the users' intents, the desired pathways, the
+// properties to verify, and the tariff of the certified cost.
+// GNU GPL v3 or later (see COPYING).
+//
+// This grammar is the reference.  It is checked with the ANTLR 4 tool and its
+// Java runtime on the example specifications (tests/spec/check_grammar.sh);
+// formallogic parses the language with a hand-written recursive-descent parser
+// following these rules one by one (include/spec/spec.hpp), as the ANTLR C++
+// runtime available here (4.10) does not match the ANTLR tool (4.9.2).
+grammar Orchestration;
+
+specification : 'architecture' ID ';' declaration* EOF ;
+
+declaration
+    : embedding | tariff | threshold | synchronisation
+    | ontology | location | service
+    | intent | pathways | property
+    ;
+
+// ---------------------------------------------------------------- settings
+
+embedding       : 'embedding' ( 'bigram' | 'numberbatch' STRING 'average'? ) ';' ;
+tariff          : 'tariff' number 'per' 'step' ';' ;          // the fee of a certified step
+threshold       : 'threshold' number ';' ;                    // the highest alignment cost a probe accepts
+synchronisation : 'synchronisation' ( 'automatic' | 'none' ) ';' ;
+
+// ---------------------------------------------------------------- ontologies (the barbara syntax)
+
+ontology  : 'ontology' STRING '{' concept* '}' ;
+concept   : 'concept' STRING '{' fieldDecl* '}' ;
+fieldDecl : STRING ':' 'LIST'? ( nativeType | 'CONCEPT' STRING ) ;
+nativeType
+    : 'STRING' | 'DOUBLE' | 'INTEGER' | 'BOOLEAN' | 'DATE' | 'YEAR' | 'MONTH' | 'DAY' | 'WEEK' ;
+
+// ---------------------------------------------------------------- locations (ambients) and their variables
+
+location : 'location' ID ( '{' variable* '}' | ';' ) ;
+variable : 'var' ID ':' nativeType ( '=' number )? ( 'in' interval )? 'exact'? ';' ;
+
+interval : ( '[' | '(' ) bound ',' bound ( ']' | ')' ) ;
+bound    : number | '-'? 'inf' ;
+number   : '-'? NUMBER ;
+
+// ---------------------------------------------------------------- services (microservices) and functions
+
+service : 'service' ID 'at' ID ( 'ontology' STRING )? '{' member* '}' ;
+member  : local | record | function ;
+local   : 'local' ID ':' nativeType ';' ;
+record  : 'record' ID ':' STRING ';' ;
+
+function     : 'function' ID '(' parameters? ')' ( '->' nativeType )? contractItem* block ;
+parameters   : parameter ( ',' parameter )* ;
+parameter    : ID ':' ( nativeType | 'concept' STRING ) ;
+contractItem
+    : 'requires' ID 'in' interval 'exact'? ';'
+    | 'ensures' 'result' 'in' interval ';'
+    | 'bounds' ID 'in' interval ';'
+    ;
+
+block : '{' statement* '}' ;
+statement
+    : 'skip' ';'
+    | target ':=' ( expression | invocation ) ';'
+    | invocation ';'
+    | 'if' '(' condition ')' block ( 'else' block )?
+    | 'while' '(' condition ')' block
+    | 'atomic' block
+    | 'return' expression ';'
+    ;
+target     : ID ( '.' ( ID | STRING ) )? ;
+invocation
+    : 'call' ID '.' ID '(' arguments? ')'          // a direct call
+    | 'probe' STRING '(' namedArguments? ')'       // a call-like probe: discovered by alignment
+    ;
+arguments      : expression ( ',' expression )* ;
+namedArguments : namedArgument ( ',' namedArgument )* ;
+namedArgument  : ID '=' expression ;
+
+condition   : conjunction ( '||' conjunction )* ;
+conjunction : negation ( '&&' negation )* ;
+negation    : '!' negation | comparison ;
+comparison  : 'true' | 'false' | expression ( '<' | '<=' | '==' | '!=' | '>=' | '>' ) expression | '(' condition ')' ;
+
+expression : term ( ( '+' | '-' ) term )* ;
+term       : factor ( ( '*' | '/' ) factor )* ;
+factor     : '-' factor | NUMBER | ID '(' arguments? ')' | target | '(' expression ')' ;
+
+// ---------------------------------------------------------------- users' intents
+
+// a user (a client: an ambient of its own) asking service.function on its data, waiting for the output
+intent : 'intent' ID ':' ID '.' ID '(' ( number ( ',' number )* )? ')' ';' ;
+
+// ---------------------------------------------------------------- desired pathways (after Chondamrongkul & Sun, SCP 2023)
+
+pathways : 'pathways' '{' pathway* '}' ;
+pathway
+    : 'require' ID '->' ID ';'                    // the connection must be used by the intents
+    | 'forbid' ID '->' ID ';'                     // the connection is pruned
+    | 'disable' ID ';'                            // the service is pruned (no connection to it)
+    | 'leadsto' ID '.' ID '->' ID '.' ID ';'      // every call of the first is followed by a call of the second
+    ;
+
+// ---------------------------------------------------------------- properties (Hennessy-Milner logic on the runs of the intents)
+
+property : 'property' ID ':' ( 'deadlockfree' | ( 'always' | 'possibly' | 'eventually' ) hml ) ';' ;
+hml      : hmlAnd ( 'or' hmlAnd )* ;
+hmlAnd   : hmlAtom ( 'and' hmlAtom )* ;
+hmlAtom
+    : 'tt' | 'ff'
+    | '<' actions '>' hmlAtom
+    | '<->' hmlAtom               // <-> as one token: the lexer reads "<->" so, not as '<' '->'
+    | '[' actions ']' hmlAtom
+    | '(' hml ')'
+    ;
+actions : '-' | actionSpec ( ',' actionSpec )* ;
+actionSpec
+    : 'event' STRING          // an event, e.g. "purchaser.done", "abort:…"
+    | 'call' ID '.' ID        // the call of a function
+    | 'return' ID '.' ID      // its answer
+    | 'action' STRING         // any action whose label contains the text
+    ;
+
+// ---------------------------------------------------------------- lexicon
+
+ID      : [a-zA-Z_] [a-zA-Z_0-9]* ;
+NUMBER  : [0-9]+ ( '.' [0-9]+ )? ;
+STRING  : '"' ( ~["\\] | '\\' ["\\] )* '"' ;
+COMMENT : ( '//' ~[\r\n]* | '/*' .*? '*/' ) -> skip ;
+WS      : [ \t\r\n]+ -> skip ;

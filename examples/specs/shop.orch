@@ -1,0 +1,65 @@
+// A till checking out a basket item by item: each item is taken from the
+// warehouse through a probe, resolved by alignment at deployment.  The loop
+// makes the certified cost depend on the data: O(items).
+architecture Shop;
+
+embedding bigram;
+tariff 0.002 per step;
+threshold 2;                  // a probe accepts no alignment costlier than this
+
+ontology "Shop" { concept "Basket" { "Items": INTEGER "Each": INTEGER } }
+ontology "Store" { concept "Item" { "Amount": INTEGER "Cost": DOUBLE } }
+
+location Front;
+location Back {
+  var stock : INTEGER = 100 in [0, inf) exact;
+  var sold : INTEGER = 0 in [0, inf) exact;
+}
+
+service Till at Front ontology "Shop" {
+  local i : INTEGER;
+  local got : INTEGER;
+  local total : INTEGER;
+  function checkout(items : INTEGER, each : INTEGER) -> INTEGER
+    requires items in [0, 10] exact;
+    requires each in [1, 3] exact;
+  {
+    i := 0;
+    total := 0;
+    while (i < items) {
+      got := probe "take item"(amount = each);     // discovered: Warehouse.take
+      total := total + got;
+      i := i + 1;
+    }
+    return total;
+  }
+}
+
+service Warehouse at Back ontology "Store" {
+  local taken : INTEGER;
+  function take(amount : INTEGER) -> INTEGER
+    requires amount in [1, 3] exact;
+    ensures result in [0, 3];
+  {
+    if (stock >= amount) {
+      stock := max(stock - amount, 0);
+      sold := sold + amount;
+      taken := amount;
+    } else {
+      taken := 0;
+    }
+    return taken;
+  }
+}
+
+intent alice : Till.checkout(4, 2);
+intent bob : Till.checkout(2, 3);
+
+pathways {
+  require Till -> Warehouse;
+}
+
+property no_deadlock : deadlockfree;
+property alice_served : eventually <event "alice.done"> tt;
+property bob_served : eventually <event "bob.done"> tt;
+property takes : possibly <call Warehouse.take> tt;

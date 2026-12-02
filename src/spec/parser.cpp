@@ -1,0 +1,745 @@
+// formallogic -- the recursive-descent parser of the orchestration language,
+// following grammar/Orchestration.g4 rule by rule (each function is named
+// after its rule).  GNU GPL v3 or later (see COPYING).
+#include <cctype>
+#include <fstream>
+#include <set>
+#include <sstream>
+
+#include "spec/spec.hpp"
+
+namespace spec {
+
+Rational decimal(const std::string& digits) {
+    const auto dot = digits.find('.');
+    if (dot == std::string::npos) return Rational(mdf::BigInt::parse(digits));
+    const std::string frac = digits.substr(dot + 1);
+    mdf::BigInt den(1);
+    for (std::size_t i = 0; i < frac.size(); ++i) den = den * mdf::BigInt(10);
+    return Rational(mdf::BigInt::parse(digits.substr(0, dot) + frac), den);
+}
+
+namespace {
+
+// ---------------------------------------------------------------- lexicon
+
+struct Token {
+    enum class Kind { id, number, string, symbol, end };
+    Kind kind;
+    std::string text;  ///< string: unquoted, unescaped
+    int line, column;
+    std::size_t begin, end;  ///< offsets in the source
+};
+
+/// The literal tokens of the grammar: an ID with one of these texts is the
+/// keyword, never an ID (as in ANTLR, where literals take precedence).
+const std::set<std::string> keywords = {
+    "architecture", "embedding", "bigram", "numberbatch", "average", "tariff", "per", "step", "threshold",
+    "synchronisation", "automatic", "none", "ontology", "concept", "LIST", "CONCEPT", "STRING", "DOUBLE",
+    "INTEGER", "BOOLEAN", "DATE", "YEAR", "MONTH", "DAY", "WEEK", "location", "var", "in", "exact", "inf",
+    "service", "at", "local", "record", "function", "requires", "ensures", "result", "bounds", "skip", "if",
+    "else", "while", "atomic", "return", "call", "probe", "true", "false", "intent", "pathways", "require",
+    "forbid", "disable", "leadsto", "property", "deadlockfree", "always", "possibly", "eventually", "tt", "ff",
+    "or", "and", "event", "action"};
+
+std::vector<Token> lex(const std::string& src) {
+    std::vector<Token> out;
+    int line = 1, col = 1;
+    std::size_t i = 0;
+    auto advance = [&](std::size_t n) {
+        for (std::size_t k = 0; k < n && i < src.size(); ++k, ++i) {
+            if (src[i] == '\n') {
+                ++line;
+                col = 1;
+            } else {
+                ++col;
+            }
+        }
+    };
+    static const char* multi[] = {"<->", ":=", "->", "<=", ">=", "==", "!=", "&&", "||"};
+    while (i < src.size()) {
+        const char c = src[i];
+        if (std::isspace(static_cast<unsigned char>(c))) {
+            advance(1);
+            continue;
+        }
+        if (src.compare(i, 2, "//") == 0) {
+            while (i < src.size() && src[i] != '\n' && src[i] != '\r') advance(1);
+            continue;
+        }
+        if (src.compare(i, 2, "/*") == 0) {
+            const int l = line, cc = col;
+            const auto e = src.find("*/", i + 2);
+            if (e == std::string::npos) throw ParseError(l, cc, "unterminated comment");
+            advance(e + 2 - i);
+            continue;
+        }
+        Token t{Token::Kind::symbol, "", line, col, i, i};
+        if (std::isalpha(static_cast<unsigned char>(c)) || c == '_') {
+            std::size_t j = i;
+            while (j < src.size() && (std::isalnum(static_cast<unsigned char>(src[j])) || src[j] == '_')) ++j;
+            t.kind = Token::Kind::id;
+            t.text = src.substr(i, j - i);
+            advance(j - i);
+        } else if (std::isdigit(static_cast<unsigned char>(c))) {
+            std::size_t j = i;
+            while (j < src.size() && std::isdigit(static_cast<unsigned char>(src[j]))) ++j;
+            if (j + 1 < src.size() && src[j] == '.' && std::isdigit(static_cast<unsigned char>(src[j + 1]))) {
+                ++j;
+                while (j < src.size() && std::isdigit(static_cast<unsigned char>(src[j]))) ++j;
+            }
+            t.kind = Token::Kind::number;
+            t.text = src.substr(i, j - i);
+            advance(j - i);
+        } else if (c == '"') {
+            std::size_t j = i + 1;
+            std::string s;
+            while (j < src.size() && src[j] != '"') {
+                if (src[j] == '\\' && j + 1 < src.size() && (src[j + 1] == '"' || src[j + 1] == '\\')) ++j;
+                else if (src[j] == '\\') throw ParseError(line, col, "bad escape in string");
+                s += src[j++];
+            }
+            if (j >= src.size()) throw ParseError(line, col, "unterminated string");
+            t.kind = Token::Kind::string;
+            t.text = s;
+            advance(j + 1 - i);
+        } else {
+            bool found = false;
+            for (const char* s : multi)
+                if (src.compare(i, std::char_traits<char>::length(s), s) == 0) {
+                    t.text = s;
+                    advance(t.text.size());
+                    found = true;
+                    break;
+                }
+            if (!found) {
+                if (std::string("{}()[];:,.=<>+-*/!").find(c) == std::string::npos)
+                    throw ParseError(line, col, std::string("unexpected character '") + c + "'");
+                t.text = std::string(1, c);
+                advance(1);
+            }
+        }
+        t.end = i;
+        out.push_back(t);
+    }
+    out.push_back(Token{Token::Kind::end, "<EOF>", line, col, i, i});
+    return out;
+}
+
+// ---------------------------------------------------------------- the parser
+
+class Parser {
+public:
+    Parser(const std::string& src) : src_(src), toks_(lex(src)) {}
+
+    // specification : 'architecture' ID ';' declaration* EOF ;
+    Specification specification() {
+        Specification s;
+        expect("architecture");
+        s.name = id();
+        expect(";");
+        while (!at_end()) declaration(s);
+        return s;
+    }
+
+private:
+    const std::string& src_;
+    std::vector<Token> toks_;
+    std::size_t p_ = 0;
+
+    const Token& peek(std::size_t k = 0) const { return toks_[std::min(p_ + k, toks_.size() - 1)]; }
+    bool at_end() const { return peek().kind == Token::Kind::end; }
+    /// The current token is the literal `lit` (a keyword or a symbol).
+    bool is(const std::string& lit, std::size_t k = 0) const {
+        const Token& t = peek(k);
+        return (t.kind == Token::Kind::symbol || t.kind == Token::Kind::id) && t.text == lit;
+    }
+    bool accept(const std::string& lit) {
+        if (!is(lit)) return false;
+        ++p_;
+        return true;
+    }
+    [[noreturn]] void fail(const std::string& what) const {
+        const Token& t = peek();
+        throw ParseError(t.line, t.column, what + ", found " + (t.kind == Token::Kind::string ? "\"" + t.text + "\"" : "'" + t.text + "'"));
+    }
+    const Token& expect(const std::string& lit) {
+        if (!is(lit)) fail("expected '" + lit + "'");
+        return toks_[p_++];
+    }
+    bool is_id(std::size_t k = 0) const { return peek(k).kind == Token::Kind::id && !keywords.contains(peek(k).text); }
+    std::string id() {
+        if (!is_id()) fail("expected an identifier");
+        return toks_[p_++].text;
+    }
+    std::string string() {
+        if (peek().kind != Token::Kind::string) fail("expected a string");
+        return toks_[p_++].text;
+    }
+
+    // declaration : embedding | tariff | threshold | synchronisation | ontology | location | service | intent | pathways | property ;
+    void declaration(Specification& s) {
+        if (is("embedding")) embedding(s);
+        else if (is("tariff")) {
+            // tariff : 'tariff' number 'per' 'step' ';' ;
+            ++p_;
+            s.tariff = number();
+            expect("per");
+            expect("step");
+            expect(";");
+        } else if (is("threshold")) {
+            // threshold : 'threshold' number ';' ;
+            ++p_;
+            s.threshold = number().to_double();
+            expect(";");
+        } else if (is("synchronisation")) {
+            // synchronisation : 'synchronisation' ('automatic' | 'none') ';' ;
+            ++p_;
+            if (accept("automatic")) s.automatic_sync = true;
+            else if (accept("none")) s.automatic_sync = false;
+            else fail("expected 'automatic' or 'none'");
+            expect(";");
+        } else if (is("ontology")) s.ontologies.push_back(ontology());
+        else if (is("location")) s.locations.push_back(location());
+        else if (is("service")) s.services.push_back(service());
+        else if (is("intent")) s.intents.push_back(intent());
+        else if (is("pathways")) pathways(s);
+        else if (is("property")) s.properties.push_back(property());
+        else fail("expected a declaration");
+    }
+
+    // embedding : 'embedding' ('bigram' | 'numberbatch' STRING 'average'?) ';' ;
+    void embedding(Specification& s) {
+        expect("embedding");
+        if (accept("bigram")) s.numberbatch = false;
+        else if (accept("numberbatch")) {
+            s.numberbatch = true;
+            s.numberbatch_file = string();
+            s.average = accept("average");
+        } else {
+            fail("expected 'bigram' or 'numberbatch'");
+        }
+        expect(";");
+    }
+
+    // ontology : 'ontology' STRING '{' concept* '}' ;
+    OntologyDecl ontology() {
+        expect("ontology");
+        const std::size_t begin = peek().begin;
+        OntologyDecl o;
+        o.name = string();
+        expect("{");
+        while (is("concept")) concept_();
+        const Token& close = expect("}");
+        o.text = src_.substr(begin, close.end - begin);
+        return o;
+    }
+    // concept : 'concept' STRING '{' fieldDecl* '}' ;
+    void concept_() {
+        expect("concept");
+        string();
+        expect("{");
+        while (peek().kind == Token::Kind::string) field_decl();
+        expect("}");
+    }
+    // fieldDecl : STRING ':' 'LIST'? (nativeType | 'CONCEPT' STRING) ;
+    void field_decl() {
+        string();
+        expect(":");
+        accept("LIST");
+        if (accept("CONCEPT")) string();
+        else native_type();
+    }
+    // nativeType : 'STRING' | 'DOUBLE' | 'INTEGER' | 'BOOLEAN' | 'DATE' | 'YEAR' | 'MONTH' | 'DAY' | 'WEEK' ;
+    onto::NativeType native_type() {
+        static const std::set<std::string> names = {"STRING", "DOUBLE", "INTEGER", "BOOLEAN", "DATE", "YEAR", "MONTH", "DAY", "WEEK"};
+        if (peek().kind != Token::Kind::id || !names.contains(peek().text)) fail("expected a native type");
+        return *onto::native_type(toks_[p_++].text);
+    }
+
+    // location : 'location' ID ('{' variable* '}' | ';') ;
+    Location location() {
+        expect("location");
+        Location l;
+        l.name = id();
+        if (accept(";")) return l;
+        expect("{");
+        while (is("var")) l.variables.push_back(variable());
+        expect("}");
+        return l;
+    }
+    // variable : 'var' ID ':' nativeType ('=' number)? ('in' interval)? 'exact'? ';' ;
+    Variable variable() {
+        expect("var");
+        Variable v;
+        v.name = id();
+        expect(":");
+        v.type = native_type();
+        if (accept("=")) v.init = number();
+        if (accept("in")) v.range = interval();
+        v.exact = accept("exact");
+        expect(";");
+        return v;
+    }
+    // interval : ('[' | '(') bound ',' bound (']' | ')') ;
+    // bound    : number | '-'? 'inf' ;
+    Interval interval() {
+        bool lo_open;
+        if (accept("[")) lo_open = false;
+        else if (accept("(")) lo_open = true;
+        else fail("expected '[' or '('");
+        auto bound = [&]() -> std::optional<std::pair<bool, Rational>> {  // nullopt: ±inf
+            if (accept("inf")) return std::nullopt;
+            if (is("-") && is("inf", 1)) {
+                p_ += 2;
+                return std::nullopt;
+            }
+            return std::pair{true, number()};
+        };
+        const auto lo = bound();
+        expect(",");
+        const auto hi = bound();
+        bool hi_open;
+        if (accept("]")) hi_open = false;
+        else if (accept(")")) hi_open = true;
+        else fail("expected ']' or ')'");
+        using mdf::absint::Bound;
+        const Bound l = lo ? (lo_open ? Bound::open_at(lo->second) : Bound::closed(lo->second)) : Bound::minus_infinity();
+        const Bound h = hi ? (hi_open ? Bound::open_at(hi->second) : Bound::closed(hi->second)) : Bound::plus_infinity();
+        return Interval(l, h);
+    }
+    // number : '-'? NUMBER ;
+    Rational number() {
+        const bool neg = accept("-");
+        if (peek().kind != Token::Kind::number) fail("expected a number");
+        const Rational q = decimal(toks_[p_++].text);
+        return neg ? -q : q;
+    }
+
+    // service : 'service' ID 'at' ID ('ontology' STRING)? '{' member* '}' ;
+    // member  : local | record | function ;
+    Service service() {
+        expect("service");
+        Service s;
+        s.name = id();
+        expect("at");
+        s.location = id();
+        if (accept("ontology")) s.ontology = string();
+        expect("{");
+        while (!is("}")) {
+            if (accept("local")) {
+                // local : 'local' ID ':' nativeType ';' ;
+                std::string n = id();
+                expect(":");
+                s.locals.emplace_back(n, native_type());
+                expect(";");
+            } else if (accept("record")) {
+                // record : 'record' ID ':' STRING ';' ;
+                std::string n = id();
+                expect(":");
+                s.records.emplace_back(n, string());
+                expect(";");
+            } else if (is("function")) {
+                s.functions.push_back(function());
+            } else {
+                fail("expected 'local', 'record', 'function' or '}'");
+            }
+        }
+        expect("}");
+        return s;
+    }
+
+    // function : 'function' ID '(' parameters? ')' ('->' nativeType)? contractItem* block ;
+    FunctionDecl function() {
+        FunctionDecl f;
+        f.line = expect("function").line;
+        f.name = id();
+        expect("(");
+        if (!is(")")) {
+            // parameters : parameter (',' parameter)* ;
+            do {
+                // parameter : ID ':' (nativeType | 'concept' STRING) ;
+                Parameter p;
+                p.name = id();
+                expect(":");
+                if (accept("concept")) p.concept_name = string();
+                else p.type = native_type();
+                f.params.push_back(p);
+            } while (accept(","));
+        }
+        expect(")");
+        if (accept("->")) f.result_type = native_type();
+        while (is("requires") || is("ensures") || is("bounds")) f.contract.push_back(contract_item());
+        f.body = block();
+        return f;
+    }
+    // contractItem : 'requires' ID 'in' interval 'exact'? ';' | 'ensures' 'result' 'in' interval ';' | 'bounds' ID 'in' interval ';' ;
+    ContractItem contract_item() {
+        ContractItem c;
+        if (accept("requires")) {
+            c.kind = ContractItem::Kind::requires_;
+            c.name = id();
+            expect("in");
+            c.range = interval();
+            c.exact = accept("exact");
+        } else if (accept("ensures")) {
+            c.kind = ContractItem::Kind::ensures;
+            expect("result");
+            expect("in");
+            c.range = interval();
+        } else {
+            expect("bounds");
+            c.kind = ContractItem::Kind::bounds;
+            c.name = id();
+            expect("in");
+            c.range = interval();
+        }
+        expect(";");
+        return c;
+    }
+
+    // block : '{' statement* '}' ;
+    std::vector<Statement> block() {
+        expect("{");
+        std::vector<Statement> ss;
+        while (!is("}")) ss.push_back(statement());
+        expect("}");
+        return ss;
+    }
+    // statement : 'skip' ';' | target ':=' (expression | invocation) ';' | invocation ';'
+    //           | 'if' '(' condition ')' block ('else' block)? | 'while' '(' condition ')' block
+    //           | 'atomic' block | 'return' expression ';' ;
+    Statement statement() {
+        Statement s;
+        s.line = peek().line;
+        if (accept("skip")) {
+            expect(";");
+        } else if (is("call") || is("probe")) {
+            s.kind = Statement::Kind::invoke;
+            s.invocation = invocation();
+            expect(";");
+        } else if (accept("if")) {
+            s.kind = Statement::Kind::ite;
+            expect("(");
+            s.cond = condition();
+            expect(")");
+            s.body = block();
+            if (accept("else")) s.otherwise = block();
+        } else if (accept("while")) {
+            s.kind = Statement::Kind::loop;
+            expect("(");
+            s.cond = condition();
+            expect(")");
+            s.body = block();
+        } else if (accept("atomic")) {
+            s.kind = Statement::Kind::atomic;
+            s.body = block();
+        } else if (accept("return")) {
+            s.kind = Statement::Kind::ret;
+            s.value = expression();
+            expect(";");
+        } else if (is_id()) {
+            s.target = target();
+            expect(":=");
+            if (is("call") || is("probe")) {
+                s.kind = Statement::Kind::invoke;
+                s.invocation = invocation();
+            } else {
+                s.kind = Statement::Kind::assign;
+                s.value = expression();
+            }
+            expect(";");
+        } else {
+            fail("expected a statement");
+        }
+        return s;
+    }
+    // target : ID ('.' (ID | STRING))? ;
+    Target target() {
+        Target t;
+        t.name = id();
+        if (accept(".")) t.field = peek().kind == Token::Kind::string ? string() : id();
+        return t;
+    }
+    // invocation : 'call' ID '.' ID '(' arguments? ')' | 'probe' STRING '(' namedArguments? ')' ;
+    Invocation invocation() {
+        Invocation v;
+        if (accept("call")) {
+            v.service = id();
+            expect(".");
+            v.function = id();
+            expect("(");
+            if (!is(")")) v.args = arguments();
+            expect(")");
+        } else {
+            expect("probe");
+            v.probe = true;
+            v.function = string();
+            expect("(");
+            if (!is(")")) {
+                // namedArguments : namedArgument (',' namedArgument)* ;  namedArgument : ID '=' expression ;
+                do {
+                    std::string n = id();
+                    expect("=");
+                    v.named.emplace_back(n, expression());
+                } while (accept(","));
+            }
+            expect(")");
+        }
+        return v;
+    }
+    // arguments : expression (',' expression)* ;
+    std::vector<Expr> arguments() {
+        std::vector<Expr> a{expression()};
+        while (accept(",")) a.push_back(expression());
+        return a;
+    }
+
+    // condition : conjunction ('||' conjunction)* ;
+    Cond condition() {
+        Cond c = conjunction();
+        if (!is("||")) return c;
+        Cond d{Cond::Kind::disjunction, "", {}, {c}};
+        while (accept("||")) d.kids.push_back(conjunction());
+        return d;
+    }
+    // conjunction : negation ('&&' negation)* ;
+    Cond conjunction() {
+        Cond c = negation();
+        if (!is("&&")) return c;
+        Cond d{Cond::Kind::conjunction, "", {}, {c}};
+        while (accept("&&")) d.kids.push_back(negation());
+        return d;
+    }
+    // negation : '!' negation | comparison ;
+    Cond negation() {
+        if (accept("!")) return Cond{Cond::Kind::negation, "", {}, {negation()}};
+        return comparison();
+    }
+    // comparison : 'true' | 'false' | expression relop expression | '(' condition ')' ;
+    // The ambiguity of '(' (a parenthesised condition, or an expression):
+    // ANTLR's adaptive prediction picks the alternative that parses; so do we,
+    // by backtracking.
+    Cond comparison() {
+        if (accept("true")) return Cond{Cond::Kind::tt, "", {}, {}};
+        if (accept("false")) return Cond{Cond::Kind::ff, "", {}, {}};
+        if (is("(")) {
+            const std::size_t save = p_;
+            try {
+                ++p_;
+                Cond c = condition();
+                expect(")");
+                if (!is_relop() && !is_arith()) return c;
+            } catch (const ParseError&) {
+            }
+            p_ = save;
+        }
+        Cond c{Cond::Kind::compare, "", {expression()}, {}};
+        if (!is_relop()) fail("expected a comparison");
+        c.op = toks_[p_++].text;
+        c.sides.push_back(expression());
+        return c;
+    }
+    bool is_relop() const { return is("<") || is("<=") || is("==") || is("!=") || is(">=") || is(">"); }
+    bool is_arith() const { return is("+") || is("-") || is("*") || is("/"); }
+
+    // expression : term (('+' | '-') term)* ;
+    Expr expression() {
+        Expr e = term();
+        while (is("+") || is("-")) {
+            const char op = toks_[p_++].text[0];
+            Expr b{Expr::Kind::binary, {}, {}, op, {e, term()}, e.line};
+            e = b;
+        }
+        return e;
+    }
+    // term : factor (('*' | '/') factor)* ;
+    Expr term() {
+        Expr e = factor();
+        while (is("*") || is("/")) {
+            const char op = toks_[p_++].text[0];
+            Expr b{Expr::Kind::binary, {}, {}, op, {e, factor()}, e.line};
+            e = b;
+        }
+        return e;
+    }
+    // factor : '-' factor | NUMBER | ID '(' arguments? ')' | target | '(' expression ')' ;
+    Expr factor() {
+        Expr e;
+        e.line = peek().line;
+        if (accept("-")) {
+            e.kind = Expr::Kind::neg;
+            e.kids.push_back(factor());
+        } else if (peek().kind == Token::Kind::number) {
+            e.kind = Expr::Kind::number;
+            e.value = decimal(toks_[p_++].text);
+        } else if (is_id() && is("(", 1)) {
+            e.kind = Expr::Kind::apply;
+            e.target.name = id();
+            expect("(");
+            if (!is(")")) e.kids = arguments();
+            expect(")");
+        } else if (is_id()) {
+            e.kind = Expr::Kind::target;
+            e.target = target();
+        } else if (accept("(")) {
+            e = expression();
+            expect(")");
+        } else {
+            fail("expected an expression");
+        }
+        return e;
+    }
+
+    // intent : 'intent' ID ':' ID '.' ID '(' (number (',' number)*)? ')' ';' ;
+    Intent intent() {
+        expect("intent");
+        Intent i;
+        i.name = id();
+        expect(":");
+        i.service = id();
+        expect(".");
+        i.function = id();
+        expect("(");
+        if (!is(")")) {
+            i.data.push_back(number());
+            while (accept(",")) i.data.push_back(number());
+        }
+        expect(")");
+        expect(";");
+        return i;
+    }
+
+    // pathways : 'pathways' '{' pathway* '}' ;
+    void pathways(Specification& s) {
+        expect("pathways");
+        expect("{");
+        while (!is("}")) s.pathways.push_back(pathway());
+        expect("}");
+    }
+    // pathway : 'require' ID '->' ID ';' | 'forbid' ID '->' ID ';' | 'disable' ID ';' | 'leadsto' ID '.' ID '->' ID '.' ID ';' ;
+    Pathway pathway() {
+        Pathway w;
+        if (accept("require") || (is("forbid") && (w.kind = Pathway::Kind::forbid, accept("forbid")))) {
+            w.from = id();
+            expect("->");
+            w.to = id();
+        } else if (accept("disable")) {
+            w.kind = Pathway::Kind::disable;
+            w.to = id();
+        } else if (accept("leadsto")) {
+            w.kind = Pathway::Kind::leadsto;
+            w.from = id();
+            expect(".");
+            w.from_function = id();
+            expect("->");
+            w.to = id();
+            expect(".");
+            w.to_function = id();
+        } else {
+            fail("expected 'require', 'forbid', 'disable', 'leadsto' or '}'");
+        }
+        expect(";");
+        return w;
+    }
+
+    // property : 'property' ID ':' ('deadlockfree' | ('always' | 'possibly' | 'eventually') hml) ';' ;
+    Property property() {
+        expect("property");
+        Property p;
+        p.name = id();
+        expect(":");
+        if (accept("deadlockfree")) {
+            p.kind = Property::Kind::deadlockfree;
+        } else {
+            if (accept("always")) p.kind = Property::Kind::always;
+            else if (accept("possibly")) p.kind = Property::Kind::possibly;
+            else if (accept("eventually")) p.kind = Property::Kind::eventually;
+            else fail("expected 'deadlockfree', 'always', 'possibly' or 'eventually'");
+            p.formula = hml();
+        }
+        expect(";");
+        return p;
+    }
+    // hml : hmlAnd ('or' hmlAnd)* ;
+    Hml hml() {
+        Hml h = hml_and();
+        if (!is("or")) return h;
+        Hml d{Hml::Kind::disjunction, false, {}, {h}};
+        while (accept("or")) d.kids.push_back(hml_and());
+        return d;
+    }
+    // hmlAnd : hmlAtom ('and' hmlAtom)* ;
+    Hml hml_and() {
+        Hml h = hml_atom();
+        if (!is("and")) return h;
+        Hml d{Hml::Kind::conjunction, false, {}, {h}};
+        while (accept("and")) d.kids.push_back(hml_atom());
+        return d;
+    }
+    // hmlAtom : 'tt' | 'ff' | '<' actions '>' hmlAtom | '<->' hmlAtom | '[' actions ']' hmlAtom | '(' hml ')' ;
+    Hml hml_atom() {
+        if (accept("tt")) return Hml{Hml::Kind::tt, false, {}, {}};
+        if (accept("<->")) return Hml{Hml::Kind::diamond, true, {}, {hml_atom()}};
+        if (accept("ff")) return Hml{Hml::Kind::ff, false, {}, {}};
+        if (accept("(")) {
+            Hml h = hml();
+            expect(")");
+            return h;
+        }
+        Hml h;
+        std::string close;
+        if (accept("<")) {
+            h.kind = Hml::Kind::diamond;
+            close = ">";
+        } else if (accept("[")) {
+            h.kind = Hml::Kind::box;
+            close = "]";
+        } else {
+            fail("expected 'tt', 'ff', '<', '[' or '('");
+        }
+        // actions : '-' | actionSpec (',' actionSpec)* ;
+        if (accept("-")) {
+            h.any = true;
+        } else {
+            do h.actions.push_back(action_spec());
+            while (accept(","));
+        }
+        expect(close);
+        h.kids.push_back(hml_atom());
+        return h;
+    }
+    // actionSpec : 'event' STRING | 'call' ID '.' ID | 'return' ID '.' ID | 'action' STRING ;
+    ActionSpec action_spec() {
+        ActionSpec a;
+        if (accept("event")) {
+            a.kind = ActionSpec::Kind::event;
+            a.text = string();
+        } else if (accept("action")) {
+            a.kind = ActionSpec::Kind::action;
+            a.text = string();
+        } else if (accept("call") || (is("return") && (a.kind = ActionSpec::Kind::ret, accept("return")))) {
+            if (a.kind != ActionSpec::Kind::ret) a.kind = ActionSpec::Kind::call;
+            a.text = id();
+            expect(".");
+            a.text += "." + id();
+        } else {
+            fail("expected 'event', 'call', 'return' or 'action'");
+        }
+        return a;
+    }
+};
+
+}  // namespace
+
+Specification parse(const std::string& text) { return Parser(text).specification(); }
+
+Specification parse_file(const std::string& path) {
+    std::ifstream in(path);
+    if (!in) throw std::runtime_error("cannot read " + path);
+    std::stringstream ss;
+    ss << in.rdbuf();
+    return parse(ss.str());
+}
+
+}  // namespace spec

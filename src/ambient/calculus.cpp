@@ -12,7 +12,7 @@ namespace amb {
 // --------------------------------------------------------------------------- sequences
 
 bool visible(const Seq& s) {
-    return std::any_of(s.begin(), s.end(), [](const Item& i) { return i.kind != Item::Kind::effect; });
+    return std::any_of(s.begin(), s.end(), [](const Item& i) { return i.kind == Item::Kind::send || i.kind == Item::Kind::recv; });
 }
 
 namespace {
@@ -22,6 +22,7 @@ std::string item_string(const Item& i, const Naming& names) {
         case Item::Kind::send: return show(send(i.chan, i.args), names);
         case Item::Kind::recv: return show(recv(i.chan, i.params), names);
         case Item::Kind::effect: return "{" + show(*i.eff, names) + "}";
+        case Item::Kind::synced: return "⟨" + i.chan + "⟩";
     }
     return "?";
 }
@@ -38,7 +39,8 @@ Item item_of(const Action& a) {
 }
 
 bool complementary(const Item& a, const Item& b) {
-    if (a.kind == Item::Kind::effect || b.kind == Item::Kind::effect || a.chan != b.chan) return false;
+    auto act = [](const Item& i) { return i.kind == Item::Kind::send || i.kind == Item::Kind::recv; };
+    if (!act(a) || !act(b) || a.chan != b.chan) return false;
     if (a.kind == Item::Kind::send && b.kind == Item::Kind::recv) return a.args.size() == b.params.size();
     if (a.kind == Item::Kind::recv && b.kind == Item::Kind::send) return a.params.size() == b.args.size();
     return false;
@@ -48,6 +50,10 @@ bool complementary(const Item& a, const Item& b) {
 void transfer(const Item& a, const Item& b, Seq& out) {
     const Item& s = a.kind == Item::Kind::send ? a : b;
     const Item& r = a.kind == Item::Kind::send ? b : a;
+    Item mark;
+    mark.kind = Item::Kind::synced;
+    mark.chan = s.chan;
+    out.push_back(std::move(mark));
     for (std::size_t k = 0; k < s.args.size(); ++k) {
         Item e;
         e.kind = Item::Kind::effect;
@@ -88,8 +94,9 @@ std::vector<P> body_elements(const P& amb) {
 }
 
 bool mentions(const Seq& s, const std::set<std::string>& chans) {
-    return std::any_of(s.begin(), s.end(),
-                       [&](const Item& i) { return i.kind != Item::Kind::effect && chans.contains(i.chan); });
+    return std::any_of(s.begin(), s.end(), [&](const Item& i) {
+        return (i.kind == Item::Kind::send || i.kind == Item::Kind::recv) && chans.contains(i.chan);
+    });
 }
 
 }  // namespace
@@ -243,15 +250,19 @@ Raw reduce(const std::vector<P>& level, const std::string& path, const Defs& def
         if (vis && (!visible_ok || mentions(m.seq, restricted))) continue;
         s.rule = vis ? "Vis" : "Com";
         s.where = path;
-        for (const Item& i : m.seq)
+        std::string synced;
+        for (const Item& i : m.seq) {
             if (i.kind == Item::Kind::effect) s.effects.push_back(*i.eff);
+            if (i.kind == Item::Kind::synced) synced += (synced.empty() ? "" : ",") + i.chan;
+        }
         if (vis) {
             for (const Item& i : m.seq)
-                if (i.kind != Item::Kind::effect) s.seq.push_back(i);
+                if (i.kind == Item::Kind::send || i.kind == Item::Kind::recv) s.seq.push_back(i);
             s.text = show(s.seq);
         } else {
             s.text = "τ";
         }
+        if (!synced.empty()) s.text += "⟨" + synced + "⟩";
         finish(s);
         out.emplace_back(std::move(s), std::move(m.result));
     }

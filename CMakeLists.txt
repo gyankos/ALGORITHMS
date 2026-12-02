@@ -83,7 +83,7 @@ target_compile_features(fra_lib PUBLIC cxx_std_20)
 # --------------------------------------------------------------------------
 # Finite-control mobile ambients + Multi-CCS, registers, components
 # --------------------------------------------------------------------------
-add_library(ambient_lib src/ambient/process.cpp src/ambient/calculus.cpp src/ambient/data.cpp src/ambient/architecture.cpp)
+add_library(ambient_lib src/ambient/process.cpp src/ambient/calculus.cpp src/ambient/data.cpp src/ambient/architecture.cpp src/ambient/cost.cpp)
 target_link_libraries(ambient_lib PUBLIC matita_dataflow hmllib operational_semantics_lib fra_lib)
 if(NOT MSVC)
   target_compile_options(fra_lib PRIVATE -Wall -Wextra -Wpedantic)
@@ -116,6 +116,14 @@ if(NOT MSVC)
   target_compile_options(onto_lib PRIVATE -Wall -Wextra -Wpedantic)
   target_compile_options(services_lib PRIVATE -Wall -Wextra -Wpedantic)
 endif()
+# The orchestration language (grammar/Orchestration.g4): parser, driver, CLI.
+add_library(spec_lib src/spec/parser.cpp src/spec/driver.cpp)
+target_link_libraries(spec_lib PUBLIC services_lib)
+if(NOT MSVC)
+  target_compile_options(spec_lib PRIVATE -Wall -Wextra -Wpedantic)
+endif()
+add_executable(orchestrate tools/orchestrate.cpp)
+target_link_libraries(orchestrate PRIVATE spec_lib)
 
 add_executable(ccs examples/main_ccs.cpp)
 target_link_libraries(ccs ccslib)
@@ -179,6 +187,16 @@ if(MDF_BUILD_TESTS)
   target_compile_definitions(onto_tests PRIVATE ONTO_DATA_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests/onto/data")
   add_test(NAME onto_tests COMMAND onto_tests)
 
+  add_executable(spec_tests tests/test_spec.cpp)
+  target_link_libraries(spec_tests PRIVATE spec_lib)
+  target_compile_definitions(spec_tests PRIVATE SPEC_DIR="${CMAKE_CURRENT_SOURCE_DIR}/examples/specs")
+  add_test(NAME spec_tests COMMAND spec_tests)
+  add_test(NAME orchestrate_data_mesh COMMAND orchestrate ${CMAKE_CURRENT_SOURCE_DIR}/examples/specs/data_mesh.orch)
+  find_program(JAVA_EXECUTABLE java)
+  if(JAVA_EXECUTABLE AND EXISTS /usr/share/java/antlr4-4.9.2.jar)
+    add_test(NAME grammar_conformance COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/tests/spec/check_grammar.sh)
+  endif()
+
   add_executable(ambient_tests tests/test_ambient.cpp)
   target_link_libraries(ambient_tests PRIVATE ambient_lib mdf_lts)
   add_test(NAME ambient_tests COMMAND ambient_tests)
@@ -225,10 +243,11 @@ install(TARGETS matita_dataflow lattice_lib fra_lib EXPORT matita_dataflowTarget
         LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR})
 install(DIRECTORY include/mdf include/lattice include/fra DESTINATION ${CMAKE_INSTALL_INCLUDEDIR})
 # The ambient calculus and its dependencies (HML, COtt), as plain libraries and headers.
-install(TARGETS hmllib ambient_lib onto_lib services_lib
+install(TARGETS hmllib ambient_lib onto_lib services_lib spec_lib orchestrate
         ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR}
-        LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR})
-install(DIRECTORY include/ambient include/hml include/operational_semantics include/onto
+        LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR}
+        RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
+install(DIRECTORY include/ambient include/hml include/operational_semantics include/onto include/spec
         DESTINATION ${CMAKE_INSTALL_INCLUDEDIR})
 install(EXPORT matita_dataflowTargets
         NAMESPACE matita_dataflow::

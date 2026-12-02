@@ -1,0 +1,25 @@
+// A record of one ontology passed to a parameter of a concept of another:
+// the fields correspond by alignment.  And the operators of HML.
+architecture R;
+embedding bigram;
+ontology "A" { concept "Pair" { "Left": INTEGER "Right": INTEGER } }
+ontology "B" { concept "Couple" { "Left": INTEGER "Right": INTEGER } }
+location X;
+location Y { var sum : INTEGER = 0; }
+service Maker at X ontology "A" {
+  record p : "Pair";
+  local r : INTEGER;
+  function make(a : INTEGER, b : INTEGER) -> INTEGER {
+    p.Left := a;
+    p."Right" := b;
+    r := call Adder.add(p);
+    return r;
+  }
+}
+service Adder at Y ontology "B" {
+  function add(c : concept "Couple") -> INTEGER { sum := c."Left" + c."Right"; return sum; }
+}
+intent u : Maker.make(3, 4);
+property both : eventually (<call Adder.add> tt or <return Adder.add> tt);
+property safe : always [action "abort:"] ff;
+property any : possibly <-> tt and [-] tt;

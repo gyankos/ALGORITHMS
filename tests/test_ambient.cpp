@@ -1,7 +1,10 @@
 // formallogic -- tests of finite-control mobile ambients with Multi-CCS,
 // registers (concrete / FRA-style symbolic) and components.
 // GNU GPL v3 or later (see COPYING).
+#include <algorithm>
 #include <deque>
+#include <functional>
+#include <map>
 #include <iostream>
 #include <set>
 
@@ -50,17 +53,28 @@ static void test_sync() {
         return i;
     };
     const Item as = it(Item::Kind::send, "a"), ar = it(Item::Kind::recv, "a"), bs = it(Item::Kind::send, "b");
-    auto r = sync({as}, {ar});
+    // a synchronisation leaves a marker naming its channel (for the labels): strip it
+    auto strip = [](std::vector<Seq> rs) {
+        for (auto& r : rs) {
+            CHECK(std::any_of(r.begin(), r.end(), [](const Item& i) { return i.kind == Item::Kind::synced; }));
+            r.erase(std::remove_if(r.begin(), r.end(), [](const Item& i) { return i.kind == Item::Kind::synced; }), r.end());
+        }
+        return rs;
+    };
+    auto r = strip(sync({as}, {ar}));
     CHECK(r.size() == 1 && r[0].empty());  // Sync(ā, a, τ)
-    r = sync({as, bs}, {ar});
+    r = strip(sync({as, bs}, {ar}));
     CHECK(r.size() == 1 && r[0].size() == 1 && r[0][0].chan == "b");  // Sync(ā b̄, a, b̄)
     CHECK(sync({bs}, {ar}).empty());  // no complementary pair: no synchronisation
     // values: a!(2) with a?(x) leaves x:=2
     Item s = as, v = ar;
     s.args = {mdf::Int(2)};
     v.params = {7};
-    r = sync({s}, {v});
+    r = strip(sync({s}, {v}));
     CHECK(r.size() == 1 && r[0].size() == 1 && r[0][0].kind == Item::Kind::effect && r[0][0].eff->reg == 7);
+    // the label of a closed handshake names its channel
+    auto red = reductions(normalize(par({pre(send("call:S.f"), nil()), pre(recv("call:S.f"), nil())}), {}), {});
+    CHECK(red.size() == 1 && red[0].first.text == "τ⟨call:S.f⟩");
     v.params = {};
     CHECK(sync({s}, {v}).empty());  // arity mismatch
 }
@@ -598,8 +612,109 @@ static void test_inputs_per_client() {
     CHECK(check_deadlocks(c, own).deadlocks.empty());
 }
 
+/// The steps of a single client's run: the length of its paths (all of them,
+/// whatever the interleaving of internal steps) to a final configuration.
+static std::pair<std::size_t, std::size_t> measured_steps(const Compiled& c, const Inputs& in) {
+    auto g = concrete_lts(c.system, c.defs, c.regs, in);
+    CHECK(g.complete);
+    std::vector<std::vector<std::size_t>> succ(g.states.size());
+    for (const auto& r : g.lts.R) succ[r.src].push_back(r.dst);
+    // longest and shortest path lengths from 0 to a sink (the LTS of one client is acyclic)
+    std::vector<long> lo(g.states.size(), -1), hi(g.states.size(), -1);
+    std::function<void(std::size_t)> go = [&](std::size_t q) {
+        if (hi[q] >= 0) return;
+        if (succ[q].empty()) { lo[q] = hi[q] = 0; return; }
+        long a = 1L << 40, b = 0;
+        for (auto t : succ[q]) { go(t); a = std::min(a, lo[t] + 1); b = std::max(b, hi[t] + 1); }
+        lo[q] = a; hi[q] = b;
+    };
+    go(0);
+    return {static_cast<std::size_t>(lo[0]), static_cast<std::size_t>(hi[0])};
+}
+
+static double predicted(const Compiled& c, const std::string& client, const Architecture& a, const std::vector<Number>& in) {
+    std::map<std::string, double> env;
+    for (const auto& cl : a.clients())
+        if (cl.name == client)
+            for (std::size_t i = 0; i < cl.args.size(); ++i) env[c.regs[cl.args[i]].name] = in[i].to_double();
+    return amb::cost::eval(c.client_costs.at(client).formula, env);
+}
+
+/// The certified costs bound the measured steps, exactly when the worst branch is taken.
+static void test_costs() {
+    // a remote call with a loop: sum(n) = 0 + 1 + … + (n-1), n ∈ [0, 10]
+    {
+        Architecture a;
+        a.location("Front");
+        a.location("Back");
+        a.component("Calc", "Back");
+        const nat n = a.local("Calc", "n"), i = a.local("Calc", "i"), acc = a.local("Calc", "acc");
+        Api api;
+        api.input(n, Interval::closed(Rational(0), Rational(10)));
+        a.define("Calc", Function{"sum", {n},
+            seq({arch::assign(i, mdf::Int(0)), arch::assign(acc, mdf::Int(0)),
+                 loop(mdf::lt(Var(i), Var(n)), seq({arch::assign(acc, Var(acc) + Var(i)), arch::assign(i, Var(i) + mdf::Int(1))}))}),
+            Var(acc), api});
+        a.client("u", "Calc", "sum");
+        const auto c = a.compile();
+        const auto& fc = c.costs.at("Calc.sum");
+        CHECK(fc.big_o == "O(Calc.n)");
+        CHECK(fc.worst == 2 + 3 * 10 + 1);  // two assignments, 10 × (test + 2 assignments), the last test
+        for (int v : {0, 1, 4, 10}) {
+            const auto [lo, hi] = measured_steps(c, {Number(v)});
+            CHECK(lo == hi);
+            CHECK(static_cast<double>(hi) == predicted(c, "u", a, {Number(v)}));  // exact: no branch
+        }
+        CHECK(c.client_costs.at("u").worst == predicted(c, "u", a, {Number(10)}));
+    }
+    // branches, calls in the same location and inlined, an atomic region, a monitored bound
+    {
+        Architecture a;
+        a.location("L");
+        const nat total = a.variable("L", "total", Number(0), Interval::at_least(Rational(0)));
+        a.component("A", "L");
+        a.component("B", "L");
+        const nat x = a.local("A", "x"), y = a.local("A", "y"), h = a.local("A", "h"), t = a.local("A", "t");
+        const nat p = a.local("B", "p"), q = a.local("B", "q");
+        a.define("A", Function{"half", {h}, skip(), Var(h) * mdf::Int(2), {}});
+        a.define("B", Function{"bump", {p},
+            seq({arch::assign(q, Var(total)), arch::assign(total, Var(q) + Var(p))}), Var(total), {}});
+        Api api;
+        api.input(x, Interval::closed(Rational(0), Rational(5)));
+        a.define("A", Function{"f", {x},
+            seq({ite(mdf::gt(Var(x), mdf::Int(2)),
+                     seq({call(y, "A", "half", {Var(x)}), call(t, "B", "bump", {Var(y)})}),   // worst branch
+                     arch::assign(y, mdf::Int(0))),
+                 arch::assign(total, Var(total) + mdf::Int(1))}),
+            Var(y), api});
+        a.client("u", "A", "f");
+        const auto c = a.compile();
+        CHECK(c.costs.at("A.f").big_o == "O(1)");
+        for (int v : {0, 3, 5}) {
+            const auto [lo, hi] = measured_steps(c, {Number(v)});
+            CHECK(lo == hi);
+            const double bound = predicted(c, "u", a, {Number(v)});
+            CHECK(static_cast<double>(hi) <= bound);
+            if (v > 2) CHECK(static_cast<double>(hi) == bound);  // the worst branch: exact
+        }
+    }
+    // a loop without a counter: no certified bound
+    {
+        Architecture a;
+        a.location("L");
+        a.component("W", "L");
+        const nat z = a.local("W", "z");
+        a.define("W", Function{"spin", {z}, loop(mdf::gt(Var(z) * Var(z), mdf::Int(1)), arch::assign(z, Var(z) / mdf::Int(2))), Var(z), {}});
+        a.client("u", "W", "spin");
+        const auto c = a.compile();
+        CHECK(c.costs.at("W.spin").big_o == "unbounded");
+        CHECK(!c.costs.at("W.spin").notes.empty());
+    }
+}
+
 int main() {
     test_sync();
+    test_costs();
     test_inputs_per_client();
     test_deadlock();
     test_reentry();

@@ -68,6 +68,7 @@
 #include <string>
 #include <vector>
 
+#include "ambient/cost.hpp"
 #include "ambient/data.hpp"
 #include "mdf/contract.hpp"
 
@@ -200,6 +201,24 @@ struct DeadlockReport {
     std::string to_string() const;
 };
 
+/// The certified cost of a function or of a client's computation, in steps
+/// of the compiled target (CerCo's labelling approach: the compiler knows how
+/// many steps each construct it emits takes -- its cost label --, and the
+/// costs are lifted to the source: max over the branches of a test, the bound
+/// of a loop times its body, callees composed, there being no recursion).
+/// Loop bounds are found for counters: `while (x < e)` (≤, >, ≥) whose body
+/// increments (decrements) x by a constant exactly once, at its top level,
+/// and assigns neither x elsewhere nor the variables of e; x's initial value
+/// is taken from the straight-line code before the loop.  Any other loop has
+/// no certified bound (cost ∞).
+struct FunctionCost {
+    cost::Cost formula;              ///< in the inputs (register names)
+    std::map<std::string, cost::Range> ranges;  ///< of the inputs: contracts, invariants
+    double worst = 0;                ///< the maximum of the formula over the ranges (∞ if unbounded)
+    std::string big_o;
+    std::vector<std::string> notes;  ///< loops without a certified bound, …
+};
+
 struct Compiled {
     P system;
     Defs defs;
@@ -209,14 +228,20 @@ struct Compiled {
     FiniteControl control;
     std::vector<std::string> notes;  ///< what is not protected, what is monitored
     std::vector<FunctionReport> reports;
+    /// "C.f": the steps from the call received to the result sent (callees included).
+    std::map<std::string, FunctionCost> costs;
+    /// client: the steps of its whole computation (its inputs, the call, the answer).
+    std::map<std::string, FunctionCost> client_costs;
 };
 
 class Architecture {
 public:
     void location(const std::string& name);
     /// A variable of a location (an ambient), with an optional initial value and invariant.
+    /// `exact`: the variable only holds exact numbers (integers, rationals), so
+    /// the interval analysis need not round outward for it.
     nat variable(const std::string& location, const std::string& name, std::optional<mdf::Number> init = {},
-                 std::optional<Interval> invariant = {});
+                 std::optional<Interval> invariant = {}, bool exact = false);
     void component(const std::string& name, const std::string& location);
     /// A register private to a component (parameters, temporaries): "C.name".
     nat local(const std::string& component, const std::string& name);
@@ -258,6 +283,7 @@ private:
     std::vector<Component> components_;
     std::vector<Client> clients_;
     std::map<nat, Interval> invariants_;
+    std::set<nat> exact_;
 };
 
 /// Deadlocks without exploring: a component serves one invocation at a time,

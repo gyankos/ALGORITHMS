@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <functional>
+#include <limits>
 #include <sstream>
 #include <unordered_map>
 #include <stdexcept>
@@ -249,11 +250,12 @@ void Architecture::location(const std::string& name) {
 }
 
 nat Architecture::variable(const std::string& location, const std::string& name, std::optional<mdf::Number> init,
-                           std::optional<Interval> invariant) {
+                           std::optional<Interval> invariant, bool exact) {
     if (std::find(locations_.begin(), locations_.end(), location) == locations_.end())
         throw std::invalid_argument("unknown location " + location);
     const nat x = regs_.add(Register{location + "." + name, location, "", std::move(init), false});
     if (invariant) invariants_[x] = *invariant;
+    if (exact) exact_.insert(x);
     return x;
 }
 
@@ -593,7 +595,7 @@ std::vector<FunctionReport> Architecture::verify(const mdf::MathConfig& math, Sy
             }
             for (nat x = 0; x < regs_.size(); ++x)
                 if (regs_[x].owner == c.location && regs_[x].private_to.empty())
-                    t.contract.input(x, invariant(x).value_or(Interval::top()));
+                    t.contract.input(x, invariant(x).value_or(Interval::top()), exact_.contains(x));
             // bounds: internal constraints and the invariants of written location variables
             std::set<nat> r, w;
             accesses(fbody, r, w);
@@ -828,6 +830,264 @@ struct Compiler {
                                                                                         " outside its input contract"))});
     }
 
+    // ------------------------------------------------------------------ costs (cost labels)
+
+    using Env = std::map<nat, cost::Cost>;
+    struct Sym {
+        Env known;               ///< registers with a known symbolic value
+        std::set<nat> clobbered; ///< registers changed in a way not tracked
+    };
+    std::map<std::string, cost::Cost> fn_costs;
+    std::map<std::string, std::vector<std::string>> cost_notes;
+
+    std::string var_name(nat x) const { return out.regs[x].name; }
+
+    std::optional<cost::Cost> sym(const Expr& e, const Sym& st) const {
+        const auto& n = e.node();
+        if (const auto* v = std::get_if<Expr::Var>(&n)) {
+            if (auto it = st.known.find(v->id); it != st.known.end()) return it->second;
+            if (st.clobbered.contains(v->id)) return std::nullopt;
+            return cost::var(var_name(v->id));
+        }
+        if (const auto* v = std::get_if<Expr::Val>(&n)) {
+            auto a = sym(v->lhs, st), b = sym(v->rhs, st);
+            if (!a || !b) return std::nullopt;
+            switch (v->op) {
+                case mdf::Aop::sum: return cost::add(*a, *b);
+                case mdf::Aop::dif: return cost::sub(*a, *b);
+                case mdf::Aop::tim: return cost::mul(*a, *b);
+            }
+        }
+        if (std::holds_alternative<Expr::Nat>(n) || std::holds_alternative<Expr::Num>(n)) {
+            const mdf::Safe v = mdf::eval(e, {});
+            return cost::num(v.value.to_double());
+        }
+        return std::nullopt;
+    }
+
+    void clobber(Sym& st, nat x) const {
+        st.known.erase(x);
+        st.clobbered.insert(x);
+    }
+    void clobber_writes(Sym& st, const Stm& s) const {
+        std::set<nat> r, w;
+        accesses(s, r, w);
+        for (nat x : w) clobber(st, x);
+    }
+
+    /// The number of times a loop runs, if it is a counter loop.
+    std::optional<cost::Cost> iterations(const Stm& loop, const Sym& st) const {
+        const auto* a = std::get_if<BExpr::AVal>(&loop.cond->node());
+        if (!a) return std::nullopt;
+        const Stm& body = loop.kids[0];
+        std::set<nat> rb, wb;
+        accesses(body, rb, wb);
+        for (int side = 0; side < 2; ++side) {
+            const Expr& ce = side == 0 ? a->lhs : a->rhs;
+            const Expr& be = side == 0 ? a->rhs : a->lhs;
+            const mdf::Rop op = side == 0 ? a->op : mdf::rop_swap(a->op);
+            const auto* xv = std::get_if<Expr::Var>(&ce.node());
+            if (!xv) continue;
+            const nat x = xv->id;
+            // the variables of the bound are not written by the body
+            bool stable = true;
+            for (nat y : reads(be)) stable = stable && !wb.contains(y);
+            if (!stable) continue;
+            // exactly one assignment to x, at the top level, x := x ± c
+            std::vector<const Stm*> top;
+            if (body.kind == Stm::Kind::seq) for (const Stm& k : body.kids) top.push_back(&k);
+            else top.push_back(&body);
+            int count = 0;
+            std::function<void(const Stm&)> count_x = [&](const Stm& t) {
+                if (t.kind == Stm::Kind::assign && t.var == x) ++count;
+                if (t.kind == Stm::Kind::call && t.result == x) count += 2;
+                for (const Stm& k : t.kids) count_x(k);
+            };
+            count_x(body);
+            if (count != 1) continue;
+            std::optional<double> step;
+            for (const Stm* t : top) {
+                if (t->kind != Stm::Kind::assign || t->var != x) continue;
+                const auto* v = std::get_if<Expr::Val>(&t->value->node());
+                if (!v) break;
+                auto is_x = [&](const Expr& e) {
+                    const auto* q = std::get_if<Expr::Var>(&e.node());
+                    return q && q->id == x;
+                };
+                auto constant = [&](const Expr& e) -> std::optional<double> {
+                    if (std::holds_alternative<Expr::Nat>(e.node()) || std::holds_alternative<Expr::Num>(e.node()))
+                        return mdf::eval(e, {}).value.to_double();
+                    return std::nullopt;
+                };
+                if (v->op == mdf::Aop::sum && is_x(v->lhs)) step = constant(v->rhs);
+                else if (v->op == mdf::Aop::sum && is_x(v->rhs)) step = constant(v->lhs);
+                else if (v->op == mdf::Aop::dif && is_x(v->lhs)) {
+                    auto c = constant(v->rhs);
+                    if (c) step = -*c;
+                }
+            }
+            if (!step || *step == 0) continue;
+            const auto x0 = sym(ce, st), e = sym(be, st);
+            if (!x0 || !e) continue;
+            const double c = std::abs(*step);
+            if (*step > 0 && op == mdf::Rop::Lt) return cost::pos(cost::ceil_div(cost::sub(*e, *x0), c));
+            if (*step > 0 && op == mdf::Rop::Le) return cost::pos(cost::add(cost::floor_div(cost::sub(*e, *x0), c), cost::num(1)));
+            if (*step < 0 && op == mdf::Rop::Gt) return cost::pos(cost::ceil_div(cost::sub(*x0, *e), c));
+            if (*step < 0 && op == mdf::Rop::Ge) return cost::pos(cost::add(cost::floor_div(cost::sub(*x0, *e), c), cost::num(1)));
+        }
+        return std::nullopt;
+    }
+
+    std::size_t lock_count(const Stm& s, const Ctx& c) const {
+        std::set<nat> vars = s.locks;
+        if (vars.empty()) {
+            std::set<nat> r, w;
+            accesses(s.kids[0], r, w);
+            r.insert(w.begin(), w.end());
+            for (nat x : r)
+                if (out.regs[x].private_to.empty() && out.regs[x].owner == c.location) vars.insert(x);
+        }
+        return vars.size();
+    }
+
+    cost::Cost cost_of(const Stm& s, const Ctx& c, Sym& st) {
+        switch (s.kind) {
+            case Stm::Kind::skip: return cost::num(0);
+            case Stm::Kind::assign: {
+                const bool checked = bound_of(c, s.var) && monitored(c, "bound:" + std::to_string(s.var));
+                if (auto v = sym(*s.value, st)) {
+                    st.known[s.var] = *v;
+                    st.clobbered.erase(s.var);
+                } else {
+                    clobber(st, s.var);
+                }
+                return cost::num(checked ? 2 : 1);
+            }
+            case Stm::Kind::seq: {
+                cost::Cost total = cost::num(0);
+                for (const Stm& k : s.kids) total = cost::add(total, cost_of(k, c, st));
+                return total;
+            }
+            case Stm::Kind::ite: {
+                Sym a = st, b = st;
+                const cost::Cost t = cost_of(s.kids[0], c, a), f = cost_of(s.kids[1], c, b);
+                clobber_writes(st, s);
+                return cost::add(cost::num(1), cost::max(t, f));
+            }
+            case Stm::Kind::loop: {
+                const auto it = iterations(s, st);
+                Sym inside = st;
+                clobber_writes(inside, s.kids[0]);
+                const cost::Cost body = cost_of(s.kids[0], c, inside);
+                clobber_writes(st, s);
+                if (!it) {
+                    cost_notes[where(c)].push_back("no certified bound for the loop while " + amb::show(*s.cond, out.regs.naming()));
+                    return cost::infinite();
+                }
+                return cost::add(cost::mul(*it, cost::add(cost::num(1), body)), cost::num(1));
+            }
+            case Stm::Kind::atomic: {
+                const std::size_t n = lock_count(s, c);
+                const cost::Cost body = cost_of(s.kids[0], c, st);
+                return n == 0 ? body : cost::add(cost::add(cost::num(1), body), cost::num(static_cast<double>(n)));
+            }
+            case Stm::Kind::call: return call_cost(s, c, st);
+        }
+        return cost::num(0);
+    }
+
+    /// The cost of a function's body, from the call received to the result sent.
+    cost::Cost function_cost(const std::string& comp, const Function& g) {
+        const std::string k = comp + "." + g.name;
+        if (auto it = fn_costs.find(k); it != fn_costs.end()) return it->second;
+        const Ctx ctx{comp, &g, arch.component(comp).location};
+        Sym st;
+        cost::Cost body = cost_of(bodies.at(k), ctx, st);
+        const std::optional<Expr>& r = results.at(k);
+        if (r && g.api.output && monitored(ctx, "result")) body = cost::add(body, cost::num(1));
+        fn_costs[k] = body;
+        return body;
+    }
+
+    cost::Cost call_cost(const Stm& s, const Ctx& c, Sym& st) {
+        const Component& d = arch.component(s.component);
+        const Function& g = arch.function(s.component, s.function);
+        std::map<std::string, cost::Cost> by;
+        for (std::size_t i = 0; i < s.args.size() && i < g.params.size(); ++i)
+            if (auto a = sym(s.args[i], st)) by[var_name(g.params[i])] = *a;
+        const cost::Cost callee = cost::subst(function_cost(d.name, g), by);
+        const double n = static_cast<double>(s.args.size());
+        const double x = (s.result && g.result) ? 1 : 0;
+        cost::Cost total;
+        if (c.fn && d.name == c.comp) total = cost::add(cost::add(cost::num(n), callee), cost::num(s.result ? 1 : 0));
+        else if (d.location == c.location) total = cost::add(cost::add(cost::num(2), callee), cost::num(x));
+        else total = cost::add(cost::add(cost::num(n + 9), callee), cost::num(x));
+        // the precondition check of the caller
+        if (opt.monitoring != Monitoring::never && !g.api.inputs.empty()) {
+            const int site = c.fn ? sites[c.comp + "." + c.fn->name].at(&s) : 0;
+            bool any = false;
+            for (std::size_t i = 0; i < s.args.size(); ++i)
+                if (g.api.inputs.contains(g.params[i]) && monitored(c, "arg:" + std::to_string(site) + ":" + std::to_string(i))) any = true;
+            if (any) total = cost::add(total, cost::num(1));
+        }
+        if (s.result) clobber(st, *s.result);
+        for (nat y = 0; y < out.regs.size(); ++y)  // a call may change the variables of the location
+            if (out.regs[y].owner == c.location && out.regs[y].private_to.empty()) clobber(st, y);
+        if (c.fn && d.name == c.comp) clobber_writes(st, bodies.at(s.component + "." + s.function));
+        return total;
+    }
+
+    std::map<std::string, cost::Range> input_ranges() const {
+        std::map<std::string, cost::Range> r;
+        auto range = [](const Interval& i) {
+            const double inf = std::numeric_limits<double>::infinity();
+            return cost::Range{i.lo().finite() ? i.lo().value.to_double() : -inf, i.hi().finite() ? i.hi().value.to_double() : inf};
+        };
+        for (const Component& c : arch.components())
+            for (const Function& f : c.functions)
+                for (const auto& [p, spec] : f.api.inputs) r[var_name(p)] = range(spec.range);
+        for (nat x = 0; x < out.regs.size(); ++x)
+            if (auto inv = arch.invariant(x)) r[var_name(x)] = range(*inv);
+        for (const Client& cl : arch.clients()) {
+            const Function& g = arch.function(cl.component, cl.function);
+            for (std::size_t i = 0; i < cl.args.size(); ++i)
+                if (auto it = g.api.inputs.find(g.params[i]); it != g.api.inputs.end()) r[var_name(cl.args[i])] = range(it->second.range);
+        }
+        return r;
+    }
+
+    FunctionCost finish_cost(cost::Cost f, const std::string& who, const std::map<std::string, cost::Range>& all) {
+        FunctionCost fc;
+        fc.formula = f;
+        for (const auto& v : cost::vars(f))
+            if (auto it = all.find(v); it != all.end()) fc.ranges[v] = it->second;
+        fc.worst = cost::finite(f) ? cost::bound(f, fc.ranges).hi : std::numeric_limits<double>::infinity();
+        fc.big_o = cost::big_o(f);
+        fc.notes = cost_notes[who];
+        return fc;
+    }
+
+    void costs() {
+        const auto ranges = input_ranges();
+        for (const Component& c : arch.components())
+            for (const Function& f : c.functions) {
+                const cost::Cost fc = function_cost(c.name, f);
+                out.costs[c.name + "." + f.name] = finish_cost(fc, c.name + "." + f.name, ranges);
+            }
+        for (const Client& cl : arch.clients()) {
+            const std::string amb = client_ambient(cl.name);
+            const Ctx ctx{"", nullptr, amb};
+            std::vector<Expr> args;
+            for (nat a : cl.args) args.push_back(mdf::Var(a));
+            const Stm s = cl.result ? call(*cl.result, cl.component, cl.function, args) : call(cl.component, cl.function, args);
+            Sym st;
+            // its inputs (one step each), the call, the answer (@done)
+            const cost::Cost total =
+                cost::add(cost::add(cost::num(static_cast<double>(cl.args.size())), call_cost(s, ctx, st)), cost::num(1));
+            out.client_costs[cl.name] = finish_cost(total, amb, ranges);
+        }
+    }
+
     void run() {
         for (const FunctionReport& r : out.reports) reports[r.function] = &r;
         for (const Component& c : arch.components()) {
@@ -907,6 +1167,7 @@ struct Compiler {
         top.insert(top.end(), clients.begin(), clients.end());
         out.system = par(top);
         out.control = finite_control(out.system, out.defs);
+        costs();
         for (const auto& [l, vs] : locks)
             for (nat v : vs) out.notes.push_back("lock on " + out.regs[v].name + " in " + l);
     }

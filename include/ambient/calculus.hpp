@@ -29,7 +29,9 @@
 namespace amb {
 
 struct Item {
-    enum class Kind { send, recv, effect };
+    /// synced: the trace of a synchronisation on `chan` (neither an action nor an
+    /// effect: it only names the channel in the label, e.g. "τ⟨call:S.f⟩")
+    enum class Kind { send, recv, effect, synced };
     Kind kind = Kind::effect;
     std::string chan;
     std::vector<Expr> args;

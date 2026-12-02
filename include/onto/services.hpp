@@ -167,7 +167,15 @@ public:
 
     void location(const std::string& name) { arch_.location(name); }
     nat variable(const std::string& location, const std::string& name, std::optional<mdf::Number> init = {},
-                 std::optional<amb::arch::Interval> invariant = {}, NativeType type = NativeType::DOUBLE);
+                 std::optional<amb::arch::Interval> invariant = {}, NativeType type = NativeType::DOUBLE, bool exact = false);
+    /// Desired pathways (Chondamrongkul & Sun, SCP 2023): prune the connection
+    /// from service a to service b -- discovery does not choose it, and a direct
+    /// call over it refuses the composition -- or every connection to c.
+    void forbid(const std::string& a, const std::string& b) { forbidden_.insert({a, b}); }
+    void disable(const std::string& c) { forbidden_.insert({"*", c}); }
+    bool forbidden(const std::string& a, const std::string& b) const {
+        return forbidden_.contains({a, b}) || forbidden_.contains({"*", b});
+    }
     /// A microservice: a component in `location`, with its ontology.
     void service(const std::string& name, const std::string& location, Ontology ontology = {});
     nat local(const std::string& service, const std::string& name, NativeType type = NativeType::DOUBLE);
@@ -242,7 +250,8 @@ private:
     std::vector<Discovery> discoveries_;
     std::vector<RecordMapping> mappings_;
     std::vector<CallAlignment> call_alignments_;
-    std::map<std::string, std::set<std::string>> resolved_;  ///< "Svc.f" ↦ functions its probes resolved to
+    std::map<std::string, std::set<std::string>> resolved_;
+    std::set<std::pair<std::string, std::string>> forbidden_;  ///< "Svc.f" ↦ functions its probes resolved to
     std::map<std::pair<std::string, std::string>, Alignment> alignments_;
     bool lowered_ = false;
     double max_cost_ = std::numeric_limits<double>::infinity();

@@ -1,0 +1,857 @@
+// formallogic -- the driver of the orchestration language: from a
+// specification to a deployed, verified, pruned architecture, the runs of the
+// users' intents, the properties checked on them, and the certified cost.
+// GNU GPL v3 or later (see COPYING).
+//
+// The readings taken:
+//  * an intent is a client (an ambient of its own) invoking service.function
+//    once on its own data and waiting for the answer; all the intents run
+//    concurrently, and their LTS (a simulation of every interleaving, not an
+//    execution) is where the properties are checked;
+//  * pathways (after Chondamrongkul & Sun, SCP 2023): `forbid a -> b` and
+//    `disable c` prune connections before deployment -- discovery does not
+//    choose them, and a direct call over one refuses the composition;
+//    `require a -> b` asks that the deployed call graph, from the intents'
+//    entry points, use the connection; `leadsto S.f -> T.g` asks that, in
+//    every run, each call of S.f is eventually followed by a call of T.g;
+//  * properties: `always φ` is AG φ, `possibly φ` is EF φ, `eventually φ`
+//    is AF φ, φ a Hennessy-Milner formula on the actions of the LTS;
+//  * certification (CerCo's labelling approach) runs only if the program is
+//    correct: composed, every contract proven, deadlock-free, the properties
+//    and the pathways holding.  The fee is the tariff times the certified
+//    bound of the intent's own computation on its data; the bound is checked
+//    against the steps measured in the run of that intent alone.
+#include <algorithm>
+#include <cmath>
+#include <deque>
+#include <functional>
+#include <iomanip>
+#include <memory>
+#include <set>
+#include <sstream>
+
+#include "ambient/data.hpp"
+#include "ambient/process.hpp"
+#include "mdf/safe_math.hpp"
+#include "onto/services.hpp"
+#include "onto/similarity.hpp"
+#include "spec/spec.hpp"
+
+namespace spec {
+
+namespace A = amb::arch;
+namespace S = onto::svc;
+using amb::nat;
+
+// ---------------------------------------------------------------- printing
+
+std::string Pathway::to_string() const {
+    switch (kind) {
+        case Kind::require: return "require " + from + " -> " + to;
+        case Kind::forbid: return "forbid " + from + " -> " + to;
+        case Kind::disable: return "disable " + to;
+        case Kind::leadsto: return "leadsto " + from + "." + from_function + " -> " + to + "." + to_function;
+    }
+    return "";
+}
+
+namespace {
+bool ident(char c) { return std::isalnum(static_cast<unsigned char>(c)) || c == '_'; }
+/// `needle` occurs in `label` not followed by an identifier character.
+bool contains_word(const std::string& label, const std::string& needle) {
+    for (auto i = label.find(needle); i != std::string::npos; i = label.find(needle, i + 1)) {
+        const auto e = i + needle.size();
+        if (e >= label.size() || !ident(label[e])) return true;
+    }
+    return false;
+}
+}  // namespace
+
+bool ActionSpec::matches(const std::string& label) const {
+    switch (kind) {
+        case Kind::event: return contains_word(label, "@" + text) || label == text;
+        case Kind::call: return contains_word(label, "call:" + text);
+        case Kind::ret: return contains_word(label, "ret:" + text);
+        case Kind::action: return label.find(text) != std::string::npos;
+    }
+    return false;
+}
+
+std::string ActionSpec::to_string() const {
+    switch (kind) {
+        case Kind::event: return "event \"" + text + "\"";
+        case Kind::call: return "call " + text;
+        case Kind::ret: return "return " + text;
+        case Kind::action: return "action \"" + text + "\"";
+    }
+    return "";
+}
+
+std::string Hml::to_string() const {
+    auto acts = [&] {
+        if (any) return std::string("-");
+        std::string s;
+        for (const auto& a : actions) s += (s.empty() ? "" : ", ") + a.to_string();
+        return s;
+    };
+    auto join = [&](const char* op) {
+        std::string s = "(";
+        for (std::size_t i = 0; i < kids.size(); ++i) s += (i ? std::string(" ") + op + " " : "") + kids[i].to_string();
+        return s + ")";
+    };
+    switch (kind) {
+        case Kind::tt: return "tt";
+        case Kind::ff: return "ff";
+        case Kind::diamond: return "<" + acts() + "> " + kids[0].to_string();
+        case Kind::box: return "[" + acts() + "] " + kids[0].to_string();
+        case Kind::conjunction: return join("and");
+        case Kind::disjunction: return join("or");
+    }
+    return "";
+}
+
+std::string Property::to_string() const {
+    switch (kind) {
+        case Kind::deadlockfree: return "deadlockfree";
+        case Kind::always: return "always " + formula.to_string();
+        case Kind::possibly: return "possibly " + formula.to_string();
+        case Kind::eventually: return "eventually " + formula.to_string();
+    }
+    return "";
+}
+
+namespace {
+
+std::string fmt(double d) {
+    if (std::isinf(d)) return d > 0 ? "∞" : "-∞";
+    std::ostringstream o;
+    o << std::setprecision(10) << d;
+    return o.str();
+}
+
+// ---------------------------------------------------------------- building the architecture
+
+/// The registers of a service's code: its functions' parameters, its locals
+/// and records, its location's variables.
+struct Names {
+    std::map<std::string, std::map<std::string, nat>> locals;          ///< service ↦ name ↦ register
+    std::map<std::string, std::map<std::string, S::Record>> records;   ///< service ↦ name ↦ record
+    std::map<std::string, std::map<std::string, nat>> variables;       ///< location ↦ name ↦ register
+};
+
+struct Scope {
+    const Service* service;
+    std::map<std::string, S::Param> params;
+};
+
+struct Builder {
+    const Specification& spec;
+    S::ServiceArchitecture& s;
+    Names names;
+
+    [[noreturn]] static void error(int line, const std::string& what) {
+        throw std::invalid_argument((line ? "line " + std::to_string(line) + ": " : std::string()) + what);
+    }
+
+    /// A name in the scope: a parameter, a local or record of the service, a variable of its location.
+    std::variant<nat, S::Record> lookup(const Scope& sc, const std::string& n, int line) const {
+        if (auto it = sc.params.find(n); it != sc.params.end()) {
+            if (std::holds_alternative<nat>(it->second)) return std::get<nat>(it->second);
+            return std::get<S::Record>(it->second);
+        }
+        const auto& svc = sc.service->name;
+        if (auto it = names.locals.find(svc); it != names.locals.end())
+            if (auto jt = it->second.find(n); jt != it->second.end()) return jt->second;
+        if (auto it = names.records.find(svc); it != names.records.end())
+            if (auto jt = it->second.find(n); jt != it->second.end()) return jt->second;
+        if (auto it = names.variables.find(sc.service->location); it != names.variables.end())
+            if (auto jt = it->second.find(n); jt != it->second.end()) return jt->second;
+        error(line, "unknown variable " + n + " in service " + svc + " (neither a parameter, a local, a record, nor a variable of " +
+                        sc.service->location + ")");
+    }
+
+    nat reg(const Scope& sc, const Target& t, int line) const {
+        const auto v = lookup(sc, t.name, line);
+        if (!t.field) {
+            if (std::holds_alternative<nat>(v)) return std::get<nat>(v);
+            error(line, t.name + " is a record: name one of its fields");
+        }
+        if (std::holds_alternative<nat>(v)) error(line, t.name + " is not a record");
+        const auto& r = std::get<S::Record>(v);
+        if (auto x = r.field(*t.field)) return *x;
+        error(line, "record " + t.name + " (concept " + r.concept_name + ") has no native field \"" + *t.field + "\"");
+    }
+
+    mdf::Expr expr(const Scope& sc, const Expr& e) const {
+        switch (e.kind) {
+            case Expr::Kind::number: return mdf::Num(mdf::Number(e.value));
+            case Expr::Kind::target: return mdf::Var(reg(sc, e.target, e.line));
+            case Expr::Kind::neg: return -expr(sc, e.kids[0]);
+            case Expr::Kind::binary: {
+                mdf::Expr a = expr(sc, e.kids[0]), b = expr(sc, e.kids[1]);
+                switch (e.op) {
+                    case '+': return a + b;
+                    case '-': return a - b;
+                    case '*': return a * b;
+                    default: return a / b;
+                }
+            }
+            case Expr::Kind::apply: {
+                std::vector<mdf::Expr> args;
+                for (const auto& k : e.kids) args.push_back(expr(sc, k));
+                for (const mdf::Fn f : mdf::all_fns())
+                    if (e.target.name == mdf::fn_name(f)) {
+                        if (args.size() != static_cast<std::size_t>(mdf::fn_arity(f)))
+                            error(e.line, e.target.name + " takes " + std::to_string(mdf::fn_arity(f)) + " argument(s)");
+                        return mdf::call(f, std::move(args));
+                    }
+                error(e.line, "unknown function " + e.target.name + " (calls to services are written `call S.f(...)`)");
+            }
+        }
+        return mdf::Int(0);
+    }
+
+    mdf::BExpr cond(const Scope& sc, const Cond& c) const {
+        switch (c.kind) {
+            case Cond::Kind::tt: return mdf::tt();
+            case Cond::Kind::ff: return mdf::ff();
+            case Cond::Kind::negation: return mdf::Not(cond(sc, c.kids[0]));
+            case Cond::Kind::conjunction:
+            case Cond::Kind::disjunction: {
+                mdf::BExpr b = cond(sc, c.kids[0]);
+                for (std::size_t i = 1; i < c.kids.size(); ++i)
+                    b = c.kind == Cond::Kind::conjunction ? (b && cond(sc, c.kids[i])) : (b || cond(sc, c.kids[i]));
+                return b;
+            }
+            case Cond::Kind::compare: {
+                mdf::Expr a = expr(sc, c.sides[0]), b = expr(sc, c.sides[1]);
+                if (c.op == "<") return mdf::lt(a, b);
+                if (c.op == "<=") return mdf::le(a, b);
+                if (c.op == "==") return mdf::eq(a, b);
+                if (c.op == "!=") return mdf::ne(a, b);
+                if (c.op == ">=") return mdf::ge(a, b);
+                return mdf::gt(a, b);
+            }
+        }
+        return mdf::tt();
+    }
+
+    S::Value value(const Scope& sc, const Expr& e) const {
+        if (e.kind == Expr::Kind::target && !e.target.field) {
+            const auto v = lookup(sc, e.target.name, e.line);
+            if (std::holds_alternative<S::Record>(v)) return std::get<S::Record>(v);
+        }
+        return expr(sc, e);
+    }
+
+    S::SStm statements(const Scope& sc, const std::vector<Statement>& ss) const {
+        std::vector<S::SStm> out;
+        for (const auto& st : ss) out.push_back(statement(sc, st));
+        if (out.empty()) return S::stm(A::skip());
+        if (out.size() == 1) return out[0];
+        return S::seq(std::move(out));
+    }
+
+    S::SStm statement(const Scope& sc, const Statement& st) const {
+        switch (st.kind) {
+            case Statement::Kind::skip: return S::stm(A::skip());
+            case Statement::Kind::assign: return S::stm(A::assign(reg(sc, *st.target, st.line), expr(sc, st.value)));
+            case Statement::Kind::invoke: {
+                std::optional<nat> x;
+                if (st.target) x = reg(sc, *st.target, st.line);
+                const Invocation& v = *st.invocation;
+                if (v.probe) {
+                    std::vector<S::Arg> args;
+                    for (const auto& [n, e] : v.named) args.push_back(S::Arg{n, value(sc, e)});
+                    return S::probe(x, v.function, std::move(args));
+                }
+                std::vector<S::Value> args;
+                for (const auto& e : v.args) args.push_back(value(sc, e));
+                return S::call(x, v.service, v.function, std::move(args));
+            }
+            case Statement::Kind::ite:
+                return S::ite(cond(sc, st.cond), statements(sc, st.body), statements(sc, st.otherwise));
+            case Statement::Kind::loop: return S::loop(cond(sc, st.cond), statements(sc, st.body));
+            case Statement::Kind::atomic: return S::atomic(statements(sc, st.body));
+            case Statement::Kind::ret: error(st.line, "return must be the last statement of a function's body");
+        }
+        return S::stm(A::skip());
+    }
+
+    void build(const std::vector<std::string>& intents) {
+        std::map<std::string, onto::Ontology> ontologies;
+        for (const auto& o : spec.ontologies) {
+            if (ontologies.contains(o.name)) error(0, "ontology \"" + o.name + "\" declared twice");
+            ontologies.emplace(o.name, onto::Ontology::parse(o.text));
+        }
+        for (const auto& l : spec.locations) {
+            s.location(l.name);
+            for (const auto& v : l.variables) {
+                std::optional<mdf::Number> init;
+                if (v.init) init = mdf::Number(*v.init);
+                names.variables[l.name][v.name] = s.variable(l.name, v.name, init, v.range, v.type, v.exact);
+            }
+        }
+        for (const auto& sv : spec.services) {
+            onto::Ontology o;
+            if (sv.ontology) {
+                auto it = ontologies.find(*sv.ontology);
+                if (it == ontologies.end()) error(0, "service " + sv.name + ": unknown ontology \"" + *sv.ontology + "\"");
+                o = it->second;
+            }
+            s.service(sv.name, sv.location, o);
+            for (const auto& [n, t] : sv.locals) names.locals[sv.name][n] = s.local(sv.name, n, t);
+            for (const auto& [n, c] : sv.records) names.records[sv.name].emplace(n, s.record(sv.name, n, c));
+        }
+        // the functions, once every service is known
+        for (const auto& sv : spec.services)
+            for (const auto& f : sv.functions) {
+                Scope sc{&sv, {}};
+                S::Function fn;
+                fn.name = f.name;
+                for (const auto& p : f.params) {
+                    if (sc.params.contains(p.name)) error(f.line, sv.name + "." + f.name + ": parameter " + p.name + " twice");
+                    S::Param param = p.concept_name ? S::Param(s.record(sv.name, f.name + "." + p.name, *p.concept_name))
+                                                    : S::Param(s.local(sv.name, f.name + "." + p.name, p.type));
+                    sc.params.emplace(p.name, param);
+                    fn.params.emplace_back(p.name, param);
+                }
+                std::vector<Statement> body = f.body;
+                if (!body.empty() && body.back().kind == Statement::Kind::ret) {
+                    fn.result = expr(sc, body.back().value);
+                    body.pop_back();
+                }
+                fn.result_type = f.result_type;
+                fn.body = statements(sc, body);
+                for (const auto& c : f.contract) {
+                    switch (c.kind) {
+                        case ContractItem::Kind::requires_: {
+                            auto it = sc.params.find(c.name);
+                            if (it == sc.params.end() || !std::holds_alternative<nat>(it->second))
+                                error(f.line, sv.name + "." + f.name + ": requires names " + c.name + ", not a scalar parameter");
+                            fn.api.input(std::get<nat>(it->second), c.range, c.exact);
+                            break;
+                        }
+                        case ContractItem::Kind::ensures:
+                            if (!fn.result) error(f.line, sv.name + "." + f.name + ": ensures, but no result is returned");
+                            fn.api.returns(c.range);
+                            break;
+                        case ContractItem::Kind::bounds: fn.api.bound(reg(sc, Target{c.name, {}}, f.line), c.range); break;
+                    }
+                }
+                s.define(sv.name, std::move(fn));
+            }
+        for (const auto& w : spec.pathways) {
+            if (w.kind == Pathway::Kind::forbid) s.forbid(w.from, w.to);
+            if (w.kind == Pathway::Kind::disable) s.disable(w.to);
+        }
+        for (const auto& i : spec.intents) {
+            const FunctionDecl* f = nullptr;
+            for (const auto& sv : spec.services)
+                for (const auto& g : sv.functions)
+                    if (sv.name == i.service && g.name == i.function) f = &g;
+            if (!f) error(0, "intent " + i.name + ": no function " + i.service + "." + i.function);
+            if (f->params.size() != i.data.size())
+                error(0, "intent " + i.name + ": " + std::to_string(i.data.size()) + " value(s) for the " +
+                             std::to_string(f->params.size()) + " parameter(s) of " + i.service + "." + i.function);
+            for (const auto& p : f->params)
+                if (p.concept_name) error(0, "intent " + i.name + ": " + i.service + "." + i.function + " takes a record (" + p.name + ")");
+            if (std::find(intents.begin(), intents.end(), i.name) != intents.end()) s.client(i.name, i.service, i.function);
+        }
+    }
+};
+
+amb::Inputs inputs_of(const Specification& spec, const std::vector<std::string>& intents) {
+    amb::Inputs in;
+    for (const auto& i : spec.intents)
+        if (std::find(intents.begin(), intents.end(), i.name) != intents.end()) {
+            std::vector<mdf::Number> w;
+            for (const auto& q : i.data) w.emplace_back(q);
+            in.by_ambient[A::client_ambient(i.name)] = w;
+        }
+    return in;
+}
+
+// ---------------------------------------------------------------- the LTS
+
+struct Graph {
+    std::vector<std::vector<std::pair<std::string, std::size_t>>> succ;
+    std::size_t initial = 0;
+    std::vector<bool> aborted;
+};
+
+template <class G>
+Graph graph_of(const G& g) {
+    Graph out;
+    out.initial = g.initial;
+    out.succ.resize(g.states.size());
+    for (const auto& r : g.lts.R) out.succ[r.src].emplace_back(r.label, r.dst);
+    for (auto& v : out.succ) std::sort(v.begin(), v.end());
+    out.aborted.resize(g.states.size());
+    for (std::size_t q = 0; q < g.states.size(); ++q) out.aborted[q] = amb::is_aborted(g.states[q]->term);
+    return out;
+}
+
+bool matches(const Hml& h, const std::string& label) {
+    if (h.any) return true;
+    for (const auto& a : h.actions)
+        if (a.matches(label)) return true;
+    return false;
+}
+
+std::vector<bool> sat(const Graph& g, const Hml& h) {
+    const std::size_t n = g.succ.size();
+    switch (h.kind) {
+        case Hml::Kind::tt: return std::vector<bool>(n, true);
+        case Hml::Kind::ff: return std::vector<bool>(n, false);
+        case Hml::Kind::diamond:
+        case Hml::Kind::box: {
+            const auto k = sat(g, h.kids[0]);
+            std::vector<bool> out(n, h.kind == Hml::Kind::box);
+            for (std::size_t q = 0; q < n; ++q)
+                for (const auto& [l, d] : g.succ[q])
+                    if (matches(h, l)) {
+                        if (h.kind == Hml::Kind::diamond && k[d]) out[q] = true;
+                        if (h.kind == Hml::Kind::box && !k[d]) out[q] = false;
+                    }
+            return out;
+        }
+        case Hml::Kind::conjunction:
+        case Hml::Kind::disjunction: {
+            std::vector<bool> out(n, h.kind == Hml::Kind::conjunction);
+            for (const auto& k : h.kids) {
+                const auto v = sat(g, k);
+                for (std::size_t q = 0; q < n; ++q) out[q] = h.kind == Hml::Kind::conjunction ? out[q] && v[q] : out[q] || v[q];
+            }
+            return out;
+        }
+    }
+    return std::vector<bool>(n, false);
+}
+
+/// AF good: every maximal run from q reaches a state in `good` (least fixpoint).
+std::vector<bool> eventually(const Graph& g, std::vector<bool> good) {
+    for (bool changed = true; changed;) {
+        changed = false;
+        for (std::size_t q = 0; q < g.succ.size(); ++q) {
+            if (good[q] || g.succ[q].empty()) continue;
+            bool all = true;
+            for (const auto& [l, d] : g.succ[q]) all = all && good[d];
+            if (all) changed = good[q] = true;
+        }
+    }
+    return good;
+}
+
+/// The shortest trace from the initial state to a state where `stop` holds, via states where `through` holds.
+std::optional<std::vector<std::string>> trace_to(const Graph& g, const std::function<bool(std::size_t)>& stop,
+                                                 const std::function<bool(std::size_t)>& through) {
+    std::vector<long> parent(g.succ.size(), -2);
+    std::vector<std::string> by(g.succ.size());
+    std::deque<std::size_t> q{g.initial};
+    parent[g.initial] = -1;
+    while (!q.empty()) {
+        const auto s = q.front();
+        q.pop_front();
+        if (stop(s)) {
+            std::vector<std::string> t;
+            for (long k = static_cast<long>(s); parent[k] >= 0; k = parent[k]) t.push_back(by[k]);
+            std::reverse(t.begin(), t.end());
+            return t;
+        }
+        if (!through(s)) continue;
+        for (const auto& [l, d] : g.succ[s])
+            if (parent[d] == -2) {
+                parent[d] = static_cast<long>(s);
+                by[d] = l;
+                q.push_back(d);
+            }
+    }
+    return std::nullopt;
+}
+
+std::string show_trace(const std::vector<std::string>& t) {
+    std::string s;
+    const std::size_t from = t.size() > 12 ? t.size() - 12 : 0;
+    if (from) s = "… (" + std::to_string(from) + " steps) ";
+    for (std::size_t i = from; i < t.size(); ++i) s += (i > from ? " · " : "") + t[i];
+    return t.empty() ? "(the initial state)" : s;
+}
+
+PropertyResult check(const Graph& g, const Property& p) {
+    PropertyResult r{p.name, p.to_string(), false, ""};
+    const auto v = sat(g, p.formula);
+    auto all = [](std::size_t) { return true; };
+    switch (p.kind) {
+        case Property::Kind::deadlockfree: break;  // by the driver
+        case Property::Kind::always: {
+            const auto t = trace_to(g, [&](std::size_t q) { return !v[q]; }, all);
+            r.holds = !t;
+            if (t) {
+                r.detail = "violated after " + show_trace(*t);
+                // a box: the offending action
+                if (p.formula.kind == Hml::Kind::box) {
+                    std::size_t q = g.initial;
+                    for (const auto& l : *t)
+                        for (const auto& [m, d] : g.succ[q])
+                            if (m == l) {
+                                q = d;
+                                break;
+                            }
+                    const auto k = sat(g, p.formula.kids[0]);
+                    for (const auto& [m, d] : g.succ[q])
+                        if (matches(p.formula, m) && !k[d]) {
+                            r.detail += ", then " + m;
+                            break;
+                        }
+                }
+            }
+            break;
+        }
+        case Property::Kind::possibly: {
+            const auto t = trace_to(g, [&](std::size_t q) { return v[q]; }, all);
+            r.holds = t.has_value();
+            r.detail = t ? "witness: " + show_trace(*t) : "no reachable state satisfies it";
+            break;
+        }
+        case Property::Kind::eventually: {
+            const auto af = eventually(g, v);
+            r.holds = af[g.initial];
+            if (!r.holds) {
+                const auto t = trace_to(g, [&](std::size_t q) { return g.succ[q].empty() && !v[q]; },
+                                        [&](std::size_t q) { return !v[q]; });
+                r.detail = t ? "a run ends without it: " + show_trace(*t) : "a cycle avoids it forever";
+            }
+            break;
+        }
+    }
+    return r;
+}
+
+/// The deployed call graph: "S.f" ↦ the functions it calls.
+std::map<std::string, std::set<std::string>> call_graph(const A::Architecture& a) {
+    std::map<std::string, std::set<std::string>> out;
+    std::function<void(const std::string&, const A::Stm&)> walk = [&](const std::string& from, const A::Stm& s) {
+        if (s.kind == A::Stm::Kind::call) out[from].insert(s.component + "." + s.function);
+        for (const auto& k : s.kids) walk(from, k);
+    };
+    for (const auto& c : a.components())
+        for (const auto& f : c.functions) {
+            out[c.name + "." + f.name];
+            walk(c.name + "." + f.name, f.body);
+        }
+    return out;
+}
+
+std::string service_of(const std::string& qualified) { return qualified.substr(0, qualified.find('.')); }
+
+/// Longest and shortest runs from the initial state to a final one (the LTS of one intent is acyclic).
+std::pair<std::size_t, std::size_t> run_lengths(const Graph& g) {
+    const std::size_t n = g.succ.size();
+    std::vector<long> lo(n, -1), hi(n, -1);
+    std::vector<int> mark(n, 0);
+    std::function<void(std::size_t)> go = [&](std::size_t q) {
+        if (mark[q] == 2) return;
+        if (mark[q] == 1) throw std::runtime_error("the run of the intent has a cycle: no step count");
+        mark[q] = 1;
+        if (g.succ[q].empty()) {
+            lo[q] = hi[q] = 0;
+        } else {
+            long a = 1L << 60, b = 0;
+            for (const auto& [l, d] : g.succ[q]) {
+                go(d);
+                a = std::min(a, lo[d] + 1);
+                b = std::max(b, hi[d] + 1);
+            }
+            lo[q] = a;
+            hi[q] = b;
+        }
+        mark[q] = 2;
+    };
+    go(g.initial);
+    return {static_cast<std::size_t>(lo[g.initial]), static_cast<std::size_t>(hi[g.initial])};
+}
+
+}  // namespace
+
+// ---------------------------------------------------------------- the report
+
+std::string Report::to_string() const {
+    std::ostringstream o;
+    o << "architecture " << architecture << "\n";
+    if (!pruned.empty()) {
+        o << "\n== pruned connections\n";
+        for (const auto& p : pruned) o << "  " << p << "\n";
+    }
+    if (!discoveries.empty()) {
+        o << "\n== probes, resolved at deployment\n";
+        for (const auto& d : discoveries) o << d << "\n";
+    }
+    if (!alignments.empty()) {
+        o << "\n== directed alignments (caller -> callee)\n";
+        for (const auto& a : alignments) o << "  " << a << "\n";
+    }
+    o << "\n== verification\n";
+    o << "  composed: " << (composed ? "yes" : "no") << "\n";
+    o << "  contracts: " << (verified ? "all proven" : "NOT all proven") << "\n";
+    for (const auto& u : unproven) o << "    unproven: " << u << "\n";
+    o << "  deadlock-free: " << (deadlock_free ? "yes" : "no") << "\n";
+    if (states) {
+        o << "  runs of the intents: " << states << " states, " << transitions << " transitions";
+        if (aborted) o << ", " << aborted << " aborted";
+        o << "\n";
+    }
+    for (const auto& w : pathways) o << "  pathway " << w.text << ": " << (w.holds ? "holds" : "FAILS") << (w.detail.empty() ? "" : " -- " + w.detail) << "\n";
+    for (const auto& p : properties)
+        o << "  property " << p.name << " (" << p.text << "): " << (p.holds ? "holds" : "FAILS") << (p.detail.empty() || p.holds ? "" : " -- " + p.detail) << "\n";
+    for (const auto& i : intents)
+        if (!i.outputs.empty()) {
+            o << "  " << i.intent << " (" << i.entry << ") answers:";
+            for (const auto& v : i.outputs) o << " " << v;
+            o << "\n";
+        }
+    for (const auto& e : errors) o << "  error: " << e << "\n";
+    if (!certified) {
+        o << "\nno certification: the program is not correct.\n";
+        return o.str();
+    }
+    o << "\n== certified cost (steps of the compiled system; CerCo's labelling approach)\n";
+    for (const auto& f : functions) {
+        o << "  " << f.function << ": " << f.formula << "   " << f.big_o << ", at most " << fmt(f.worst) << "\n";
+        for (const auto& n : f.notes) o << "      note: " << n << "\n";
+    }
+    o << "\n== the users' computations\n";
+    for (const auto& i : intents) {
+        o << "  " << i.intent << " -> " << i.entry << "\n";
+        o << "      cost: " << i.formula << "   " << i.big_o << "\n";
+        o << "      worst case over the contract: " << fmt(i.worst) << " steps\n";
+        o << "      bound on this data: " << fmt(i.bound) << " steps; measured: " << i.measured_min << ".." << i.measured_max << "\n";
+        if (!tariff.empty())
+            o << "      fee: " << fmt(i.fee) << " (" << tariff << " per step; at most " << fmt(i.fee_worst) << " for any data in the contract)\n";
+    }
+    return o.str();
+}
+
+// ---------------------------------------------------------------- the driver
+
+Report run(const Specification& spec, const RunOptions& opt) {
+    Report rep;
+    rep.architecture = spec.name;
+    if (spec.tariff) rep.tariff = fmt(spec.tariff->to_double());
+
+    // the embedding
+    std::unique_ptr<onto::Embedding> emb;
+    const std::string nb = !opt.numberbatch_override.empty() ? opt.numberbatch_override : spec.numberbatch ? spec.numberbatch_file : "";
+    if (!nb.empty())
+        emb = std::make_unique<onto::Numberbatch>(nb, "en", 0.8, spec.average ? onto::Numberbatch::Phrases::average
+                                                                             : onto::Numberbatch::Phrases::lookup);
+    else
+        emb = std::make_unique<onto::DiceDistance>();
+
+    for (const auto& w : spec.pathways)
+        if (w.kind == Pathway::Kind::forbid || w.kind == Pathway::Kind::disable) rep.pruned.push_back(w.to_string());
+
+    std::vector<std::string> all;
+    for (const auto& i : spec.intents) all.push_back(i.name);
+    const A::CompileOptions copt{spec.automatic_sync ? A::SyncPolicy::automatic : A::SyncPolicy::none};
+
+    // deployment: build, resolve the probes (statically), lower
+    S::ServiceArchitecture s(*emb);
+    if (spec.threshold) s.max_cost(*spec.threshold);
+    A::Architecture arch;
+    try {
+        Builder b{spec, s, {}};
+        b.build(all);
+        arch = s.lower();
+        rep.composed = true;
+    } catch (const std::exception& e) {
+        rep.errors.push_back(std::string("composition refused: ") + e.what());
+    }
+    for (const auto& d : s.discoveries()) rep.discoveries.push_back(d.to_string());
+    if (!rep.composed) return rep;
+    for (const auto& ca : s.call_alignments()) {
+        std::string calls;
+        for (const auto& c : ca.calls) calls += (calls.empty() ? "" : ", ") + c;
+        rep.alignments.push_back(ca.caller + " -> " + ca.callee + ": " + calls);
+    }
+
+    // compilation: contracts, deadlocks
+    A::Compiled c;
+    try {
+        c = arch.compile(copt);
+        rep.deadlock_free = c.deadlock.deadlocks.empty();
+    } catch (const std::exception& e) {
+        rep.errors.push_back(std::string("deployment refused: ") + e.what());
+        return rep;
+    }
+    rep.verified = true;
+    for (const auto& r : c.reports) {
+        if (!r.verified) rep.verified = false;
+        for (const auto& it : r.obligations)
+            if (!it.proven) rep.unproven.push_back(r.function + ": " + it.what);
+    }
+
+    // the runs of all the intents together
+    const amb::Inputs in = inputs_of(spec, all);
+    auto g = amb::concrete_lts(c.system, c.defs, c.regs, in, opt.max_states);
+    if (!g.complete) rep.errors.push_back("the LTS of the intents exceeds " + std::to_string(opt.max_states) + " states: not checked");
+    const Graph gr = graph_of(g);
+    rep.states = g.states.size();
+    rep.transitions = g.lts.R.size();
+    for (bool a : gr.aborted) rep.aborted += a;
+    // deadlocks in these runs: a final configuration, not aborted, where an
+    // intent has not finished (its event @<intent>.done is still to come)
+    for (std::size_t q = 0; q < g.states.size() && rep.deadlock_free; ++q) {
+        if (!gr.succ[q].empty() || gr.aborted[q]) continue;
+        const std::string key = amb::show(g.states[q]->term);
+        for (const auto& n : c.clients)
+            if (key.find("@" + n + ".done") != std::string::npos) {
+                rep.deadlock_free = false;
+                const auto t = trace_to(gr, [&](std::size_t k) { return k == q; }, [](std::size_t) { return true; });
+                rep.errors.push_back("deadlock in the runs of the intents: " + n + " waits forever, after " + show_trace(*t));
+                break;
+            }
+    }
+    // the answers
+    for (const auto& i : spec.intents) {
+        IntentCertificate ic;
+        ic.intent = i.name;
+        ic.entry = i.service + "." + i.function;
+        std::set<std::string> outs;
+        for (const auto& cl : arch.clients())
+            if (cl.name == i.name && cl.result)
+                for (std::size_t q = 0; q < g.states.size(); ++q)
+                    if (gr.succ[q].empty() && !gr.aborted[q]) {
+                        const auto& st = g.states[q]->store;
+                        outs.insert(st.contains(*cl.result) ? st.at(*cl.result).to_string() : "-");
+                    }
+        ic.outputs.assign(outs.begin(), outs.end());
+        rep.intents.push_back(ic);
+    }
+
+    // pathways
+    const auto cg = call_graph(arch);
+    for (const auto& w : spec.pathways) {
+        PathwayResult r{w.to_string(), true, ""};
+        if (w.kind == Pathway::Kind::require) {
+            // the functions reachable from the intents' entry points, and their calls
+            std::set<std::string> seen;
+            std::vector<std::string> todo;
+            for (const auto& i : spec.intents) todo.push_back(i.service + "." + i.function);
+            std::string via;
+            while (!todo.empty()) {
+                const auto f = todo.back();
+                todo.pop_back();
+                if (!seen.insert(f).second) continue;
+                if (auto it = cg.find(f); it != cg.end())
+                    for (const auto& h : it->second) {
+                        if (service_of(f) == w.from && service_of(h) == w.to && via.empty()) via = f + " -> " + h;
+                        todo.push_back(h);
+                    }
+            }
+            r.holds = !via.empty();
+            r.detail = r.holds ? "used by " + via : "no intent's computation calls " + w.to + " from " + w.from;
+        } else if (w.kind == Pathway::Kind::leadsto) {
+            const ActionSpec from{ActionSpec::Kind::call, w.from + "." + w.from_function};
+            const ActionSpec to{ActionSpec::Kind::call, w.to + "." + w.to_function};
+            std::vector<bool> good(gr.succ.size(), false);
+            for (std::size_t q = 0; q < gr.succ.size(); ++q)
+                for (const auto& [l, d] : gr.succ[q])
+                    if (to.matches(l)) good[q] = true;  // the call happens from here
+            const auto af = eventually(gr, good);
+            std::size_t calls = 0;
+            for (std::size_t q = 0; q < gr.succ.size() && r.holds; ++q)
+                for (const auto& [l, d] : gr.succ[q])
+                    if (from.matches(l)) {
+                        ++calls;
+                        if (!af[d]) {
+                            r.holds = false;
+                            r.detail = "after a call of " + from.text + ", a run never calls " + to.text;
+                        }
+                    }
+            if (r.holds) r.detail = calls ? "in every run" : "vacuously: " + from.text + " is never called";
+        } else {
+            r.detail = "pruned before deployment";
+        }
+        rep.pathways.push_back(r);
+    }
+
+    // properties
+    rep.properties_hold = true;
+    for (const auto& p : spec.properties) {
+        PropertyResult r;
+        if (p.kind == Property::Kind::deadlockfree) {
+            r = PropertyResult{p.name, "deadlockfree", rep.deadlock_free, rep.deadlock_free ? "" : "a deadlock is reachable"};
+        } else {
+            r = check(gr, p);
+        }
+        rep.properties_hold = rep.properties_hold && r.holds;
+        rep.properties.push_back(r);
+    }
+
+    bool pathways_hold = true;
+    for (const auto& w : rep.pathways) pathways_hold = pathways_hold && w.holds;
+    if (rep.aborted)
+        rep.errors.push_back("some runs of the intents abort (" + std::to_string(rep.aborted) +
+                             " final configurations): an intent's data is outside a contract");
+    rep.certified = rep.aborted == 0 && rep.composed && rep.verified && rep.deadlock_free && rep.properties_hold && pathways_hold && g.complete;
+    if (!rep.certified) return rep;
+
+    // ---------------------------------------------------------------- certification
+    for (const auto& [f, fc] : c.costs)
+        rep.functions.push_back(FunctionCertificate{f, amb::cost::show(fc.formula), fc.big_o, fc.worst, fc.notes});
+    const double tariff = spec.tariff ? spec.tariff->to_double() : 0;
+    for (auto& ic : rep.intents) {
+        const auto& cc = c.client_costs.at(ic.intent);
+        ic.formula = amb::cost::show(cc.formula);
+        ic.big_o = cc.big_o;
+        ic.worst = cc.worst;
+        const Intent* intent = nullptr;
+        for (const auto& i : spec.intents)
+            if (i.name == ic.intent) intent = &i;
+        std::map<std::string, double> env;
+        for (const auto& cl : arch.clients())
+            if (cl.name == ic.intent) {
+                if (cl.args.size() != intent->data.size())
+                    throw std::invalid_argument("intent " + ic.intent + ": " + std::to_string(intent->data.size()) + " value(s) for " +
+                                                std::to_string(cl.args.size()) + " parameter(s)");
+                for (std::size_t k = 0; k < cl.args.size(); ++k) env[c.regs[cl.args[k]].name] = intent->data[k].to_double();
+            }
+        ic.bound = amb::cost::eval(cc.formula, env);
+        // shown in the entry function's parameter names (client_u.arg1 ↦ items)
+        const FunctionDecl* entry = nullptr;
+        for (const auto& sv : spec.services)
+            for (const auto& f : sv.functions)
+                if (sv.name == intent->service && f.name == intent->function) entry = &f;
+        std::vector<std::pair<std::string, std::string>> rename;
+        for (const auto& cl : arch.clients())
+            if (cl.name == ic.intent && entry)
+                for (std::size_t k = 0; k < cl.args.size() && k < entry->params.size(); ++k)
+                    rename.emplace_back(c.regs[cl.args[k]].name, entry->params[k].name);
+        std::sort(rename.begin(), rename.end(), [](const auto& a, const auto& b) { return a.first.size() > b.first.size(); });
+        for (auto* text : {&ic.formula, &ic.big_o})
+            for (const auto& [from, to] : rename)
+                for (auto at = text->find(from); at != std::string::npos; at = text->find(from, at + to.size()))
+                    text->replace(at, from.size(), to);
+        // measured: the run of this intent alone
+        S::ServiceArchitecture s1(*emb);
+        if (spec.threshold) s1.max_cost(*spec.threshold);
+        Builder b1{spec, s1, {}};
+        b1.build({ic.intent});
+        const A::Compiled c1 = s1.lower().compile(copt);
+        auto g1 = amb::concrete_lts(c1.system, c1.defs, c1.regs, inputs_of(spec, {ic.intent}), opt.max_states);
+        const auto [lo, hi] = run_lengths(graph_of(g1));
+        ic.measured_min = lo;
+        ic.measured_max = hi;
+        if (static_cast<double>(hi) > ic.bound) {
+            rep.certified = false;
+            rep.errors.push_back("certification failed: " + ic.intent + " measured " + std::to_string(hi) + " steps above the bound " +
+                                 fmt(ic.bound));
+        }
+        ic.fee = tariff * ic.bound;
+        ic.fee_worst = tariff * ic.worst;
+    }
+    return rep;
+}
+
+}  // namespace spec

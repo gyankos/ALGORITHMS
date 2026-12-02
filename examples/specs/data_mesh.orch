@@ -1,0 +1,169 @@
+// Fig. 1 of G. Bergami, "Towards automating microservices orchestration through
+// data-driven evolutionary architectures", SOCA 18 (2024): a data mesh, in the
+// orchestration language (grammar/Orchestration.g4).
+architecture DataMesh;
+
+embedding bigram;
+tariff 0.01 per step;
+synchronisation automatic;
+
+// ---------------------------------------------------------------- ontologies
+
+ontology "ERP" {
+  concept "Product" { "Product Code": INTEGER "Price": DOUBLE "Stock": INTEGER }
+  concept "Sale" { "Product Code": INTEGER "Quantity": INTEGER "Amount": DOUBLE }
+}
+ontology "OSN" { concept "Review" { "Item": INTEGER "Stars": INTEGER "Author": STRING } }
+ontology "Documents" { concept "Report" { "Revenue": DOUBLE "Rating": DOUBLE } }
+ontology "ETL" { concept "Summary" { "Total Revenue": DOUBLE "Average Rating": DOUBLE } }
+ontology "Model" { concept "Prediction" { "Item": INTEGER "Score": DOUBLE } }
+ontology "API" { concept "Request" { "Item": INTEGER "Amount": INTEGER "Rating": INTEGER } }
+
+// ---------------------------------------------------------------- the containers (ambients) and their data
+
+location Middleware;
+location EnterpriseData {
+  var stock : INTEGER = 10 in [0, inf) exact;      // q_A: the ERP
+  var revenue : DOUBLE = 0 in [0, inf) exact;
+}
+location SocialNetwork {
+  var stars : INTEGER = 0 in [0, inf) exact;       // q_B: the graph database
+  var reviews : INTEGER = 0 in [0, inf) exact;
+}
+location InternalReports {
+  var revenue : DOUBLE = 0;                        // q_C: the documents
+  var rating : DOUBLE = 0;
+}
+location DataProcessing;
+location MachineLearning { var model : DOUBLE = 0; }
+
+// ---------------------------------------------------------------- A: Enterprise Data
+
+service Enterprise at EnterpriseData ontology "ERP" {
+  local sold : INTEGER;
+  function buy(product_code : INTEGER, quantity : INTEGER) -> INTEGER
+    requires quantity in [1, 5] exact;
+    ensures result in [0, 5];
+  {
+    if (stock >= quantity) {
+      // the interval analysis is not relational: it cannot use stock >= quantity
+      // to prove stock - quantity >= 0, so the update says it with max (the
+      // identity under the test), and the invariant of stock is proven
+      stock := max(stock - quantity, 0);
+      revenue := revenue + 20 * quantity;
+      sold := quantity;
+    } else {
+      sold := 0;
+    }
+    return sold;
+  }
+  function total_revenue() -> DOUBLE { return revenue; }       // read-only
+}
+
+// ---------------------------------------------------------------- B: OnLine Social Network
+
+service Social at SocialNetwork ontology "OSN" {
+  local ack : DOUBLE;
+  local mean : DOUBLE;
+  function post_review(item : INTEGER, stars_given : INTEGER) -> DOUBLE
+    requires stars_given in [1, 5] exact;
+  {
+    stars := stars + stars_given;
+    reviews := reviews + 1;
+    ack := call Learning.learn(item, stars_given);           // B -> E
+    return ack;
+  }
+  function mean_stars(item : INTEGER) -> DOUBLE {
+    if (reviews > 0) { mean := stars / reviews; } else { mean := 0; }
+    return mean;
+  }
+}
+
+// ---------------------------------------------------------------- C: Internal Reports
+
+service Reports at InternalReports ontology "Documents" {
+  function store(report : concept "Report") -> INTEGER {
+    revenue := report."Revenue";
+    rating := report."Rating";
+    return 1;
+  }
+}
+
+// ---------------------------------------------------------------- D: Data Processing
+
+service Processing at DataProcessing ontology "ETL" {
+  record summary : "Summary";
+  local ok : DOUBLE;
+  function summarise(item : INTEGER) -> DOUBLE {
+    summary."Total Revenue" := call Enterprise.total_revenue();          // D -> A
+    summary."Average Rating" := probe "average rating"(item = item);     // D -> B, discovered
+    ok := call Reports.store(summary);                                  // D -> C, a record across ontologies
+    return summary."Total Revenue";
+  }
+}
+
+// ---------------------------------------------------------------- E: Machine Learning
+
+service Learning at MachineLearning ontology "Model" {
+  local mean : DOUBLE;
+  function learn(item : INTEGER, stars : INTEGER) -> DOUBLE {
+    model := stars;
+    return 1;
+  }
+  function recommend(item : INTEGER) -> DOUBLE {
+    mean := probe "mean_stars"(item = item);                            // E -> B, an exact match
+    return model + mean;
+  }
+}
+
+// ---------------------------------------------------------------- the Microservice Middleware
+
+service Gateway at Middleware ontology "API" {
+  local bought : DOUBLE;
+  local ack : DOUBLE;
+  local rec : DOUBLE;
+  local figures : DOUBLE;
+  local done : DOUBLE;
+  // Buy/Review App (Purchaser)
+  function buy_review_app(item : INTEGER, amount : INTEGER, rating : INTEGER) -> DOUBLE
+    requires amount in [1, 5] exact;
+    requires rating in [1, 5] exact;
+  {
+    bought := probe "buy product"(product_code = item, quantity = amount);   // discovered
+    ack := call Social.post_review(item, rating);
+    rec := call Learning.recommend(item);
+    return rec;
+  }
+  // Business Intelligence (CEO): read-only
+  function business_intelligence(item : INTEGER) -> DOUBLE {
+    figures := call Processing.summarise(item);
+    return figures;
+  }
+  // SysAdmin (Data Scientist)
+  function sysadmin(item : INTEGER, stars : INTEGER) -> DOUBLE {
+    done := call Learning.learn(item, stars);
+    return done;
+  }
+}
+
+// ---------------------------------------------------------------- the users' intents
+
+intent purchaser : Gateway.buy_review_app(7, 2, 4);
+intent ceo : Gateway.business_intelligence(7);
+intent data_scientist : Gateway.sysadmin(7, 5);
+
+// ---------------------------------------------------------------- desired pathways
+
+pathways {
+  require Gateway -> Enterprise;              // the purchase reaches the ERP
+  require Processing -> Reports;              // the CEO's figures are documented
+  forbid Gateway -> Reports;                  // the middleware does not write reports itself
+  leadsto Social.post_review -> Learning.learn;   // a review feeds the model
+}
+
+// ---------------------------------------------------------------- properties of the runs
+
+property no_deadlock : deadlockfree;
+property served : eventually <event "purchaser.done"> tt;
+property ceo_served : eventually <event "ceo.done"> tt;
+property never_aborts : always [action "abort:"] ff;

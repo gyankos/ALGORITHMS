@@ -93,8 +93,8 @@ double IdentifierEmbedding::normalised_distance(const std::string& l, const std:
 // =========================================================================== declarations
 
 nat ServiceArchitecture::variable(const std::string& location, const std::string& name, std::optional<mdf::Number> init,
-                                  std::optional<amb::arch::Interval> invariant, NativeType type) {
-    const nat x = arch_.variable(location, name, std::move(init), std::move(invariant));
+                                  std::optional<amb::arch::Interval> invariant, NativeType type, bool exact) {
+    const nat x = arch_.variable(location, name, std::move(init), std::move(invariant), exact);
     types_[x] = type;
     return x;
 }
@@ -285,6 +285,9 @@ std::vector<Expr> ServiceArchitecture::pass(const Svc& caller, const Function& f
 
 amb::arch::Stm ServiceArchitecture::lower_call(const Svc& caller, const Function& f, std::optional<nat> x, const Svc& callee,
                                                const Function& g, const std::vector<std::optional<Value>>& by_param) {
+    if (caller.name != callee.name && forbidden(caller.name, callee.name))
+        throw std::invalid_argument("pathway forbidden: " + caller.name + "." + f.name + " calls " + callee.name + "." + g.name +
+                                    " over the pruned connection " + caller.name + " -> " + callee.name);
     std::vector<Expr> args;
     for (std::size_t i = 0; i < g.params.size(); ++i) {
         if (!by_param[i])
@@ -310,6 +313,7 @@ std::optional<amb::arch::Stm> ServiceArchitecture::discover(const SStm& s, const
     for (const Svc& sv : services_)
         for (const Function& g : sv.functions) {
             if (g.name != s.function || g.params.size() != s.args.size() || (s.result && !g.result)) continue;
+            if (sv.name != caller.name && forbidden(caller.name, sv.name)) continue;
             std::set<std::string> pn;
             for (const auto& [n, p] : g.params) pn.insert(n);
             if (pn != arg_names) continue;
@@ -358,6 +362,10 @@ std::optional<amb::arch::Stm> ServiceArchitecture::discover(const SStm& s, const
     std::optional<Cand> best;
     for (const Svc& sv : services_) {
         if (sv.functions.empty()) continue;
+        if (sv.name != caller.name && forbidden(caller.name, sv.name)) {
+            d.candidates.push_back(sv.name + ": pruned (pathway " + caller.name + " -> " + sv.name + " forbidden)");
+            continue;
+        }
         const Ontology right = header_ontology(sv.name);
         OntologyAlignment al(left, right, *embedding_);
         const Alignment a = al.run(true, true);
