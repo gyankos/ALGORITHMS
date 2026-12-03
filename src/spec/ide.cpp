@@ -91,8 +91,21 @@ Value symbols(const Specification& s) {
         Value fs_ = Value::array();
         for (const auto& f : sv.functions) {
             Value ps = Value::array();
-            for (const auto& p : f.params)
-                ps.push(Value::object().set("name", p.name).set("type", p.concept_name ? "concept \"" + *p.concept_name + "\"" : type_name(p.type)));
+            for (const auto& p : f.params) {
+                Value v = Value::object().set("name", p.name).set("type", p.concept_name ? "concept \"" + *p.concept_name + "\"" : type_name(p.type));
+                // its requires, as data: the bounds (null: infinite), open or closed; none: unconstrained
+                for (const auto& c : f.contract)
+                    if (c.kind == ContractItem::Kind::requires_ && c.name == p.name) {
+                        const auto& lo = c.range.lo();
+                        const auto& hi = c.range.hi();
+                        v.set("lo", lo.finite() ? Value(lo.value.to_double()) : Value())
+                            .set("hi", hi.finite() ? Value(hi.value.to_double()) : Value())
+                            .set("lo_open", lo.open)
+                            .set("hi_open", hi.open)
+                            .set("range", c.range.to_string());
+                    }
+                ps.push(v);
+            }
             Value contract = Value::array();
             for (const auto& c : f.contract)
                 contract.push(std::string(c.kind == ContractItem::Kind::requires_ ? "requires " + c.name

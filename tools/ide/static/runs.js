@@ -663,14 +663,24 @@ const clientsForm = {
     const out = [];
     for (const sv of (c.deployed && c.deployed.services) || [])
       for (const f of sv.functions) {
-        const ranges = {};
-        for (const k of f.contract || []) {
-          const m = /^requires (\w+) in ([\[(])\s*(-?[\d.]+|-inf)\s*,\s*(-?[\d.]+|inf)\s*([\])])/.exec(k);
-          if (m) ranges[m[1]] = [m[3] === "-inf" ? -100 : Number(m[3]) + (m[2] === "(" ? 1 : 0), m[4] === "inf" ? 100 : Number(m[4]) - (m[5] === ")" ? 1 : 0)];
-        }
-        out.push({ name: sv.name + "." + f.name, params: f.params.filter(p => !/concept/.test(p.type)).map(p => ({ name: p.name, range: ranges[p.name] || [-100, 100] })), records: f.params.some(p => /concept/.test(p.type)) });
+        if (f.params.some(p => /concept/.test(p.type))) continue;  // (a record: not from a form)
+        out.push({ name: sv.name + "." + f.name, params: f.params.map(p => ({
+          name: p.name,
+          integer: p.type === "INTEGER",
+          lo: p.lo === undefined ? null : p.lo, hi: p.hi === undefined ? null : p.hi,
+          lo_open: !!p.lo_open, hi_open: !!p.hi_open,
+          range: p.range || "(-∞, +∞)  no requires",
+        })) });
       }
-    return out.filter(f => !f.records);
+    return out;
+  },
+  /// whether v lies in the parameter's interval (an integer parameter: an integer)
+  admits(p, v) {
+    if (!Number.isFinite(v)) return false;
+    if (p.integer && !Number.isInteger(v)) return false;
+    if (p.lo !== null && (p.lo_open ? v <= p.lo : v < p.lo)) return false;
+    if (p.hi !== null && (p.hi_open ? v >= p.hi : v > p.hi)) return false;
+    return true;
   },
   render(c) {
     const box = document.getElementById("runs-clients");
@@ -692,13 +702,28 @@ const clientsForm = {
         const f = fs.find(x => x.name === sel.value);
         args.innerHTML = "";
         (f ? f.params : []).forEach((p, k) => {
-          const [lo, hi] = p.range;
-          const v = values && values[k] !== undefined ? Number(values[k]) : Math.max(lo, Math.min(hi, 0));
+          const step = p.integer ? 1 : p.lo !== null && p.hi !== null ? (p.hi - p.lo) / 100 : 0.01;
+          // a slider only between two finite bounds (an open one moves in by a step); otherwise a field
+          const lo = p.lo === null ? null : p.lo + (p.lo_open ? step : 0);
+          const hi = p.hi === null ? null : p.hi - (p.hi_open ? step : 0);
+          const given = values && values[k] !== undefined ? Number(values[k]) : NaN;
+          let v = Number.isFinite(given) ? given : 0;
+          if (!Number.isFinite(given)) { if (lo !== null && v < lo) v = lo; if (hi !== null && v > hi) v = hi; }
           const row = document.createElement("label");
           row.className = "client-arg";
-          row.innerHTML = `<span>${ui.esc(p.name)}</span><input type="range" min="${lo}" max="${hi}" step="1" value="${v}"><output>${v}</output><small>[${lo}, ${hi}]</small>`;
+          const bounded = lo !== null && hi !== null && lo <= hi;
+          row.innerHTML = `<span>${ui.esc(p.name)}</span>` +
+            (bounded ? `<input type="range" min="${lo}" max="${hi}" step="${step}" value="${v}"><output>${v}</output>`
+                     : `<input type="number" step="${step}" ${lo !== null ? `min="${lo}"` : ""} ${hi !== null ? `max="${hi}"` : ""} value="${v}"><output></output>`) +
+            `<small>${ui.esc(p.range)}</small>`;
           const r = row.querySelector("input"), o = row.querySelector("output");
-          r.oninput = () => { o.textContent = r.value; };
+          const check = () => {
+            if (bounded) o.textContent = r.value;
+            row.classList.toggle("invalid", !this.admits(p, Number(r.value)));
+          };
+          r.oninput = check;
+          r.dataset.param = JSON.stringify(p);
+          check();
           args.appendChild(row);
         });
       };
@@ -707,6 +732,16 @@ const clientsForm = {
     }
   },
   /// the use cases as intent declarations
+  /// the values outside their parameters' intervals ("" if none)
+  invalid() {
+    const bad = [];
+    for (const d of document.querySelectorAll("#runs-clients .client-form"))
+      for (const r of d.querySelectorAll(".client-arg input")) {
+        const p = JSON.parse(r.dataset.param);
+        if (!this.admits(p, Number(r.value))) bad.push(`${d.dataset.client}: ${p.name} = ${r.value} is not in ${p.range}`);
+      }
+    return bad.join("; ");
+  },
   text() {
     return [...document.querySelectorAll("#runs-clients .client-form")].map(d => {
       const vals = [...d.querySelectorAll(".client-arg input")].map(r => r.value);
@@ -715,4 +750,9 @@ const clientsForm = {
   },
 };
 ide.onCompiled(c => clientsForm.render(c));
-document.getElementById("runs-run").onclick = () => ide.compileNow(clientsForm.text());
+document.getElementById("runs-run").onclick = () => {
+  // a value outside its contract would only abort the run: refused here, with the reason
+  const bad = clientsForm.invalid();
+  if (bad) { ide.status("not run -- " + bad); return; }
+  ide.compileNow(clientsForm.text());
+};

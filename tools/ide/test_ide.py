@@ -176,6 +176,16 @@ async def main(shots):
             alice = await pg.evaluate("ide.compiled.report.intents.find(i => i.intent === 'alice').outputs")
             assert alice == ["4"], alice
             await shot("clients")
+            # unbounded parameters: a field, not a slider; the values kept as given; one out of its interval refused
+            await pg.evaluate("""() => clientsForm.render({deployed: {services: [{name: "S", functions: [{name: "f", contract: [], params: [
+                {name: "x", type: "INTEGER", lo: 0, hi: null, lo_open: false, hi_open: true, range: "[0, +∞)"},
+                {name: "y", type: "DOUBLE"}]}]}], intents: [{name: "u", service: "S", function: "f", data: ["150", "-2.5"]}]}})""")
+            kinds = await pg.evaluate("[...document.querySelectorAll('#runs-clients .client-arg input')].map(r => r.type + ':' + r.value)")
+            assert kinds == ["number:150", "number:-2.5"], kinds
+            assert await pg.evaluate("clientsForm.invalid()") == ""
+            await pg.evaluate("() => { const r = document.querySelector('#runs-clients .client-arg input'); r.value = -1; r.dispatchEvent(new Event('input')); }")
+            assert "x = -1 is not in [0, +∞)" in await pg.evaluate("clientsForm.invalid()")
+            clientsForm_restored = await pg.evaluate("clientsForm.render(ide.compiled) || true")
             # the parametric automata of shop: one per function and client, drawn
             await pg.evaluate("ide.compiled = null; ide.compileNow()")
             await pg.wait_for_function("ide.compiled && ide.compiled.report", timeout=600000)

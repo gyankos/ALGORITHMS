@@ -161,3 +161,5 @@ dialog menu { display: flex; justify-content: flex-end; gap: 6px; padding: 0; ma
 .client-arg { display: grid; grid-template-columns: 5em 1fr 3em auto; gap: 6px; align-items: center; font-size: 12px; }
 .client-arg output { font-family: ui-monospace, monospace; text-align: right; }
 #runs-run { margin: 6px 0; }
+.client-arg.invalid input, .client-arg.invalid small { color: #b00020; outline: 1px solid #b00020; }
+.client-arg input[type=number] { width: 100%; }
