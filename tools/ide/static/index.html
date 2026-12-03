@@ -45,6 +45,7 @@
       <button data-tab="comp">Components</button>
       <button data-tab="runs">Runs</button>
       <button data-tab="christine">Christine</button>
+      <button data-tab="parametric" title="Every function and client as a parametric automaton: registers with no value, transactions, loops as cycles">Parametric</button>
       <button data-tab="report">Report</button>
     </nav>
     <div id="views">
@@ -75,6 +76,7 @@
             <button id="runs-expand" title="Expand every service">⊞ all</button>
             <button id="runs-collapse" title="Collapse every service">⊟ all</button>
             <button id="runs-fit" title="Fit the graph to the window">Fit</button>
+            <button id="runs-mode" title="Compact: the runs on the parametric automata, one transaction a step (registers, loops as cycles in the code); every step: the LTS of every reduction, where the properties and pathways are checked">compact</button>
             <label><input type="checkbox" id="runs-auto" checked> expand on call, collapse on return</label>
             <span class="legend">double-click a service or a function: ⊞ / ⊟ · Ctrl+click: where it is declared</span>
           </div>
@@ -102,6 +104,7 @@
           <details><summary>Hierarchy</summary><div id="runs-hierarchy"></div></details>
         </div>
       </div>
+      <div class="view" id="view-parametric"><div class="placeholder">Compile (▶) to see every function and client as a parametric automaton.</div></div>
       <div class="view" id="view-christine"><div class="placeholder">Compile (▶) to see the Christine functions compiled into the services.</div></div>
       <div class="view" id="view-report"><pre id="report-text" class="placeholder">Compile (▶) to see the report.</pre></div>
     </div>

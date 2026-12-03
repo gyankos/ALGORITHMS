@@ -19,7 +19,7 @@ const char* op_string(Aop op) {
 
 bool needs_parens(const Expr& e) {
     if (e.is_val()) return true;
-    if (auto a = std::get_if<Expr::App>(&e.node())) return a->fn == Fn::div || a->fn == Fn::pow || a->fn == Fn::neg;
+    if (auto a = std::get_if<Expr::App>(&e.node())) return !a->ext && (a->fn == Fn::div || a->fn == Fn::pow || a->fn == Fn::neg);
     if (auto n = std::get_if<Expr::Num>(&e.node())) return n->value.sign() < 0 || n->value.kind() == Number::Kind::Rat;
     return false;
 }
@@ -39,6 +39,11 @@ std::string to_source(const Expr& e) {
     if (auto p = std::get_if<Expr::Num>(&n)) return p->value.to_string();
     if (auto p = std::get_if<Expr::Const>(&n)) return p->c == Constant::pi ? "pi" : "e";
     if (auto p = std::get_if<Expr::App>(&n)) {
+        if (p->ext) {
+            std::string s = p->ext->name + "(";
+            for (std::size_t k = 0; k < p->args.size(); ++k) s += (k ? "," : "") + to_source(p->args[k]);
+            return s + ")";
+        }
         if (p->fn == Fn::div) return operand(p->args[0]) + "/" + operand(p->args[1]);
         if (p->fn == Fn::pow) return operand(p->args[0]) + "^" + operand(p->args[1]);
         if (p->fn == Fn::neg) return "-" + operand(p->args[0]);
@@ -103,6 +108,11 @@ std::ostream& operator<<(std::ostream& os, const Expr& e) {
     if (auto p = std::get_if<Expr::Num>(&n)) return os << kind_name(p->value.kind()) << ' ' << p->value.to_string();
     if (auto p = std::get_if<Expr::Const>(&n)) return os << (p->c == Constant::pi ? "\u03c0" : "e");
     if (auto p = std::get_if<Expr::App>(&n)) {
+        if (p->ext) {
+            os << p->ext->name << '(';
+            for (std::size_t k = 0; k < p->args.size(); ++k) os << (k ? ", " : "") << p->args[k];
+            return os << ')';
+        }
         if (p->fn == Fn::div) return os << '(' << p->args[0] << " / " << p->args[1] << ')';
         os << fn_name(p->fn) << '(';
         for (std::size_t k = 0; k < p->args.size(); ++k) os << (k ? ", " : "") << p->args[k];

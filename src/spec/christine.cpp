@@ -9,6 +9,8 @@
 #include <filesystem>
 #include <fstream>
 #include <functional>
+#include <cmath>
+#include <mutex>
 #include <regex>
 #include <sstream>
 #include <stdexcept>
@@ -1171,9 +1173,62 @@ using cost::Cost;
 
 struct M {
     Cost v, b;  ///< value (for a non-Peano code: a bound on the numbers it holds), bit length
+    /// size: the constructors of a structure along its recursive positions (the activations of a
+    /// structural recursion over it), at least those of the structures it holds; 0 for a number
+    Cost s = cost::num(0);
+    /// height: the longest path of constructors along the recursive positions (the levels of a
+    /// structural recursion over it); 0 for a number
+    Cost h = cost::num(0);
 };
-M mmax(const M& x, const M& y) { return {cost::max(x.v, y.v), cost::max(x.b, y.b)}; }
-M msubst(const M& m, const std::map<std::string, Cost>& by) { return {cost::subst(m.v, by), cost::subst(m.b, by)}; }
+M mmax(const M& x, const M& y) { return {cost::max(x.v, y.v), cost::max(x.b, y.b), cost::max(x.s, y.s), cost::max(x.h, y.h)}; }
+M msubst(const M& m, const std::map<std::string, Cost>& by) {
+    return {cost::subst(m.v, by), cost::subst(m.b, by), cost::subst(m.s, by), cost::subst(m.h, by)};
+}
+
+/// c ≤ Σ k_x·x + rest, x ∈ xs, the k_x constants and rest free of xs (nullopt: not linear so)
+std::optional<std::pair<std::map<std::string, double>, Cost>> linear(const Cost& c, const std::set<std::string>& xs) {
+    bool any = false;
+    for (const auto& v : cost::vars(c)) any = any || xs.contains(v);
+    if (!any) return std::make_pair(std::map<std::string, double>{}, c);
+    switch (c->kind) {
+        case cost::Node::Kind::var: return std::make_pair(std::map<std::string, double>{{c->name, 1.0}}, cost::num(0));
+        case cost::Node::Kind::add:
+        case cost::Node::Kind::max: {
+            auto a = linear(c->kids[0], xs), b = linear(c->kids[1], xs);
+            if (!a || !b) return std::nullopt;
+            auto k = a->first;
+            for (const auto& [x, v] : b->first) k[x] = c->kind == cost::Node::Kind::add ? k[x] + v : std::max(k[x], v);
+            // max(Σ a·x + r, Σ b·x + q) ≤ Σ max(a, b)·x + max(r, q) (all non-negative)
+            return std::make_pair(k, c->kind == cost::Node::Kind::add ? cost::add(a->second, b->second) : cost::max(a->second, b->second));
+        }
+        case cost::Node::Kind::pos: {
+            auto a = linear(c->kids[0], xs);
+            if (!a) return std::nullopt;
+            return std::make_pair(a->first, cost::pos(a->second));
+        }
+        case cost::Node::Kind::mul: {
+            if (c->kids[0]->kind != cost::Node::Kind::num) return std::nullopt;
+            auto a = linear(c->kids[1], xs);
+            if (!a) return std::nullopt;
+            for (auto& [x, v] : a->first) v *= c->kids[0]->value;
+            return std::make_pair(a->first, cost::mul(c->kids[0], a->second));
+        }
+        default: return std::nullopt;
+    }
+}
+
+/// k + max(a, b) as max(k + a, k + b): each alternative's own recursive calls apart
+Cost distribute(const Cost& c) {
+    if (c->kind == cost::Node::Kind::add) {
+        const Cost a = distribute(c->kids[0]), b = distribute(c->kids[1]);
+        if (b->kind == cost::Node::Kind::max) return cost::max(distribute(cost::add(a, b->kids[0])), distribute(cost::add(a, b->kids[1])));
+        if (a->kind == cost::Node::Kind::max) return cost::max(distribute(cost::add(a->kids[0], b)), distribute(cost::add(a->kids[1], b)));
+        return cost::add(a, b);
+    }
+    if (c->kind == cost::Node::Kind::max) return cost::max(distribute(c->kids[0]), distribute(c->kids[1]));
+    if (c->kind == cost::Node::Kind::pos) return cost::pos(distribute(c->kids[0]));
+    return c;
+}
 Cost bits_of(const BigInt& v) { return cost::num(static_cast<double>(bitlen(v))); }
 
 /// The coefficient of the variables `xs` in c, if c is additive in them (they occur under
@@ -1204,8 +1259,47 @@ std::map<std::string, Cost> zero(const std::set<std::string>& xs) {
     return z;
 }
 
+/// c ≤ max(x + g, k), g and k free of x (nullopt for g: x does not occur; for k: no such term);
+/// nullopt if c is not of that form (x with a coefficient other than 1)
+struct Affine {
+    std::optional<Cost> g, k;
+};
+std::optional<Affine> affine(const Cost& c, const std::string& x) {
+    if (!cost::vars(c).contains(x)) return Affine{std::nullopt, c};
+    auto mx = [](const std::optional<Cost>& a, const std::optional<Cost>& b) -> std::optional<Cost> {
+        if (!a) return b;
+        if (!b) return a;
+        return cost::max(*a, *b);
+    };
+    switch (c->kind) {
+        case cost::Node::Kind::var: return Affine{cost::num(0), std::nullopt};
+        case cost::Node::Kind::add: {
+            const bool in0 = cost::vars(c->kids[0]).contains(x), in1 = cost::vars(c->kids[1]).contains(x);
+            if (in0 && in1) return std::nullopt;
+            const Cost other = in0 ? c->kids[1] : c->kids[0];
+            auto a = affine(in0 ? c->kids[0] : c->kids[1], x);
+            if (!a) return std::nullopt;
+            Affine r;
+            if (a->g) r.g = cost::add(*a->g, other);
+            if (a->k) r.k = cost::add(*a->k, other);
+            return r;
+        }
+        case cost::Node::Kind::max: {
+            auto a = affine(c->kids[0], x), b = affine(c->kids[1], x);
+            if (!a || !b) return std::nullopt;
+            return Affine{mx(a->g, b->g), mx(a->k, b->k)};
+        }
+        case cost::Node::Kind::pos: {
+            auto a = affine(c->kids[0], x);
+            if (!a) return std::nullopt;
+            return Affine{a->g, mx(a->k, cost::num(0))};
+        }
+        default: return std::nullopt;
+    }
+}
+
 struct Summary {
-    Cost blocks;  ///< in the parameters' placeholders π<i>v, π<i>b
+    Cost blocks;  ///< in the parameters' placeholders π<i>v, π<i>b, π<i>s
     M result;
     Cost bits;    ///< of every value handled
     bool done = false;
@@ -1215,6 +1309,7 @@ class Analysis {
 public:
     Analysis(const Program& p, const Machine& m) : p_(p), m_(m), sums_(p.funs.size()) {}
     std::vector<std::string> notes;
+    bool tight = true;  ///< every bound found is Θ of the worst case for the measures (not just O)
 
     const Summary& summary(int f) {
         Summary& s = sums_[static_cast<std::size_t>(f)];
@@ -1232,6 +1327,8 @@ private:
 
     static Cost pv(std::size_t i) { return cost::var("π" + std::to_string(i) + "v"); }
     static Cost pb(std::size_t i) { return cost::var("π" + std::to_string(i) + "b"); }
+    static Cost ps(std::size_t i) { return cost::var("π" + std::to_string(i) + "s"); }
+    static Cost ph(std::size_t i) { return cost::var("π" + std::to_string(i) + "h"); }
 
     struct Site {
         std::vector<const IExpr*> args;
@@ -1248,12 +1345,66 @@ private:
         int ih = 0;
     };
 
+    /// The parameters that are numbers (Peano, enumerations): matched so, under a successor, or passed
+    /// on to such a parameter; their size and height are 0
+    std::vector<bool> numeric(int f) {
+        auto it = numeric_.find(f);
+        if (it != numeric_.end()) return it->second;
+        const Fun& fn = p_.funs[static_cast<std::size_t>(f)];
+        std::vector<bool> out(fn.params.size(), false);
+        numeric_[f] = out;  // (a recursive call: not known yet)
+        std::function<void(const IExpr&)> scan = [&](const IExpr& e) {
+            auto mark = [&](const IExpr& a) {
+                if (a.k != IExpr::K::var) return;
+                for (std::size_t i = 0; i < fn.params.size(); ++i)
+                    if (fn.params[i] == a.name) out[i] = true;
+            };
+            if (e.k == IExpr::K::match) {
+                const auto enc = p_.inds[static_cast<std::size_t>(e.ind)].enc;
+                if (enc == Ind::Enc::peano || enc == Ind::Enc::enumeration) mark(e.args[0]);
+                for (const auto& br : e.branches) scan(br.body);
+            }
+            if (e.k == IExpr::K::ctor && p_.inds[static_cast<std::size_t>(e.ind)].enc == Ind::Enc::peano)
+                for (const auto& a : e.args) mark(a);
+            if (e.k == IExpr::K::call && e.fun != f) {
+                const auto g = numeric(e.fun);
+                for (std::size_t j = 0; j < e.args.size() && j < g.size(); ++j)
+                    if (g[j]) mark(e.args[j]);
+            }
+            for (const auto& a : e.args) scan(a);
+        };
+        scan(fn.body);
+        numeric_[f] = out;
+        return out;
+    }
+    std::map<int, std::vector<bool>> numeric_;
+
+public:
+    std::vector<bool> entry_numeric() { return numeric(0); }
+
+private:
+    /// The most recursive calls one activation makes (along one path of its matches)
+    int calls_per_activation(const IExpr& e, int self) const {
+        switch (e.k) {
+            case IExpr::K::match: {
+                int m = 0;
+                for (const auto& br : e.branches) m = std::max(m, calls_per_activation(br.body, self));
+                return m;
+            }
+            default: {
+                int n = e.k == IExpr::K::call && e.fun == self ? 1 : 0;
+                for (const auto& a : e.args) n += calls_per_activation(a, self);
+                return n;
+            }
+        }
+    }
+
     std::pair<M, Cost> go(const IExpr& e, Ctx& c) {
         auto note_bits = [&](const M& m) { c.bits = cost::max(c.bits, m.b); };
         switch (e.k) {
             case IExpr::K::var: return {c.env.at(e.name), cost::num(0)};
-            case IExpr::K::num: return {{cost::num(e.value.to_double()), bits_of(e.value)}, cost::num(0)};
-            case IExpr::K::unit: return {{cost::num(1), cost::num(1)}, cost::num(0)};
+            case IExpr::K::num: return {{cost::num(e.value.to_double()), bits_of(e.value), cost::num(0)}, cost::num(0)};
+            case IExpr::K::unit: return {{cost::num(1), cost::num(1), cost::num(0)}, cost::num(0)};
             case IExpr::K::let: {
                 auto [m, k] = go(e.args[0], c);
                 c.env[e.name] = m;
@@ -1272,10 +1423,11 @@ private:
                 M r;
                 switch (I.enc) {
                     case Ind::Enc::peano:
-                        r = e.ctor == 0 ? M{cost::num(0), cost::num(0)} : M{cost::add(as[0].v, cost::num(1)), cost::add(as[0].b, cost::num(1))};
+                        r = e.ctor == 0 ? M{cost::num(0), cost::num(0), cost::num(0)}
+                                        : M{cost::add(as[0].v, cost::num(1)), cost::add(as[0].b, cost::num(1)), cost::num(0)};
                         break;
-                    case Ind::Enc::enumeration: r = {cost::num(e.ctor), bits_of(BigInt(e.ctor))}; break;
-                    case Ind::Enc::proposition: r = {cost::num(1), cost::num(1)}; break;
+                    case Ind::Enc::enumeration: r = {cost::num(e.ctor), bits_of(BigInt(e.ctor)), cost::num(0)}; break;
+                    case Ind::Enc::proposition: r = {cost::num(1), cost::num(1), cost::num(0)}; break;
                     case Ind::Enc::general: {
                         // bitlen ⟨x, y⟩ ≤ bitlen x + 2·bitlen(bitlen x) + 1 + bitlen y
                         auto pair_bits = [](const Cost& bx, const Cost& by) {
@@ -1287,7 +1439,23 @@ private:
                             v = cost::max(v, as[i].v);
                         }
                         bits = pair_bits(bits_of(BigInt(e.ctor)), bits);
-                        r = {v, bits};
+                        // the size: this constructor, those along the recursive positions, at least
+                        // those of the structures held
+                        const auto& C = I.ctors[static_cast<std::size_t>(e.ctor)];
+                        std::vector<char> kinds;
+                        for (char ch : C.args)
+                            if (ch != 'e') kinds.push_back(ch);
+                        Cost along = cost::num(1), held = cost::num(0), deeper = cost::num(0), held_h = cost::num(0);
+                        for (std::size_t i = 0; i < as.size(); ++i) {
+                            if (i < kinds.size() && kinds[i] == 'r') {
+                                along = cost::add(along, as[i].s);
+                                deeper = cost::max(deeper, as[i].h);
+                            } else {
+                                held = cost::max(held, as[i].s);
+                                held_h = cost::max(held_h, as[i].h);
+                            }
+                        }
+                        r = {v, bits, cost::max(along, held), cost::max(cost::add(cost::num(1), deeper), held_h)};
                         break;
                     }
                 }
@@ -1308,13 +1476,15 @@ private:
                     s.measures = as;
                     s.ih = "@ih" + std::to_string(++c.ih);
                     c.sites.push_back(s);
-                    return {{cost::var(s.ih + "v"), cost::var(s.ih + "b")}, k};
+                    return {{cost::var(s.ih + "v"), cost::var(s.ih + "b"), cost::var(s.ih + "s"), cost::var(s.ih + "h")}, k};
                 }
                 const Summary& g = summary(e.fun);
                 std::map<std::string, Cost> by;
                 for (std::size_t i = 0; i < as.size(); ++i) {
                     by["π" + std::to_string(i) + "v"] = as[i].v;
                     by["π" + std::to_string(i) + "b"] = as[i].b;
+                    by["π" + std::to_string(i) + "s"] = as[i].s;
+                    by["π" + std::to_string(i) + "h"] = as[i].h;
                 }
                 const M r = msubst(g.result, by);
                 c.bits = cost::max(c.bits, cost::subst(g.bits, by));
@@ -1325,7 +1495,6 @@ private:
                 const std::string& sv = e.args[0].name;
                 const M ms = c.env.at(sv);
                 c.matched[sv] = e.ind;
-                const Ind& I = p_.inds[static_cast<std::size_t>(e.ind)];
                 std::optional<M> r;
                 Cost k = cost::num(0);
                 for (const auto& br : e.branches) {
@@ -1333,15 +1502,14 @@ private:
                         c.env[v] = ms;  // a part of the scrutinee: no larger
                         c.parent[v] = sv;
                     }
-                    (void)I;
                     auto [m, kk] = go(br.body, c);
                     r = r ? mmax(*r, m) : m;
                     k = cost::max(k, kk);
                 }
-                return {r ? *r : M{cost::num(0), cost::num(0)}, k};
+                return {r ? *r : M{cost::num(0), cost::num(0), cost::num(0)}, k};
             }
         }
-        return {{cost::num(0), cost::num(0)}, cost::num(0)};
+        return {{cost::num(0), cost::num(0), cost::num(0)}, cost::num(0)};
     }
 
     bool below(const Ctx& c, std::string v, const std::string& root) const {
@@ -1373,13 +1541,15 @@ private:
         return c;
     }
     /// The Master theorem's first case: x ≤ A + B·log₂(x + 1)  ⇒  x ≤ 2A + 4B·log₂(4B + 2) + 2
+    /// (the bit lengths only: they bound the values the machine handles, not its steps)
     static Cost master(const Cost& A, const Cost& B) {
         return cost::add(cost::add(cost::mul(cost::num(2), A), cost::mul(cost::mul(cost::num(4), B), cost::log2(cost::add(cost::mul(cost::num(4), B), cost::num(2))))),
                          cost::num(2));
     }
 
     /// (base, step, the most induction hypotheses in one alternative), or nullopt if not additive
-    std::optional<std::tuple<Cost, Cost, int>> split(const Cost& c, const std::set<std::string>& ihs) {
+    std::optional<std::tuple<Cost, Cost, int>> split(const Cost& c0, const std::set<std::string>& ihs) {
+        const Cost c = distribute(c0);
         const auto vs = cost::vars(c);
         int n = 0;
         for (const auto& x : ihs)
@@ -1401,7 +1571,8 @@ private:
         Ctx c;
         c.self = fn.recursive ? f : -1;
         for (std::size_t i = 0; i < fn.params.size(); ++i) {
-            c.env[fn.params[i]] = {pv(i), pb(i)};
+            const bool num = numeric(f)[i];
+            c.env[fn.params[i]] = {pv(i), pb(i), num ? cost::num(0) : ps(i), num ? cost::num(0) : ph(i)};
             c.bits = cost::max(c.bits, pb(i));
         }
         auto [R, body] = go(fn.body, c);
@@ -1416,7 +1587,7 @@ private:
         auto unbounded = [&](const std::string& why) {
             notes.push_back(fn.name + ": " + why + " -- no certified bound");
             s.blocks = cost::infinite();
-            s.result = {cost::infinite(), cost::infinite()};
+            s.result = {cost::infinite(), cost::infinite(), cost::infinite(), cost::infinite()};
             s.bits = cost::infinite();
             return s;
         };
@@ -1429,86 +1600,91 @@ private:
             if (all) dec = i;
         }
         if (!dec) return unbounded("no argument decreases structurally in every recursive call");
-        // the recursive calls of one activation are on disjoint parts
+        const auto mi = c.matched.find(fn.params[*dec]);
+        const bool peano = mi != c.matched.end() && p_.inds[static_cast<std::size_t>(mi->second)].enc == Ind::Enc::peano;
+        // the recursive calls of one activation on disjoint parts (divide and conquer), or not:
+        // several on the same part (subtract and conquer, a ≥ 2 calls: exponential)
+        bool overlap = false;
         for (std::size_t a = 0; a < c.sites.size(); ++a)
             for (std::size_t b = a + 1; b < c.sites.size(); ++b) {
                 const std::string& x = c.sites[a].args[*dec]->name;
                 const std::string& y = c.sites[b].args[*dec]->name;
-                if (x == y || below(c, x, y) || below(c, y, x))
-                    return unbounded("two recursive calls on overlapping parts of " + fn.params[*dec] + " (exponential)");
+                if (x == y || below(c, x, y) || below(c, y, x)) overlap = true;
             }
-        const auto mi = c.matched.find(fn.params[*dec]);
-        const bool peano = mi != c.matched.end() && p_.inds[static_cast<std::size_t>(mi->second)].enc == Ind::Enc::peano;
-        // the activations: at most the size of the decreasing argument, + 1
-        const Cost N = cost::add(peano ? pv(*dec) : pb(*dec), cost::num(1));
+        const int a = calls_per_activation(fn.body, f);
+        if (overlap && (!peano || a < 2))
+            return unbounded("two recursive calls on overlapping parts of " + fn.params[*dec] + " of a structure");
+        const bool exponential = overlap;
+        // the depth of the recursion: the size of the decreasing argument, + 1
+        const Cost depth = cost::add(peano ? pv(*dec) : ps(*dec), cost::num(1));
+        // the activations: the depth (a structural recursion visits each part once); with a calls
+        // on the same part, Σ_{i ≤ n} a^i ≤ a/(a-1)·a^n (the Master theorem, subtract and conquer)
+        const double la = std::log2(static_cast<double>(std::max(a, 2)));
+        const Cost an = cost::exp2(cost::mul(cost::num(la), peano ? pv(*dec) : ps(*dec)));
+        const Cost N = exponential ? cost::mul(cost::num(static_cast<double>(a) / (a - 1)), an) : depth;
         std::set<std::string> ihs;
-        for (const auto& site : c.sites) {
-            ihs.insert(site.ih + "v");
-            ihs.insert(site.ih + "b");
-        }
-        // the other arguments along the recursion: x + N·growth
+        for (const auto& site : c.sites)
+            for (const char* m : {"v", "b", "s", "h"}) ihs.insert(site.ih + m);
+        // the other arguments along the recursion: x_{k+1} ≤ max(x_k + g, k) ⇒ x ≤ max(x0, k) + depth·g
         std::map<std::string, Cost> Y;
         std::set<std::string> fixed;
+        std::vector<std::pair<std::string, Affine>> growing;
         for (std::size_t j = 0; j < fn.params.size(); ++j) {
-            const std::string xv = "π" + std::to_string(j) + "v", xb = "π" + std::to_string(j) + "b";
-            if (j == *dec) {
-                fixed.insert(xv);
-                fixed.insert(xb);
-                continue;
-            }
-            bool grows = false;
-            for (const auto& site : c.sites) {
-                const M& a = site.measures[j];
-                for (const auto& [comp0, x] : {std::pair{a.v, xv}, std::pair{a.b, xb}}) {
-                    Cost alpha = cost::num(0);
-                    const Cost comp = strip_logs(comp0, {x}, alpha);
-                    if (coefficient(comp, ihs) != 0 || coefficient(alpha, ihs) != 0) return unbounded("an argument depends on a recursive call's result");
-                    const int k = coefficient(comp, {x});
-                    if (k < 0 || k > 1) return unbounded("the argument " + fn.params[j] + " grows more than additively");
-                    if (!(cost::show(cost::subst(comp, {{x, cost::num(0)}})) == "0") || cost::show(alpha) != "0") grows = true;
+            for (const char* m : {"v", "b", "s", "h"}) {
+                const std::string x = "π" + std::to_string(j) + m;
+                if (j == *dec) {
+                    fixed.insert(x);
+                    continue;
                 }
-            }
-            if (!grows) {
-                fixed.insert(xv);
-                fixed.insert(xb);
+                Affine all;
+                bool grows = false;
+                for (const auto& site : c.sites) {
+                    const M& ms = site.measures[j];
+                    const Cost comp0 = *m == 'v' ? ms.v : *m == 'b' ? ms.b : *m == 's' ? ms.s : ms.h;
+                    Cost alpha = cost::num(0);
+                    const Cost comp = *m == 'b' ? strip_logs(comp0, {x}, alpha) : comp0;
+                    if (coefficient(alpha, ihs) != 0) return unbounded("an argument depends on a recursive call's result");
+                    for (const auto& v : cost::vars(comp))
+                        if (ihs.contains(v)) return unbounded("an argument depends on a recursive call's result");
+                    auto af = affine(comp, x);
+                    if (!af) return unbounded("the argument " + fn.params[j] + " grows more than additively");
+                    if (cost::show(alpha) != "0") af->g = af->g ? cost::add(*af->g, cost::mul(alpha, cost::log2(cost::var(x)))) : alpha;
+                    // x itself again (g = 0, no k): it does not change
+                    if (!(af->g && cost::show(*af->g) == "0" && !af->k)) grows = true;
+                    auto mx = [](const std::optional<Cost>& p, const std::optional<Cost>& q) -> std::optional<Cost> {
+                        if (!p) return q;
+                        if (!q) return p;
+                        return cost::max(*p, *q);
+                    };
+                    all.g = mx(all.g, af->g);
+                    all.k = mx(all.k, af->k);
+                }
+                if (!grows) fixed.insert(x);
+                else growing.emplace_back(x, all);
             }
         }
-        for (std::size_t j = 0; j < fn.params.size(); ++j) {
-            const std::string xv = "π" + std::to_string(j) + "v", xb = "π" + std::to_string(j) + "b";
-            if (fixed.contains(xv)) continue;
-            Cost gv = cost::num(0), gb = cost::num(0), av = cost::num(0), ab = cost::num(0);
-            for (const auto& site : c.sites) {
-                Cost sav = cost::num(0), sab = cost::num(0);
-                const Cost cv = cost::subst(strip_logs(site.measures[j].v, {xv}, sav), {{xv, cost::num(0)}});
-                const Cost cb = cost::subst(strip_logs(site.measures[j].b, {xb}, sab), {{xb, cost::num(0)}});
-                av = cost::max(av, sav);
-                ab = cost::max(ab, sab);
-                for (const auto& v : cost::vars(sav))
-                    if (!fixed.contains(v)) return unbounded("the growth of " + fn.params[j] + " depends on another growing argument");
-                for (const auto& v : cost::vars(sab))
-                    if (!fixed.contains(v)) return unbounded("the growth of " + fn.params[j] + " depends on another growing argument");
-                for (const auto& v : cost::vars(cv))
-                    if (!fixed.contains(v)) return unbounded("the growth of " + fn.params[j] + " depends on another growing argument");
-                for (const auto& v : cost::vars(cb))
-                    if (!fixed.contains(v)) return unbounded("the growth of " + fn.params[j] + " depends on another growing argument");
-                gv = cost::max(gv, cv);
-                gb = cost::max(gb, cb);
+        if (exponential && !growing.empty()) return unbounded("an exponential recursion with a growing argument");
+        for (const auto& [x, af] : growing) {
+            for (const auto* part : {&af.g, &af.k})
+                if (*part)
+                    for (const auto& v : cost::vars(**part))
+                        if (!fixed.contains(v) && v != x) return unbounded("the growth of an argument depends on another growing argument");
+            const Cost start = af.k ? cost::max(cost::var(x), *af.k) : cost::var(x);
+            Cost g = af.g ? *af.g : cost::num(0);
+            if (cost::vars(g).contains(x)) {
+                // α·log₂(x) per level (bit lengths): the Master theorem's first case
+                Cost alpha = cost::num(0);
+                g = strip_logs(g, {x}, alpha);
+                Y[x] = master(cost::add(cost::add(start, cost::mul(depth, g)), cost::mul(depth, alpha)), cost::mul(alpha, depth));
+            } else {
+                Y[x] = cost::add(start, cost::mul(depth, g));
             }
-            // x + N·growth; with α·log₂(x) per level as well: the Master theorem's first case
-            auto grown = [&](const std::string& x, const Cost& g, const Cost& alpha) {
-                const Cost lin = cost::add(cost::var(x), cost::mul(N, g));
-                if (cost::show(alpha) == "0") return lin;
-                return master(cost::add(lin, cost::mul(N, alpha)), cost::mul(alpha, N));
-            };
-            Y[xv] = grown(xv, gv, av);
-            Y[xb] = grown(xb, gb, ab);
         }
-        // the result: a base case, plus a constant per level (per activation, with several calls)
-        auto solve = [&](const Cost& r0, const std::set<std::string>& own) -> std::optional<Cost> {
-            // the sublinear terms of a recursive call's result -- α·log₂(ih), the length prefix of a
-            // pair whose first component is the result (a tree's left part) -- set apart
+        // the result: a base case, plus a step per level (per activation, with several calls); with
+        // a calls on the same part, x_n ≤ a·x_{n-1} + step: x ≤ a^n·(base + step)
+        auto solve = [&](const Cost& r0, const std::set<std::string>& own, bool logs) -> std::optional<Cost> {
             Cost alpha = cost::num(0);
-            const Cost r = strip_logs(r0, own, alpha);
+            const Cost r = logs ? strip_logs(r0, own, alpha) : r0;
             auto sp = split(r, own);
             if (!sp) return std::nullopt;
             auto [base, step, n] = *sp;
@@ -1516,40 +1692,106 @@ private:
                 if (ihs.contains(v)) return std::nullopt;
             for (const auto& v : cost::vars(alpha))
                 if (ihs.contains(v)) return std::nullopt;
+            if (exponential && n <= 1 && cost::show(alpha) == "0") return cost::add(base, cost::mul(depth, step));  // (one call's result per alternative: linear)
+            if (exponential) {
+                if (n == 0) return base;
+                if (cost::show(alpha) == "0") return cost::mul(an, cost::add(base, step));
+                // (bit lengths only, which need no tightness) bitlen x ≤ x: each call's result counts
+                // 1 + α times, x_n ≤ a(1+α)·x_{n-1} + step + aα
+                if (alpha->kind != cost::Node::Kind::num) return std::nullopt;
+                const double base2 = a * (1 + alpha->value);
+                const Cost grow = cost::exp2(cost::mul(cost::num(std::log2(base2)), peano ? pv(*dec) : ps(*dec)));
+                return cost::mul(grow, cost::add(cost::add(base, step), cost::num(a * alpha->value)));
+            }
             if (alpha->kind == cost::Node::Kind::num && alpha->value == 0)
-                return n <= 1 ? cost::add(base, cost::mul(N, step)) : cost::mul(N, cost::add(base, step));
-            // the Master theorem's first case (Akra-Bazzi, the parts disjoint): the result is linear
-            // in the activations.  Unrolled, S ≤ N·K + α·N·log₂(S + 1), K = base + step + α (the
-            // bit lengths round up); then S ≤ 2·N·K + 4·α·N·log₂(4·α·N + 2) + 2
-            // (tests/test_christine_spec.cpp checks the inequality on a grid)
+                return n <= 1 ? cost::add(base, cost::mul(depth, step)) : cost::mul(depth, cost::add(base, step));
+            // the bit lengths: the Master theorem's first case (Akra-Bazzi, the parts disjoint): linear
+            // in the activations.  Unrolled, S ≤ N·K + α·N·log₂(S + 1), K = base + step + α;
+            // then S ≤ 2·N·K + 4·α·N·log₂(4·α·N + 2) + 2 (tests/test_christine_spec.cpp checks it)
             const Cost K = cost::add(cost::add(base, step), alpha);
-            return master(cost::mul(N, K), cost::mul(alpha, N));
+            return master(cost::mul(depth, K), cost::mul(alpha, depth));
         };
-        std::set<std::string> ihv, ihb;
+        std::set<std::string> ihv, ihb, ihs_, ihh;
         for (const auto& site : c.sites) {
             ihv.insert(site.ih + "v");
             ihb.insert(site.ih + "b");
+            ihs_.insert(site.ih + "s");
+            ihh.insert(site.ih + "h");
         }
-        if (coefficient(R.v, ihb) != 0 || coefficient(R.b, ihv) != 0) {
-            // (a result's value from a result's size, or the converse: bound both by the larger)
-        }
-        // the value first; a result's size may depend on a recursive result's value (plus (size l) …)
-        auto Sv = solve(R.v, ihv);
-        std::optional<Cost> Sb;
+        // the value first; a size may depend on a recursive result's value, the bits on both
+        auto Sv = solve(R.v, ihv, false);
+        std::optional<Cost> Ss, Sh, Sb;
         if (Sv) {
             std::map<std::string, Cost> by_v;
             for (const auto& x : ihv) by_v[x] = *Sv;
-            Sb = solve(cost::subst(R.b, by_v), ihb);
+            Ss = solve(cost::subst(R.s, by_v), ihs_, false);
+            if (Ss) {
+                for (const auto& x : ihs_) by_v[x] = *Ss;
+                Sh = solve(cost::subst(R.h, by_v), ihh, false);
+                if (Sh) {
+                    for (const auto& x : ihh) by_v[x] = *Sh;
+                    Sb = solve(cost::subst(R.b, by_v), ihb, true);
+                }
+            }
         }
-        if (!Sv || !Sb) return unbounded("its result grows more than additively along the recursion");
-        M S{cost::subst(*Sv, Y), cost::subst(*Sb, Y)};
+        if (!Sv || !Ss || !Sh || !Sb) return unbounded("its result grows more than additively along the recursion");
+        M S{cost::subst(*Sv, Y), cost::subst(*Sb, Y), cost::subst(*Ss, Y), cost::subst(*Sh, Y)};
         std::map<std::string, Cost> by = Y;
         for (const auto& site : c.sites) {
             by[site.ih + "v"] = S.v;
             by[site.ih + "b"] = S.b;
+            by[site.ih + "s"] = S.s;
+            by[site.ih + "h"] = S.h;
         }
         s.result = S;
-        s.blocks = cost::mul(N, cost::add(B, cost::subst(body, by)));
+        // the blocks: each activation's own, at most those of the largest (the top one): the sum
+        // over the levels has the order of depth × the largest for a polynomial cost (Θ); with an
+        // exponential recursion, Σ a^(n-i)·F(i) is Θ(a^n) when F does not grow with n
+        const Cost per = cost::add(B, cost::subst(body, by));
+        if (exponential) {
+            const auto vs = cost::vars(per);
+            if (vs.contains("π" + std::to_string(*dec) + "v")) {
+                tight = false;
+                notes.push_back(fn.name + ": exponential, its own cost growing with " + fn.params[*dec] + ": an upper bound (not Θ)");
+            }
+        }
+        s.blocks = cost::mul(N, per);
+        if (!exponential && !peano && c.sites.size() >= 2) {
+            // divide and conquer over a structure (Akra-Bazzi): an activation's cost linear in its calls'
+            // results, each result affine in its part's size: Σ over the activations of a part's size is
+            // Σ over the levels (at most height + 1) of at most the size, so ≤ (size + 1)·(height + 1)
+            // -- size·log size for balanced parts, size² for a comb: Θ either way
+            std::set<std::string> ihall;
+            for (const auto& site : c.sites)
+                for (const char* m : {"v", "b", "s", "h"}) ihall.insert(site.ih + m);
+            auto lin = linear(body, ihall);
+            const std::string sx = "π" + std::to_string(*dec) + "s", hx = "π" + std::to_string(*dec) + "h";
+            if (lin) {
+                Cost own = cost::add(B, cost::subst(lin->second, Y));
+                Cost levels = cost::num(0);
+                bool ok = true;
+                for (const auto& [y, k] : lin->first) {
+                    // the measure y of a call's result, at a part: affine in the part's size and height
+                    const char m = y.back();
+                    const Cost Sy = m == 'v' ? S.v : m == 'b' ? S.b : m == 's' ? S.s : S.h;
+                    auto ly = linear(Sy, {sx, hx});
+                    if (!ly) {
+                        ok = false;
+                        break;
+                    }
+                    for (const auto& v : cost::vars(ly->second))
+                        if (v == sx || v == hx) ok = false;
+                    // Σ_parts (α + β·size + γ·height) ≤ N·α + (β + γ)·(size + 1)·(height + 1)
+                    const double bg = (ly->first.count(sx) ? ly->first.at(sx) : 0) + (ly->first.count(hx) ? ly->first.at(hx) : 0);
+                    own = cost::add(own, cost::mul(cost::num(k), ly->second));
+                    levels = cost::add(levels, cost::num(k * bg));
+                }
+                if (ok) {
+                    const Cost area = cost::mul(cost::add(ps(*dec), cost::num(1)), cost::add(ph(*dec), cost::num(1)));
+                    s.blocks = cost::add(cost::mul(N, own), cost::mul(levels, area));
+                }
+            }
+        }
         s.bits = cost::max(cost::subst(c.bits, by), S.b);
         return s;
     }
@@ -1561,22 +1803,29 @@ Certificate certify(const Program& p, const Machine& m) {
     Certificate c;
     if (p.proposition) {
         c.blocks = cost::num(static_cast<double>(m.block_count[0]));
+        c.tight = true;
         c.bits = cost::num(1);
         c.result = cost::num(1);
         return c;
     }
     Analysis a(p, m);
     const Summary& s = a.summary(0);
+    const std::vector<bool> numbers = a.entry_numeric();
     std::map<std::string, Cost> by;
     for (std::size_t i = 0; i < p.funs[0].params.size(); ++i) {
         by["π" + std::to_string(i) + "v"] = cost::var("@" + std::to_string(i));
         by["π" + std::to_string(i) + "b"] = cost::log2(cost::var("@" + std::to_string(i)));
+        // (the arguments are numbers, or structures coded as numbers: no more constructors than bits)
+        const bool num = numbers[i];
+        by["π" + std::to_string(i) + "s"] = num ? cost::num(0) : cost::log2(cost::var("@" + std::to_string(i)));
+        by["π" + std::to_string(i) + "h"] = num ? cost::num(0) : cost::log2(cost::var("@" + std::to_string(i)));
     }
     c.blocks = cost::subst(s.blocks, by);
     // the program counters pushed on the stack are values too
     c.bits = cost::max(cost::subst(s.bits, by), cost::num(static_cast<double>(bitlen(BigInt(static_cast<long long>(m.blocks.size()))))));
     c.result = cost::subst(s.result.v, by);
     c.notes = a.notes;
+    c.tight = a.tight && cost::finite(c.blocks);
     return c;
 }
 
@@ -1617,6 +1866,7 @@ std::optional<Certificate> certify_by_enumeration(const Program& p, const Machin
     c.notes.push_back("certified by running the machine (COtt) on each of the " + std::to_string(points) + " inputs of the contract: at most " +
                       std::to_string(worst) + " blocks");
     (void)p;
+    c.tight = true;  // (exact: the worst case itself)
     return c;
 }
 
@@ -1864,6 +2114,7 @@ Compiled to_while(const Program& p, const Machine& m, const Certificate& cert, c
         f.body.back() = r;
     }
     out.text = "private " + spec::gen::print(f, 0);
+    out.decl = std::make_shared<const FunctionDecl>(f);
     return out;
 }
 
@@ -1883,7 +2134,7 @@ bool language_function(const std::string& n) {
 }
 
 bool has_call(const Expr& e) {
-    if (e.kind == Expr::Kind::apply && !language_function(e.target.name)) return true;
+    if (e.kind == Expr::Kind::apply && !e.ext && !language_function(e.target.name)) return true;
     for (const auto& k : e.kids)
         if (has_call(k)) return true;
     return false;
@@ -2162,17 +2413,46 @@ private:
                     cert = *c2;
                 }
         }
-        const std::string prefix = "chr" + std::to_string(++calls_) + "_";
+        // the verified function, applied in one step of the LTS: its machine (COtt) runs to the end
+        // (memoized); the step costs the blocks it ran, certified by `cert.blocks`
+        auto& ext = externs_[name];
+        if (!ext) {
+            struct Run {
+                Machine m;
+                std::unique_ptr<BlockMachine> bm;
+                bool proposition = false;
+                std::mutex mu;
+                std::map<std::vector<BigInt>, std::pair<BigInt, std::size_t>> memo;
+            };
+            auto run = std::make_shared<Run>();
+            run->m = m;
+            run->bm = std::make_unique<BlockMachine>(run->m);
+            run->proposition = prog->proposition;
+            auto go = [run](const std::vector<mdf::Number>& xs) -> std::pair<BigInt, std::size_t> {
+                if (run->proposition) return {BigInt(1), 0};
+                std::vector<BigInt> args;
+                for (const auto& x : xs) {
+                    // a natural number: floor(max(0, x))
+                    if (x.sign() <= 0) args.emplace_back(0);
+                    else if (auto q = x.exact()) args.push_back(q->floor());
+                    else args.push_back(BigInt::parse(std::to_string(static_cast<long long>(std::floor(x.to_double())))));
+                }
+                std::lock_guard<std::mutex> g(run->mu);
+                if (auto it = run->memo.find(args); it != run->memo.end()) return it->second;
+                return run->memo[args] = run->bm->run(args);
+            };
+            auto x = std::make_shared<mdf::Extern>();
+            x->name = name;
+            x->arity = e.kids.size();
+            x->natural = true;
+            x->apply = [go](const std::vector<mdf::Number>& xs) { return mdf::Safe{mdf::Number(go(xs).first), 1, {}}; };
+            x->cost = [go](const std::vector<mdf::Number>& xs) { return go(xs).second; };
+            ext = x;
+        }
+        // what the IDE shows and the generated code runs: the private function (once per service and name)
         Target result;
-        result.name = reuse_ && reuse_i_ < reuse_->size() ? (*reuse_)[reuse_i_++] : prefix + "result";
+        result.name = "result";
         result.path = {result.name};
-        if (record_) record_->push_back(result.name);
-        const Compiled code = to_while(*prog, m, cert, prefix, e.kids, result);
-        before.insert(before.end(), code.code.begin(), code.code.end());
-        auto& locals = new_locals_[svc_->name];
-        locals.insert(code.locals.begin(), code.locals.end());
-        locals.insert(result.name);
-        // what the IDE shows: the private function (once per service and name)
         auto& pf = functions_[{svc_->name, name}];
         if (pf.name.empty()) {
             pf.service = svc_->name;
@@ -2189,7 +2469,6 @@ private:
             pf.type = ty;
             pf.ir = prog->to_string();
             // the private function: its code with generic register names
-            const Compiled shown = to_while(*prog, m, cert, "", e.kids, result);
             std::vector<Expr> params;
             for (std::size_t i = 0; i < e.kids.size(); ++i) {
                 Expr x;
@@ -2198,21 +2477,47 @@ private:
                 x.target.path = {x.target.name};
                 params.push_back(x);
             }
-            pf.code = to_while(*prog, m, cert, "", params, result).text;
-            (void)shown;
+            const Compiled code = to_while(*prog, m, cert, "", params, result);
+            pf.code = code.text;
+            pf.decl = code.decl;
+            pf.locals = code.locals;
+            pf.blocks = cert.blocks;
             pf.cost = cost::show(cert.blocks);
-            pf.big_o = cost::big_o(cert.blocks);
+            pf.big_o = cert.tight ? cost::theta(cert.blocks) : cost::big_o(cert.blocks);
             pf.theorem = prog->proposition;
             pf.notes = cert.notes;
             for (const auto& n : prog->notes) pf.notes.push_back(n);
         }
+        // x := M.f(args): one step, which costs the blocks certified (in the arguments as written,
+        // each taken as floor(max(0, x)) <= max(0, x))
+        const std::string tmp = "chr" + std::to_string(++calls_) + "_result";
+        Target t;
+        t.name = reuse_ && reuse_i_ < reuse_->size() ? (*reuse_)[reuse_i_++] : tmp;
+        t.path = {t.name};
+        if (record_) record_->push_back(t.name);
+        new_locals_[svc_->name].insert(t.name);
+        Expr call = e;
+        call.ext = ext;
+        Statement st;
+        st.kind = Statement::Kind::assign;
+        st.target = t;
+        st.value = call;
+        st.line = line;
+        std::map<std::string, Cost> pos_args;
+        for (std::size_t i = 0; i < e.kids.size(); ++i) pos_args["@" + std::to_string(i)] = cost::pos(cost::var("@" + std::to_string(i)));
+        st.bound = cost::subst(cert.blocks, pos_args);
+        st.bound_args = e.kids;
+        st.bound_reason = "the blocks " + name + " runs (certified by its structural recursion)";
+        before.push_back(st);
         if (std::find(pf.called_from.begin(), pf.called_from.end(), where_) == pf.called_from.end()) pf.called_from.push_back(where_);
         Expr r;
         r.kind = Expr::Kind::target;
-        r.target = result;
+        r.target = t;
         r.line = e.line;
         return r;
     }
+
+    std::map<std::string, std::shared_ptr<const mdf::Extern>> externs_;
 };
 
 }  // namespace

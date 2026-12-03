@@ -379,6 +379,7 @@ struct Builder {
                 }
                 std::vector<mdf::Expr> args;
                 for (const auto& k : e.kids) args.push_back(expr(sc, k));
+                if (e.ext) return mdf::call(e.ext, std::move(args));
                 for (const mdf::Fn f : mdf::all_fns())
                     if (e.target.name == mdf::fn_name(f)) {
                         if (args.size() != static_cast<std::size_t>(mdf::fn_arity(f)))
@@ -436,7 +437,14 @@ struct Builder {
     S::SStm statement(const Scope& sc, const Statement& st) const {
         switch (st.kind) {
             case Statement::Kind::skip: return S::stm(A::skip());
-            case Statement::Kind::assign: return S::stm(A::assign(reg(sc, *st.target, st.line), expr(sc, st.value)));
+            case Statement::Kind::assign: {
+                A::Stm a = A::assign(reg(sc, *st.target, st.line), expr(sc, st.value));
+                // a verified private function's call: its certified cost, in its arguments
+                a.bound = st.bound;
+                for (const auto& x : st.bound_args) a.bound_args.push_back(expr(sc, x));
+                a.bound_reason = st.bound_reason;
+                return S::stm(a);
+            }
             case Statement::Kind::invoke: {
                 std::optional<nat> x;
                 if (st.target) x = reg(sc, *st.target, st.line);
@@ -1029,6 +1037,13 @@ PropertyResult checked(const Graph& g, const std::string& name, const Hml& f) {
 }
 
 /// Longest and shortest runs from the initial state to a final one (the LTS of one intent is acyclic).
+/// A step's cost: 1, plus the steps of the verified private functions it called ({cost +N})
+long step_weight(const std::string& label) {
+    long w = 1;
+    for (auto at = label.find("{cost +"); at != std::string::npos; at = label.find("{cost +", at + 1)) w += std::stol(label.substr(at + 7));
+    return w;
+}
+
 std::pair<std::size_t, std::size_t> run_lengths(const Graph& g) {
     const std::size_t n = g.succ.size();
     std::vector<long> lo(n, -1), hi(n, -1);
@@ -1043,8 +1058,9 @@ std::pair<std::size_t, std::size_t> run_lengths(const Graph& g) {
             long a = 1L << 60, b = 0;
             for (const auto& [l, d] : g.succ[q]) {
                 go(d);
-                a = std::min(a, lo[d] + 1);
-                b = std::max(b, hi[d] + 1);
+                const long w = step_weight(l);
+                a = std::min(a, lo[d] + w);
+                b = std::max(b, hi[d] + w);
             }
             lo[q] = a;
             hi[q] = b;
@@ -1136,6 +1152,18 @@ std::string Report::to_string() const {
         o << "  runs of the intents: " << states << " states, " << transitions << " transitions";
         if (aborted) o << ", " << aborted << " aborted";
         o << "\n";
+    }
+    if (!parametric.empty()) {
+        std::size_t n = 0, e = 0;
+        for (const auto& l : parametric) {
+            n += l.nodes;
+            e += l.edges.size();
+        }
+        o << "  parametric (registers, transactions): " << parametric.size() << " automata, " << n << " states, " << e
+          << " transitions in all (ParametricLts)\n";
+        if (compact_states)
+            o << "  runs of the intents on them (one transaction a step): " << compact_states << " states, " << compact_transitions
+              << " transitions\n";
     }
     if (concurrency.polyadic) {
         o << "  concurrency: polyadic, " << concurrency.steps << " steps of two constituents\n";
@@ -1382,6 +1410,7 @@ std::shared_ptr<const LtsExport> export_lts_impl(const G& g, const Graph& gr, co
             auto [w, rd] = effects(l);
             e.writes.assign(w.begin(), w.end());
             e.reads.assign(rd.begin(), rd.end());
+            e.weight = static_cast<std::size_t>(step_weight(l));
             index[q].push_back(out->edges.size());
             out->edges.push_back(std::move(e));
         }
@@ -1494,6 +1523,7 @@ template <class G>
 std::shared_ptr<const LtsExport> export_lts(const G& g, const Graph& gr, const amb::RegisterTable& regs, const Specification& spec) {
     return export_lts_impl(g, gr, regs, spec);
 }
+
 Report run_checked(const Specification& spec, const RunOptions& opt) {
     Report rep;
     rep.architecture = spec.name;
@@ -1745,6 +1775,15 @@ Report run_checked(const Specification& spec, const RunOptions& opt) {
                              " final configurations): an intent's data is outside a contract");
     rep.certified = tbox_ok && rep.aborted == 0 && rep.composed && rep.verified && rep.deadlock_free && rep.properties_hold && pathways_hold && g.complete;
     if (opt.export_lts) rep.lts = export_lts(g, gr, c.regs, spec);
+    // the functions and the clients as parametric automata (registers, transactions): from the code
+    rep.parametric = parametric_lts(spec, rep);
+    // the runs of the intents' data on them: what the IDE replays
+    {
+        auto cr = compact_runs(spec, rep, opt.max_states);
+        rep.compact_states = cr->stores.size();
+        rep.compact_transitions = cr->edges.size();
+        if (opt.export_lts) rep.compact = cr;
+    }
     if (!rep.certified) return rep;
 
     // ---------------------------------------------------------------- certification

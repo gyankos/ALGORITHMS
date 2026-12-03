@@ -423,9 +423,71 @@ const christineView = {
   },
 };
 
+// ------------------------------------------------------------ Parametric: functions and clients as automata (FRA)
+const parametricView = {
+  render(c) {
+    const box = document.getElementById("view-parametric");
+    box.innerHTML = "";
+    const ls = c.report && c.report.parametric ? c.report.parametric : [];
+    if (!ls.length) { box.innerHTML = '<div class="placeholder">Compile (▶): the deployed functions and clients appear here.</div>'; return; }
+    const total = ls.reduce((n, l) => n + l.nodes, 0), edges = ls.reduce((n, l) => n + l.edges.length, 0);
+    const head = document.createElement("div");
+    head.className = "par-head";
+    head.innerHTML = `<b>${ls.length}</b> automata, <b>${total}</b> states, <b>${edges}</b> transitions in all ` +
+      `<small>(registers with no value, as in fresh-register automata; a transition is a transaction: [guard] {updates} and at most one call; ` +
+      `a loop is a cycle; they compose by their calls -- the runs of the data, ${c.report.states} states, are one instantiation)</small>`;
+    box.appendChild(head);
+    for (const l of ls) {
+      const d = document.createElement("details");
+      d.className = "onto-section par-auto";
+      d.open = ls.length <= 8;
+      const params = l.registers.slice(0, l.parameters).join(", ");
+      d.innerHTML = `<summary>${ui.esc(l.name)}(${ui.esc(params)})${l.location ? " <small>at " + ui.esc(l.location) + "</small>" : ""} ` +
+        `<small>${l.nodes} states, ${l.edges.length} transitions; registers ${l.registers.map(ui.esc).join(", ")}</small></summary>`;
+      const graph = document.createElement("div");
+      graph.className = "par-graph";
+      graph.style.height = Math.min(320, 110 + 30 * l.nodes) + "px";
+      d.appendChild(graph);
+      const list = document.createElement("pre");
+      list.className = "par-list";
+      list.textContent = l.edges.map((e, i) => `t${i}  q${e.src}${e.src === l.initial ? "(start)" : ""} -> q${e.dst}${e.dst === l.final ? "(end)" : ""}: ${e.label}`).join("\n");
+      d.appendChild(list);
+      box.appendChild(d);
+      const draw = () => {
+        if (graph.dataset.drawn || !window.cytoscape) return;
+        graph.dataset.drawn = "1";
+        const els = [];
+        for (let q = 0; q < l.nodes; q++) els.push({ data: { id: "q" + q, label: "q" + q, kind: q === l.initial ? "start" : q === l.final ? "end" : "" } });
+        // (the transitions by name on the graph, in full in the list)
+        l.edges.forEach((e, i) => els.push({ data: { id: "e" + i, source: "q" + e.src, target: "q" + e.dst, label: "t" + i, full: e.label, call: e.action ? "1" : "" } }));
+        const cy = cytoscape({
+          container: graph, elements: els, userZoomingEnabled: false,
+          layout: { name: "dagre", rankDir: "LR", nodeSep: 40, rankSep: 70 },
+          style: [
+            { selector: "node", style: { label: "data(label)", "text-valign": "center", "background-color": "#e8eef7", "border-width": 1, "border-color": "#7a8ca8", width: 34, height: 34, "font-size": 11 } },
+            { selector: "node[kind = 'start']", style: { "border-width": 3 } },
+            { selector: "node[kind = 'end']", style: { "background-color": "#dff0df", "border-style": "double", "border-width": 4 } },
+            { selector: "edge", style: { label: "data(label)", "curve-style": "bezier", "target-arrow-shape": "triangle", "font-size": 11, "text-wrap": "wrap", "text-max-width": 260, "text-background-color": "#fff", "text-background-opacity": 0.85, width: 1.2, "line-color": "#999", "target-arrow-color": "#999" } },
+            { selector: "edge[call = '1']", style: { "line-color": "#2a6fdb", "target-arrow-color": "#2a6fdb", width: 2 } },
+          ],
+        });
+        // hovering a transition: its transaction
+        cy.on("mouseover", "edge", ev => ui.showTip(`<b>${ev.target.data("label")}</b> ${ui.esc(ev.target.data("full"))}`, ev.originalEvent.clientX, ev.originalEvent.clientY));
+        cy.on("mouseout", "edge", () => ui.hideTip());
+      };
+      // (drawn when visible: the tab shown and the automaton open)
+      const visible = () => box.classList.contains("active") && d.open;
+      if (visible()) requestAnimationFrame(draw);
+      d.addEventListener("toggle", () => { if (visible()) draw(); });
+      window.addEventListener("tab-shown", ev => { if (ev.detail === "parametric" && d.open) requestAnimationFrame(draw); });
+    }
+  },
+};
+
 ide.onCompiled(c => {
   specView.render(c);
   christineView.render(c);
+  parametricView.render(c);
   if (!c.compiled) return;
   alignView.render(c);
   ontoView.render(c);

@@ -37,6 +37,7 @@ This is only possible through the combined provision of:
 ## Build
 
 ```sh
+git submodule update --init --recursive   # cadical, eigen, nanobind, actor-framework (CAF)
 cmake -S . -B build
 cmake --build build
 cd build && ctest            # all tests (dataflow, HML, program graphs, Matita reference)
@@ -58,7 +59,9 @@ cd build && ctest            # all tests (dataflow, HML, program graphs, Matita 
 Requirements: a C++20 compiler (tested with GCC 13 and Clang 18) and CMake ≥ 3.20.
 The ontology layer uses Eigen 3 and zlib, and serd for OWL/RDF import if it is found; the
 TBox reasoner of the orchestration language uses the CaDiCaL SAT solver
-(`apt install libeigen3-dev zlib1g-dev libserd-dev libcadical-dev`). The IDE (below) also needs
+(`apt install libeigen3-dev zlib1g-dev libserd-dev libcadical-dev`). The C++ Actor Framework (CAF 1.2.0, submodule
+`submodules/actor-framework`) is the dependency of the projects "Generate CAF (C++)" writes: its
+sources are copied into each. The IDE (below) also needs
 Python ≥ 3.9 with its headers, Node.js with npm, and Java for PlantUML
 (`apt install python3-dev nodejs npm default-jre`; then `pip install -r tools/ide/requirements.txt`).
 
@@ -1224,9 +1227,12 @@ deployed architecture as a C++ project on the [C++ Actor Framework](https://www.
 into a folder chosen in a dialog: an empty or new folder, or one holding an earlier generated
 project (which is overwritten). Nothing else is ever overwritten. The project contains:
 
-* `CMakeLists.txt`. It uses an installed CAF (`find_package`, e.g. `-DCMAKE_PREFIX_PATH=…`) or
-  fetches CAF 1.2.0 from GitHub (FetchContent). A `Makefile` wraps it: `make`, `make run`,
-  `make check`.
+* `caf/`: the sources of CAF 1.2.0 (core, io), copied from formallogic's submodule
+  `submodules/actor-framework`. `CMakeLists.txt` builds them with the project
+  (`add_subdirectory`, static), so the project depends on nothing but a compiler and CMake;
+  `-DNAME_SYSTEM_CAF=ON` uses an installed CAF instead. A `Makefile` wraps it: `make`
+  (`JOBS=2` parallel compilations by default: CAF's take about 1 GB each), `make run`, `make
+  check`.
 * `cluster.ini`:
   * `[cluster] num_workers` sets the scheduler's threads.
   * `nodes = ["host:port", …]` lists the nodes. Empty means every location runs in this process
@@ -1248,6 +1254,7 @@ project (which is overwritten). Nothing else is ever overwritten. The project co
   * `alice` runs a client with its data. Clients are parametric: `alice(10, 3)` runs it on other
     arguments.
   * `list` shows the functions and clients; `check` runs every client against the simulation.
+  * `lts S.f` (or `lts alice`) shows a function or client as a parametric automaton (below).
   * Each call prints its result, the predicted cost (the certified CerCo bound) against the
     actual steps, the services involved, and the runtime errors (each listed once, with a
     count). A call outside its contract is flagged, since the bound does not hold there.
@@ -1257,7 +1264,59 @@ the two can be compared. In the examples they agree exactly, except where the bo
 (loops with early exits, Christine). The test `tests/test_caf.sh` (ctest `caf_projects`, labelled
 `slow`) covers every specification in `examples/specs`: it generates and builds the project,
 checks that each client answers as `orchestrate`'s simulation does, and that it stays within its
-bound. With `CAF_ROOT=prefix` it also builds and runs the actors.
+bound. The ctest `caf_actors` does the same through the actors, with CAF built once from the
+submodule (`CAF=submodule`; `CAF=subdir` builds each project's own `caf/`, `CAF_ROOT=prefix`
+uses an installed CAF).  A Christine call is a C++ function of the project, written from its
+private While function; it counts its blocks, so predicted and actual cost compare.
+
+### Parametric automata (registers, transactions)
+
+The clients are parametric functions, `alice(x1, x2)`, and every function is an automaton over
+registers with no value, as in fresh-register automata (`spec::ParametricLts`,
+`orchestrate --parametric`, the IDE's **Parametric** tab, `lts` in the CAF terminal):
+
+* the registers are the parameters, the locals, the records and the location's variables;
+* a transition is a transaction: a guard, the updates of a run of local steps, and at most one
+  communication (a call, with the function a probe was resolved to);
+* a branch is two transitions into one join, and a loop is a cycle: nothing is unrolled, and
+  no number is instantiated;
+* the automata compose by their calls, so no interleaving is expanded.
+
+```
+Till.checkout(items, each) at Front: 4 states, 4 transitions; registers items, each, i, got, total
+  q0(start) -> q1: {i := 0; total := 0}
+  q1 -> q2: [i < items] got := Warehouse.take(amount = each)
+  q2 -> q1: {total := (total + got); i := (i + 1)}
+  q1 -> q3(end): [¬i < items] {return total}
+client alice(x1, x2): 2 states, 1 transitions; registers x1, x2, result
+  q0(start) -> q1(end): result := Till.checkout(x1, x2)
+```
+
+Shop's four automata have 11 states in all; the runs of its two clients' data have 1636, and
+the global symbolic semantics (`amb::symbolic_lts`, registers as classes but every interleaving
+and every undecided test expanded) is larger still.
+
+**The runs, compact.** The clients' data run on these automata (`spec::compact_runs`,
+`Report::compact`):
+* A step is one transaction of one client's innermost function. A call pushes the callee, and a
+  return pops back into the caller.
+* As with the CAF actors, a location serves one client's chain of calls at a time.
+* A step weighs its cost in the certification's model: the transaction's assignments and tests,
+  the arguments and messengers of its call, and the blocks of the Christine functions it called.
+
+This is the LTS the IDE's **Runs** tab draws and replays by default. The cost so far is these
+weights, which equal the generated CAF code's actual steps. The button beside *Fit* switches to
+*every step*, the LTS where the properties and pathways are checked, with their highlights.
+`tests/test_christine_spec.cpp` (`compact`) checks on seven examples that every final state of
+the compact runs answers as the simulation does:
+
+| example | runs, every step | runs, compact |
+|---|---|---|
+| shop | 1636 states | 61 |
+| data_mesh | 18443 | 130 |
+| ecs_placed | 5436 | 120 |
+| ecs_shooter | 3320 | 142 |
+| stats (Christine) | 25 | 5 |
 
 ## Christine: a theorem prover in the orchestration language
 
@@ -1315,9 +1374,14 @@ The modules are checked by Christine first: one that does not check stops everyt
 error at its declaration in its file (in the IDE, a marker there).  Their functions and proven
 theorems are called from the While bodies of the services' functions -- `M.f(…)`, or `f(…)`
 when `f` is not a function of the language (`fact` is the language's: `Stats.fact` is
-Christine's) -- and only there; Christine calls only Christine.  Each call is compiled into the
-calling service (`spec/christine.hpp`): private code in private registers, not in the
-service's API, not aligned, not callable by clients.
+Christine's) -- and only there; Christine calls only Christine.  Each function is verified and
+compiled once, outside the LTS, into a private While function of the calling service
+(`spec/christine.hpp`): not in the service's API, not aligned, not callable by clients.  In the
+LTS a call is **one step**, `x := Stats.sum_upto(a)`, which runs the verified machine to its
+result (`mdf::Extern`: an external function of the While language, memoised).  The step's label
+carries the blocks the machine ran (`{cost +95}`), which the measured runs add, and the
+assignment carries the certified bound, which the CerCo certifier adds.  So the Christine
+machine never enters the state space: the stats example went from about 9 s to 0.17 s.
 
 * **Extraction.** The definition is lowered to a first-order functional program: types and
   proofs erased (parameters whose type is a sort or a proposition), non-recursive definitions
@@ -1332,20 +1396,35 @@ service's API, not aligned, not callable by clients.
   and its continuation on a stack (one number).  One step runs one block: the machine is a COtt
   small-step semantics (`spec::chr::BlockMachine`), and the While code is the same machine,
   `while (pc != 0) { if (pc <= m) … }`, one iteration per block.
-* **Cost: CerCo on Christine.** A total function has a bound in its arguments: at most
-  (size of the decreasing argument + 1) activations (its value for a Peano type, its bit length
-  -- at least its nodes -- otherwise), each running its blocks and its other calls; the sizes of
-  the other arguments and of the results are bounded along the recursion (an argument grows by
-  at most a constant per level; a result is a base case plus a constant per level).  When a
-  result or an argument also grows by α·log₂ of itself (a pair whose first component is the
-  recursive result: a tree's left part), the Master theorem's first case (Akra–Bazzi, the
-  parts disjoint) gives a linear bound: S ≤ A + B·log₂(S + 1) ⇒ S ≤ 2A + 4B·log₂(4B + 2) + 2
-  (checked on a grid by the tests).  The bound is attached to the generated loops
-  (`Statement::bound`, `amb::arch::Stm::bound`), and the CerCo certifier uses it where it finds
-  no counter.  Where no polynomial bound exists (`fact`: `fact k · k`; `full`: two calls on the
-  same part) but the contract bounds the arguments, the worst case is certified by running the
-  machine on every input of the contract.  The tests check that the COtt steps never exceed the
-  bound, and that the machine, the reference semantics and Christine's own evaluation agree.
+* **Cost: CerCo on Christine, Θ.** A total function has a bound in its arguments that is
+  **tight**: Θ of the worst case for the arguments' measures (`Certificate::tight`,
+  `amb::cost::theta`).  Each value has four measures: its value (for a structure: the largest
+  number it holds), its bit length, its **size** (the constructors along its recursive
+  positions: the activations of a structural recursion over it) and its **height** (the
+  longest such path: the levels).  A number has size and height 0.  Then, by the cases of the
+  Master theorem:
+  * *structural recursion, one call per activation* (lists, Peano numbers): size + 1
+    activations, each charged its largest cost.  For a polynomial cost, Σ_{i≤n} F(i) and n·F(n)
+    have the same order.
+  * *divide and conquer on disjoint parts* (trees, Akra–Bazzi): when an activation's cost is
+    linear in its calls' results, and these are affine in their parts' sizes, the sum over the
+    activations of a part's size is a sum over the levels of at most the size, so it is at most
+    (size + 1)·(height + 1).  That is size·log size for balanced trees and size² for a comb:
+    tight either way (`size (full n)`: Θ(2ⁿ·n)).
+  * *subtract and conquer, a ≥ 2 calls on the same part* (`full n`: `node (full k) n (full k)`):
+    T(n) = a·T(n-1) + f(n) is Θ(aⁿ) when f does not grow with n (the cost language has 2^x).
+    Results that add several calls grow by aⁿ; results that keep one (a height) grow linearly.
+
+  The other arguments grow additively along the recursion (x' ≤ max(x + g, k)), and results are a
+  base case plus a step per level.  The bit lengths alone (which only bound the values the
+  machine handles) keep the logarithmic terms of the pairing, with the Master theorem's first
+  case: S ≤ A + B·log₂(S + 1) ⇒ S ≤ 2A + 4B·log₂(4B + 2) + 2.  Where no polynomial or exponential
+  form exists (`fact`: `fact k · k`) but the contract bounds the arguments, the worst case is
+  certified by running the machine on every input of the contract (exact, so tight too).
+  `tests/test_christine_spec.cpp` (`theta`) checks, for eight functions, that the bound is marked
+  tight, has the expected order, is never below the blocks run, and that bound / blocks settles
+  at a constant (1.2 for `double`, 1.6 for `len_rev`, 2.4 for `sum_upto`, 1.6 for `full`, about 9
+  for `size (full n)` and `comb_size`, about 15 for `comb_sum`).
 
 `examples/specs/christine.orch` (`christine_injected/` with the module injected):
 
@@ -1353,18 +1432,19 @@ service's API, not aligned, not callable by clients.
 == Christine, compiled into the services (private functions)
   Calc: Coq.minus : (n : nat) -> (m : nat) -> nat
       called from Calc.compute
-      certified: at most 10·@0 + 12 blocks   O(@0)
+      certified: at most 10·@0 + 12 blocks   Θ(@0)
   Calc: Stats.fact : (n : nat) -> nat
       note: certified by running the machine (COtt) on each of the 6 inputs of the contract: at most 950 blocks
   Calc: Stats.plus_0_r : (n : nat) -> eq nat (plus n Zero) n   (a theorem: returns 1)
   Calc: Stats.sum_upto : (n : nat) -> nat
-      certified: at most … blocks   O(@0²·log @0)
+      certified: at most 6·@0 + (@0 + 3)·(max(0, 6·(max(0, @0) + 1)) + 7) + 9 blocks   Θ(@0²)
   …
   user (Calc.compute) answers: 14
 ```
 
-The bounds are sound, and loose: an iteration of the machine is charged its costliest block.
-In the IDE, the **Christine** tab shows, per service, the private While function of each
+A bound is tight for the measures of its arguments, and it can lose that tightness only by
+composition: a consumer is charged the worst case for the sizes it is given, whatever shape the
+producer gives them.  In the IDE, the **Christine** tab shows, per service, the private While function of each
 Christine function it calls, its type, the extracted program, its certified bound and its
 notes; `.christine` files are edited with Christine's highlighting.
 

@@ -21,6 +21,7 @@
 #include <vector>
 
 #include "ambient/cost.hpp"
+#include "mdf/syntax.hpp"
 #include "mdf/interval.hpp"
 #include "mdf/numeric.hpp"
 #include "onto/schema.hpp"
@@ -111,6 +112,8 @@ struct Expr {
     char op = 0;                  ///< binary: + - * /
     std::vector<Expr> kids;       ///< neg (1), binary (2), apply (the arguments)
     int line = 0;
+    /// apply: a verified private function (Christine, compiled), applied in one step (target.name: its name)
+    std::shared_ptr<const mdf::Extern> ext;
 };
 
 std::string to_string(const Expr& e);
@@ -436,6 +439,9 @@ struct LtsExport {
         std::string kind;                ///< call, ret, link (a messenger moving), user, step, polyadic
         std::string owner;               ///< the function performing it ("S.f"), the user, or the link ("A.f->B.g")
         std::vector<std::string> reads, writes;  ///< registers
+        std::string user;                ///< the client the step is for ("" if not known)
+        std::size_t weight = 1;          ///< its cost in steps (a transaction: several)
+        std::string caller;              ///< a call: the function (or the client) calling ("" if in the label)
     };
     std::size_t initial = 0;
     std::vector<std::string> registers;              ///< names
@@ -524,6 +530,38 @@ struct PrivateFunction {
     bool theorem = false;   ///< a proven proposition: returns 1
     std::vector<std::string> called_from;  ///< "S.f"
     std::vector<std::string> notes;
+    /// the While code as a declaration (parameters a0, a1, …; `locals` its registers), each loop
+    /// iteration one block of the machine: what the generated code (spec/caf.hpp) runs
+    std::shared_ptr<const FunctionDecl> decl;
+    std::vector<std::string> locals;
+    amb::cost::Cost blocks;  ///< the certified bound, in @0, @1, …
+};
+
+/// A function (or a client) as a parametric automaton, FRA-style: its parameters and locals are
+/// registers with no value; a transition is a transaction -- a guard on the registers, the updates of
+/// a run of local steps, at most one communication (a call to another service) -- and a loop is a
+/// cycle.  No numeric instantiation, no unrolling, no interleaving with the other automata: they
+/// compose by their calls.
+struct ParametricLts {
+    std::string name;                       ///< "S.f", or "client alice"
+    std::string location;
+    std::vector<std::string> registers;     ///< parameters first
+    std::size_t parameters = 0;
+    std::size_t nodes = 0, initial = 0, final = 0;
+    struct Edge {
+        std::size_t src = 0, dst = 0;
+        std::vector<std::string> guard;     ///< conditions, all to hold
+        std::vector<std::string> updates;   ///< in order ("x := e", "return e")
+        std::string action;                 ///< a communication ("x := T.g(a, b)"), or ""
+        std::string label() const;
+        // the same, to run it (the compact runs)
+        std::vector<Cond> guards;
+        std::vector<Statement> stmts;       ///< assignments, the return
+        std::optional<Statement> call;      ///< the invocation (a probe: resolved when run)
+        std::size_t steps = 0;              ///< its cost (the certification's model), calls and Christine apart
+    };
+    std::vector<Edge> edges;
+    std::string to_string() const;
 };
 
 struct Report {
@@ -540,6 +578,12 @@ struct Report {
     std::shared_ptr<const gen::Synthesis> synthesis;
     /// the LTS of the intents (RunOptions::export_lts)
     std::shared_ptr<const LtsExport> lts;
+    /// Every function and every client as a parametric automaton (spec/parametric.hpp)
+    std::vector<ParametricLts> parametric;
+    /// The runs of the intents' data on those automata (the IDE's Runs, by default): a step is a
+    /// transaction of one client's innermost function, a location serves one client at a time
+    std::shared_ptr<const LtsExport> compact;
+    std::size_t compact_states = 0, compact_transitions = 0;
     /// the activities placed in the services, when the rules name none (see spec/place.hpp)
     std::shared_ptr<const place::Placement> placement;
     std::vector<GeneratedModel> generated;
@@ -566,5 +610,9 @@ struct Report {
 
 /// Build, verify, prune, run and (if correct) certify.
 Report run(const Specification& s, const RunOptions& opt = {});
+/// Every function and every client of a deployed specification as a parametric automaton
+std::vector<ParametricLts> parametric_lts(const Specification& s, const Report& rep);
+/// The runs of the intents (with their data) on the parametric automata, at most max_states states
+std::shared_ptr<LtsExport> compact_runs(const Specification& s, const Report& rep, std::size_t max_states);
 
 }  // namespace spec

@@ -48,9 +48,9 @@ Expr::Expr(Val v)
 Expr::Expr(Num n) : hash_(hash_mix(4, n.value.hash())) { node_ = std::make_shared<const Node>(std::move(n)); }
 Expr::Expr(Const c) : node_(std::make_shared<const Node>(c)), hash_(hash_mix(5, h_enum(c.c))) {}
 Expr::Expr(App a) {
-    if (static_cast<int>(a.args.size()) != fn_arity(a.fn))
-        throw std::invalid_argument(std::string("wrong number of arguments for ") + fn_name(a.fn));
-    std::size_t h = hash_mix(6, h_enum(a.fn));
+    if (a.ext ? a.args.size() != a.ext->arity : static_cast<int>(a.args.size()) != fn_arity(a.fn))
+        throw std::invalid_argument("wrong number of arguments for " + (a.ext ? a.ext->name : std::string(fn_name(a.fn))));
+    std::size_t h = a.ext ? hash_mix(7, std::hash<std::string>{}(a.ext->name)) : hash_mix(6, h_enum(a.fn));
     for (const Expr& x : a.args) h = hash_mix(h, x.hash());
     hash_ = h;
     node_ = std::make_shared<const Node>(std::move(a));
@@ -78,7 +78,11 @@ std::strong_ordering operator<=>(const Expr& a, const Expr& b) {
         if (auto p = std::get_if<Expr::Const>(&x)) return cmp(p->c, std::get<Expr::Const>(y).c);
         if (auto p = std::get_if<Expr::App>(&x)) {
             const auto& q = std::get<Expr::App>(y);
-            if (auto c = cmp(p->fn, q.fn); c != 0) return c;
+            if (p->ext || q.ext) {
+                if (!p->ext) return std::strong_ordering::less;
+                if (!q.ext) return std::strong_ordering::greater;
+                if (auto c = p->ext->name <=> q.ext->name; c != 0) return c;
+            } else if (auto c = cmp(p->fn, q.fn); c != 0) return c;
             for (std::size_t k = 0; k < p->args.size() && k < q.args.size(); ++k)
                 if (auto c = p->args[k] <=> q.args[k]; c != 0) return c;
             return p->args.size() <=> q.args.size();
@@ -247,7 +251,8 @@ bool expr_e(const Expr& x, const Expr& y) {
     }
     if (auto p = std::get_if<Expr::App>(&a)) {
         auto q = std::get_if<Expr::App>(&b);
-        if (!q || p->fn != q->fn || p->args.size() != q->args.size()) return false;
+        if (!q || !p->ext != !q->ext || p->args.size() != q->args.size()) return false;
+        if (p->ext ? p->ext->name != q->ext->name : p->fn != q->fn) return false;
         for (std::size_t k = 0; k < p->args.size(); ++k)
             if (!expr_e(p->args[k], q->args[k])) return false;
         return true;

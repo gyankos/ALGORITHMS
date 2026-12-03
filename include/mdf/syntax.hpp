@@ -18,6 +18,7 @@
 #include <cstddef>
 #include <functional>
 #include <memory>
+#include <string>
 #include <variant>
 
 #include "mdf/list_ops.hpp"
@@ -135,9 +136,22 @@ struct Expr::Val {
     Expr rhs;
 };
 
+/// An external function, not of the language: a verified private function (a Christine function
+/// compiled into a service), applied in one step to its arguments.  Its cost is not the step's: it is
+/// certified apart (the statement carries it).
+struct Extern {
+    std::string name;
+    std::size_t arity = 0;
+    std::function<Safe(const std::vector<Number>&)> apply;
+    bool natural = true;  ///< its results are naturals (abstractly, [0, +inf))
+    /// the cost of a call on these arguments (the steps of its own machine), added to the step's
+    std::function<std::size_t(const std::vector<Number>&)> cost;
+};
+
 struct Expr::App {
     Fn fn;
     std::vector<Expr> args;
+    std::shared_ptr<const Extern> ext;  ///< set: the external function applied (fn is ignored)
 };
 
 inline const Expr::Node& Expr::node() const noexcept { return *node_; }
@@ -319,6 +333,7 @@ inline Expr Real(double d) { return Num(Number::real(d)); }
 inline Expr Pi() { return Expr(Expr::Const{Constant::pi}); }
 inline Expr E() { return Expr(Expr::Const{Constant::e}); }
 inline Expr call(Fn f, std::vector<Expr> args) { return Expr(Expr::App{f, std::move(args)}); }
+inline Expr call(std::shared_ptr<const Extern> f, std::vector<Expr> args) { return Expr(Expr::App{Fn::add, std::move(args), std::move(f)}); }
 inline Expr call(Fn f, Expr x) { return call(f, std::vector<Expr>{std::move(x)}); }
 inline Expr call(Fn f, Expr x, Expr y) { return call(f, std::vector<Expr>{std::move(x), std::move(y)}); }
 

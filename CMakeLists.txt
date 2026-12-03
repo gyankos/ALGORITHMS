@@ -120,7 +120,7 @@ if(NOT MSVC)
   target_compile_options(services_lib PRIVATE -Wall -Wextra -Wpedantic)
 endif()
 # The orchestration language (grammar/Orchestration.g4): parser, driver, CLI.
-add_library(spec_lib src/spec/parser.cpp src/spec/driver.cpp src/spec/declare.cpp src/spec/tbox.cpp src/spec/polyhedra.cpp src/spec/generate.cpp src/spec/place.cpp src/spec/ide.cpp src/spec/christine.cpp src/spec/caf.cpp)
+add_library(spec_lib src/spec/parser.cpp src/spec/driver.cpp src/spec/declare.cpp src/spec/tbox.cpp src/spec/polyhedra.cpp src/spec/generate.cpp src/spec/place.cpp src/spec/ide.cpp src/spec/christine.cpp src/spec/caf.cpp src/spec/parametric.cpp)
 # Gather all .cpp and .c files in the 'src' directory
 file(GLOB CADICAL_SOURCES CONFIGURE_DEPENDS
     "${CMAKE_CURRENT_SOURCE_DIR}/submodules/cadical/src/*.cpp"
@@ -237,6 +237,12 @@ if(MDF_BUILD_TESTS)
   add_test(NAME caf_projects COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_caf.sh $<TARGET_FILE:orchestrate>
            ${CMAKE_CURRENT_SOURCE_DIR}/examples/specs ${CMAKE_CURRENT_BINARY_DIR}/caf_projects)
   set_tests_properties(caf_projects PROPERTIES TIMEOUT 7200 LABELS slow)
+  # the same through the actors, CAF built once from its submodule (submodules/actor-framework)
+  if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/submodules/actor-framework/CMakeLists.txt)
+    add_test(NAME caf_actors COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_caf.sh $<TARGET_FILE:orchestrate>
+             ${CMAKE_CURRENT_SOURCE_DIR}/examples/specs ${CMAKE_CURRENT_BINARY_DIR}/caf_actors)
+    set_tests_properties(caf_actors PROPERTIES TIMEOUT 7200 LABELS slow ENVIRONMENT CAF=submodule)
+  endif()
   add_executable(spec_tests tests/test_spec.cpp)
   target_link_libraries(spec_tests PRIVATE spec_lib)
   target_compile_definitions(spec_tests PRIVATE SPEC_DIR="${CMAKE_CURRENT_SOURCE_DIR}/examples/specs")

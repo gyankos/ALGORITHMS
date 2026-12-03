@@ -12,6 +12,11 @@ const runsView = {
   replay: null,
 
   // ------------------------------------------------------------ the hierarchy
+  /// a call's [caller, callee]: given (the compact runs: e[10]), or read from the fine LTS's label
+  linkOf(e) {
+    if (e[10]) return [null, e[10], e[5]];
+    return /@link:([^\s⌋]+)->([^\s⌋{]+)/.exec(e[2]);
+  },
   groupOf(owner, kind) {
     const L = this.L;
     if (kind === "user") return { user: owner };
@@ -94,7 +99,7 @@ const runsView = {
   pretty(e) {
     const [, , label, , kind, owner] = e;
     let t = label.replace(/^[^:]*: /, "").replace(/^τ\s*/, "");
-    const link = /@link:([^\s⌋]+)->([^\s⌋{]+)/.exec(label);
+    const link = this.linkOf(e);
     if (kind === "call") t = "call " + owner + (link ? "  ← " + link[1] : "") + t.replace(/^⟨[^⟩]*⟩\s*(@link:\S+)?/, "");
     if (kind === "ret") t = "return " + owner + t.replace(/^⟨[^⟩]*⟩/, "");
     t = t.replace(/⟨(un)?lock:([^⟩]*)⟩/, (m, un, v) => (un ? "unlock " : "lock ") + v.replace(/(un)?lock:/g, ""));
@@ -225,7 +230,7 @@ const runsView = {
     };
     const callers = new Map();  // callee -> its callers (for the returns)
     for (const e of L.edges) if (e[4] === "call") {
-      const m = /@link:([^\s⌋]+)->([^\s⌋{]+)/.exec(e[2]);
+      const m = this.linkOf(e);
       if (m) { if (!callers.has(m[2])) callers.set(m[2], new Set()); callers.get(m[2]).add(m[1]); }
     }
     const addMeta = (i, from, to, act) => {
@@ -239,7 +244,7 @@ const runsView = {
       const act = this.activity(e);
       if (this.stepNode.has(i)) this.edgeRep[i] = this.stepNode.get(i);
       if (e[4] === "call") {
-        const m = /@link:([^\s⌋]+)->([^\s⌋{]+)/.exec(e[2]);
+        const m = this.linkOf(e);
         const from = m && node(m[1]), to = this.stepNode.get(i) || node(e[5]);
         if (from && to && from !== to) addMeta(i, from, to, act);
         if (this.stepNode.has(i)) this.edgeRep[i] = this.stepNode.get(i);
@@ -280,7 +285,7 @@ const runsView = {
     return "";
   },
   linkKey(e) {
-    const m = /@link:([^\s⌋]+)->([^\s⌋{]+)/.exec(e[2]);
+    const m = this.linkOf(e);
     return m ? m[1] + "->" + m[2] : e[5];
   },
   linkClass(e) { return this.probeCost.has(this.linkKey(e)) ? " linked" : ""; },
@@ -456,11 +461,12 @@ const runsView = {
   },
   /// the user a step belongs to, by the calls each user has open
   userOf(e, frames) {
+    if (e[8]) return e[8];  // (the compact runs: each step names its client)
     const [, , label, , kind, owner] = e;
     const r = this.replay;
     if (kind === "user") return owner;
     const byOrder = [...r.users].sort((a, b) => a.order - b.order).map(u => u.name);
-    const link = /@link:([^\s⌋]+)->([^\s⌋{]+)/.exec(label);
+    const link = this.linkOf(e);
     let caller = link ? link[1] : null;
     if (kind === "link" && owner.includes("->")) caller = owner.split("->")[0];
     if (caller && r.users.some(u => u.name === caller)) return caller;
@@ -506,7 +512,7 @@ const runsView = {
     r.history.push({ state: r.state, frames: JSON.parse(JSON.stringify(r.frames)), steps: { ...r.steps }, started: { ...r.started }, edge: pick.i });
     const e = pick.e;
     if (pick.user) {
-      r.steps[pick.user] = (r.steps[pick.user] || 0) + 1;
+      r.steps[pick.user] = (r.steps[pick.user] || 0) + (e[9] != null ? e[9] : 1);  // (a transaction: its steps)
       if (e[4] !== "link") r.started[pick.user] = true;
       const st = r.frames[pick.user];
       if (e[4] === "call") st.push(e[5]);
@@ -605,7 +611,13 @@ const runsView = {
   },
   pause() { if (this.replay && this.replay.playing) { clearTimeout(this.replay.playing); this.replay.playing = null; } },
 
-  render(c) {
+  /// compact: the runs on the parametric automata, one transaction a step (by default); fine: every step
+  mode: "compact",
+  render(c0) {
+    this.full = c0;
+    const c = this.mode === "fine" && c0.lts_fine ? Object.assign({}, c0, { lts: c0.lts_fine }) : c0;
+    const b = document.getElementById("runs-mode");
+    if (b) b.textContent = this.mode === "fine" ? "every step" : "compact";
     if (!c.lts) {
       document.getElementById("runs-conditions").innerHTML = '<div class="placeholder">No runs: the composition was refused (see the report).</div>';
       return;
@@ -632,6 +644,12 @@ document.getElementById("runs-expand").onclick = () => {
   runsView.draw();
 };
 document.getElementById("runs-collapse").onclick = () => { runsView.expanded = new Set(); runsView.draw(); };
+document.getElementById("runs-mode").onclick = () => {
+  if (!runsView.full) return;
+  runsView.mode = runsView.mode === "fine" ? "compact" : "fine";
+  runsView.stale = true;
+  runsView.render(runsView.full);
+};
 document.getElementById("runs-fit").onclick = () => runsView.cy && runsView.cy.fit(undefined, 30);
 document.getElementById("rp-step").onclick = () => runsView.replay && runsView.step();
 document.getElementById("rp-back").onclick = () => runsView.replay && runsView.back();

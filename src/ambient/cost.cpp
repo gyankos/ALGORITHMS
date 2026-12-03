@@ -3,6 +3,7 @@
 #include "ambient/cost.hpp"
 
 #include <algorithm>
+#include <functional>
 #include <cmath>
 #include <limits>
 #include <optional>
@@ -116,6 +117,7 @@ bool nonneg(const Cost& c) {
         case Node::Kind::num: return c->value >= 0;
         case Node::Kind::pos:
         case Node::Kind::log2:
+        case Node::Kind::exp2:
         case Node::Kind::inf: return true;
         case Node::Kind::add:
         case Node::Kind::mul: return nonneg(c->kids[0]) && nonneg(c->kids[1]);
@@ -200,6 +202,13 @@ Cost pos(Cost a) {
     return make(Node::Kind::pos, {std::move(a)});
 }
 
+Cost exp2(Cost a) {
+    if (a->kind == Node::Kind::inf) return infinite();
+    if (a->kind == Node::Kind::pos) return exp2(a->kids[0]);
+    if (is_num(a)) return num(std::pow(2.0, std::max(0.0, a->value)));
+    return make(Node::Kind::exp2, {std::move(a)});
+}
+
 Cost log2(Cost a) {
     if (a->kind == Node::Kind::inf) return infinite();
     if (a->kind == Node::Kind::pos) return log2(a->kids[0]);  // (the bit length of a negative number is 0)
@@ -236,6 +245,7 @@ Cost subst(const Cost& c, const std::map<std::string, Cost>& by) {
         case Node::Kind::floor_div: return floor_div(subst(c->kids[0], by), c->value);
         case Node::Kind::pos: return pos(subst(c->kids[0], by));
         case Node::Kind::log2: return log2(subst(c->kids[0], by));
+        case Node::Kind::exp2: return exp2(subst(c->kids[0], by));
     }
     return c;
 }
@@ -280,6 +290,7 @@ std::string show(const Cost& c) {
         case Node::Kind::floor_div: return "⌊(" + show(c->kids[0]) + ")/" + num_text(c->value) + "⌋";
         case Node::Kind::pos: return "max(0, " + show(c->kids[0]) + ")";
         case Node::Kind::log2: return "log₂(" + show(c->kids[0]) + ")";
+        case Node::Kind::exp2: return "2^(" + show(c->kids[0]) + ")";
     }
     return "?";
 }
@@ -300,6 +311,7 @@ double eval(const Cost& c, const std::map<std::string, double>& env) {
         case Node::Kind::floor_div: return std::floor(eval(c->kids[0], env) / c->value);
         case Node::Kind::pos: return std::max(0.0, eval(c->kids[0], env));
         case Node::Kind::log2: return bitlen(eval(c->kids[0], env));
+        case Node::Kind::exp2: return std::pow(2.0, std::max(0.0, eval(c->kids[0], env)));
     }
     return 0;
 }
@@ -346,6 +358,10 @@ Range bound(const Cost& c, const std::map<std::string, Range>& ranges) {
             const Range a = bound(c->kids[0], ranges);
             return {bitlen(a.lo), bitlen(a.hi)};
         }
+        case Node::Kind::exp2: {
+            const Range a = bound(c->kids[0], ranges);
+            return {std::pow(2.0, std::max(0.0, a.lo)), std::pow(2.0, std::max(0.0, a.hi))};
+        }
     }
     return {-INF, INF};
 }
@@ -362,6 +378,7 @@ std::pair<int, int> degree(const Cost& c) {
             const auto d = degree(c->kids[0]);
             return {0, d.first > 0 || d.second > 0 ? 1 : 0};
         }
+        case Node::Kind::exp2: return {0, 0};  // (the exponential factors apart: exponent())
         case Node::Kind::mul: {
             const auto a = degree(c->kids[0]), b = degree(c->kids[1]);
             return {a.first + b.first, a.second + b.second};
@@ -374,11 +391,129 @@ std::pair<int, int> degree(const Cost& c) {
     }
 }
 
+/// The largest exponential factor 2^(k·x + …): k, the coefficient of its exponent's linear part
+/// (0 without one); its base is 2^k
+double exponent(const Cost& c) {
+    switch (c->kind) {
+        case Node::Kind::exp2: {
+            // k·x + …: the coefficient of the variables (a constant times a sum of variables)
+            std::function<double(const Cost&)> lin = [&](const Cost& e) -> double {
+                switch (e->kind) {
+                    case Node::Kind::var: return 1;
+                    case Node::Kind::num: return 0;
+                    case Node::Kind::add:
+                    case Node::Kind::max: return std::max(lin(e->kids[0]), lin(e->kids[1]));
+                    case Node::Kind::pos: return lin(e->kids[0]);
+                    case Node::Kind::mul:
+                        if (is_num(e->kids[0])) return e->kids[0]->value * lin(e->kids[1]);
+                        return 1;
+                    default: return 1;
+                }
+            };
+            return lin(c->kids[0]);
+        }
+        case Node::Kind::mul: return exponent(c->kids[0]) + exponent(c->kids[1]);
+        default: {
+            double k = 0;
+            for (const Cost& x : c->kids) k = std::max(k, exponent(x));
+            return k;
+        }
+    }
+}
+
 }  // namespace
+
+namespace {
+/// The monomials of c, coefficients dropped: each a map variable ↦ power ("log x" for log₂ factors)
+using Monomial = std::map<std::string, int>;
+std::set<Monomial> monomials(const Cost& c) {
+    switch (c->kind) {
+        case Node::Kind::num: return {Monomial{}};
+        case Node::Kind::var: return {Monomial{{c->name, 1}}};
+        case Node::Kind::add:
+        case Node::Kind::max: {
+            auto a = monomials(c->kids[0]);
+            auto b = monomials(c->kids[1]);
+            a.insert(b.begin(), b.end());
+            return a;
+        }
+        case Node::Kind::sub:
+        case Node::Kind::pos:
+        case Node::Kind::ceil_div:
+        case Node::Kind::floor_div: return monomials(c->kids[0]);
+        case Node::Kind::mul: {
+            std::set<Monomial> out;
+            for (const auto& x : monomials(c->kids[0]))
+                for (const auto& y : monomials(c->kids[1])) {
+                    Monomial m = x;
+                    for (const auto& [v, k] : y) m[v] += k;
+                    out.insert(m);
+                }
+            return out;
+        }
+        case Node::Kind::log2: {
+            std::set<Monomial> out;
+            for (const auto& v : vars(c->kids[0])) out.insert(Monomial{{"log " + v, 1}});
+            if (out.empty()) out.insert(Monomial{});
+            return out;
+        }
+        default: return {Monomial{}};
+    }
+}
+}  // namespace
+
+std::string theta(const Cost& c) {
+    if (!finite(c)) return "unbounded";
+    if (exponent(c) > 0) {
+        const std::string o = big_o(c);
+        return o.rfind("O(", 0) == 0 ? "Θ(" + o.substr(2) : o;
+    }
+    // the dominant monomials: those no other one is at least as large as in every factor
+    const auto all = monomials(c);
+    std::vector<Monomial> top;
+    for (const auto& m : all) {
+        bool dominated = false;
+        for (const auto& o : all) {
+            if (o == m) continue;
+            bool ge = true;
+            for (const auto& [v, k] : m) ge = ge && o.count(v) && o.at(v) >= k;
+            dominated = dominated || ge;
+        }
+        if (!dominated) top.push_back(m);
+    }
+    static const char* sup[] = {"", "", "²", "³", "⁴", "⁵", "⁶", "⁷", "⁸", "⁹"};
+    std::string out;
+    for (const auto& m : top) {
+        std::string t;
+        for (const auto& [v, k] : m) {
+            if (v.rfind("log ", 0) == 0) continue;
+            t += (t.empty() ? "" : "·") + v + (k == 1 ? "" : k < 10 ? sup[k] : "^" + std::to_string(k));
+        }
+        for (const auto& [v, k] : m) {
+            if (v.rfind("log ", 0) != 0) continue;
+            t += (t.empty() ? "" : "·") + v + (k == 1 ? "" : k < 10 ? sup[k] : "^" + std::to_string(k));
+        }
+        out += (out.empty() ? "" : " + ") + (t.empty() ? std::string("1") : t);
+    }
+    return "Θ(" + (out.empty() ? std::string("1") : out) + ")";
+}
 
 std::string big_o(const Cost& c) {
     if (!finite(c)) return "unbounded";
     const auto [d, l] = degree(c);
+    const double k = exponent(c);
+    if (k > 0) {
+        const auto vs = vars(c);
+        std::string base;
+        for (const auto& v : vs) base += (base.empty() ? "" : "+") + v;
+        if (vs.size() > 1) base = "(" + base + ")";
+        std::ostringstream b;
+        b << std::pow(2.0, k);
+        std::string out = b.str() + "^" + base;
+        static const char* sup[] = {"", "", "²", "³", "⁴", "⁵", "⁶", "⁷", "⁸", "⁹"};
+        if (d > 0) out += "·" + (d == 1 ? base : base + (d < 10 ? sup[d] : "^" + std::to_string(d)));
+        return "O(" + out + ")";
+    }
     if (d == 0 && l == 0) return "O(1)";
     const auto vs = vars(c);
     std::string base;

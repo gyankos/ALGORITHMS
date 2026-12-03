@@ -67,6 +67,22 @@ Safe eval_expr(const Expr& e, Ctx& c) {
     if (auto p = std::get_if<Expr::App>(&n)) {
         std::vector<Safe> args;
         for (const Expr& a : p->args) args.push_back(eval_expr(a, c));
+        if (p->ext) {
+            // an external function (a verified private function): one step
+            std::vector<Number> values;
+            std::string reason;
+            for (const Safe& a : args) {
+                values.push_back(a.value);
+                if (!a.admissible && reason.empty()) reason = a.reason;
+            }
+            Safe r = p->ext->apply(values);
+            if (!r.admissible) {
+                note(c, to_source(e) + ": " + r.reason);
+                return r;
+            }
+            if (!reason.empty()) return Safe{r.value, 0, reason};
+            return r;
+        }
         return apply_and_note(e, p->fn, args, c);
     }
     const auto& v = std::get<Expr::Val>(n);

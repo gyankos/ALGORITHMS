@@ -37,6 +37,6 @@ namespace spec::caf {
 std::map<std::string, std::string> generate(const Report& report);
 
 /// generate, then write the files under `dir` (created); returns the paths written.
-std::vector<std::string> write(const Report& report, const std::string& dir);
+std::vector<std::string> write(const Report& report, const std::string& dir, bool with_caf = true);
 
 }  // namespace spec::caf

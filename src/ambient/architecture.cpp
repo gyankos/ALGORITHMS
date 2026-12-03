@@ -964,13 +964,28 @@ struct Compiler {
             case Stm::Kind::skip: return cost::num(0);
             case Stm::Kind::assign: {
                 const bool checked = bound_of(c, s.var) && monitored(c, "bound:" + std::to_string(s.var));
+                // a verified private function called (one step): its certified cost, in its arguments
+                cost::Cost extra = cost::num(0);
+                if (s.bound) {
+                    std::map<std::string, cost::Cost> by;
+                    bool known = true;
+                    for (std::size_t i = 0; i < s.bound_args.size() && known; ++i) {
+                        if (auto v = sym(s.bound_args[i], st)) by["@" + std::to_string(i)] = *v;
+                        else known = false;
+                    }
+                    if (known) extra = cost::subst(*s.bound, by);
+                    else {
+                        cost_notes[where(c)].push_back("the arguments of " + amb::show(*s.value, out.regs.naming()) + " are not known symbolically");
+                        extra = cost::infinite();
+                    }
+                }
                 if (auto v = sym(*s.value, st)) {
                     st.known[s.var] = *v;
                     st.clobbered.erase(s.var);
                 } else {
                     clobber(st, s.var);
                 }
-                return cost::num(checked ? 2 : 1);
+                return cost::add(cost::num(checked ? 2 : 1), extra);
             }
             case Stm::Kind::seq: {
                 cost::Cost total = cost::num(0);

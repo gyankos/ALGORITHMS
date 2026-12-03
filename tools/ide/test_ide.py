@@ -86,14 +86,24 @@ async def main(shots):
                 await shot(tab)
             assert await pg.locator(".block.generated[data-name='Collision']").count() == 1
             assert await pg.locator("#comp-svg svg").count() == 1
-            # replay: 40 steps, the player first
+            # replay on the compact runs (one transaction a step): to the end, the player first; the
+            # steps counted are the transactions' costs -- the certification's model, as the CAF code's
             await pg.evaluate("ide.showTab('runs')")
-            for _ in range(40):
+            assert await pg.inner_text("#runs-mode") == "compact"
+            for _ in range(60):
                 await pg.click("#rp-step")
             await pg.wait_for_timeout(1000)
+            taken = await pg.evaluate("runsView.replay.history.length")
+            assert 0 < taken <= 60 and "the run is over" in await pg.inner_text("#replay-next"), taken
             steps = await pg.evaluate("runsView.replay.steps")
-            assert steps["player"] > 0 and sum(steps.values()) == 40, steps
+            assert steps == {"player": 102, "enemy": 35}, steps
             await shot("replay")
+            # every step: the LTS where the properties are checked
+            await pg.click("#runs-mode")
+            await pg.wait_for_timeout(1500)
+            assert await pg.inner_text("#runs-mode") == "every step"
+            assert await pg.evaluate("runsView.L.stores.length") > 1000
+            await pg.click("#runs-mode")
             # a fully declarative specification: the ontology its TBox describes
             await pg.goto(f"http://127.0.0.1:{PORT}/?file=ecs_declarative.orch&compile=1")
             await pg.wait_for_function("typeof ide !== 'undefined' && ide.compiled", timeout=600000)
@@ -130,6 +140,15 @@ async def main(shots):
             assert "not empty" in await pg.inner_text("#caf-result")
             await pg.keyboard.press("Escape")
             shutil.rmtree(out)
+            # the parametric automata of shop: one per function and client, drawn
+            await pg.evaluate("ide.compiled = null; ide.compileNow()")
+            await pg.wait_for_function("ide.compiled && ide.compiled.report", timeout=600000)
+            await pg.evaluate("ide.showTab('parametric')")
+            await pg.wait_for_timeout(1500)
+            assert await pg.locator("#view-parametric .par-auto").count() == 4
+            assert "Warehouse.take" in await pg.inner_text("#view-parametric")
+            assert await pg.locator("#view-parametric .par-graph canvas").count() > 0
+            await shot("parametric")
             # Christine: a module injected, compiled into the service; its tab; a module that does not check
             await pg.goto(f"http://127.0.0.1:{PORT}/?file=christine_injected/stats.orch&compile=1")
             await pg.wait_for_function("typeof ide !== 'undefined' && ide.compiled", timeout=600000)

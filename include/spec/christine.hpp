@@ -191,6 +191,9 @@ struct Certificate {
     amb::cost::Cost bits;     ///< bound on the bit length of every value the machine handles
     amb::cost::Cost result;   ///< bound on the result (its value; for a non-Peano result: its contents)
     std::vector<std::string> notes;
+    /// the bound is Θ of the worst case (for the arguments' sizes), not only an upper bound: the
+    /// Master theorem's cases, polynomial or subtract-and-conquer
+    bool tight = false;
 };
 Certificate certify(const Program& p, const Machine& m);
 /// When the bound is not polynomial (fact), but the arguments range over a finite box (the
@@ -208,6 +211,7 @@ struct Compiled {
     std::vector<Statement> code;
     std::vector<std::string> locals;
     std::string text;  ///< the private function, in the language's syntax (for the IDE)
+    std::shared_ptr<const FunctionDecl> decl;  ///< the same, as a declaration
 };
 Compiled to_while(const Program& p, const Machine& m, const Certificate& cert, const std::string& prefix,
                   const std::vector<Expr>& args, const Target& result);

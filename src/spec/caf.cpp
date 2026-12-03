@@ -290,7 +290,15 @@ struct Gen {
         const FunctionDecl* fn;
     };
 
+    /// set while writing a private function (Christine, compiled): its registers are C++ locals, and
+    /// only its blocks count (one per iteration of its dispatch loop: the machine's steps)
+    bool private_ = false;
+    mutable int loop_depth_ = 0;
+
+    std::string private_name(const std::string& service, const std::string& name) const { return "chr_" + ident(service) + "__" + ident(name); }
+
     std::string lvalue(const Scope& sc, const Target& t) const {
+        if (private_) return "L_" + ident(t.name);
         // a parameter, a local, a record (field), a location variable
         const std::string svc = ident(sc.svc->name);
         for (const auto& p : sc.fn->params)
@@ -333,6 +341,8 @@ struct Gen {
             case Expr::Kind::apply: {
                 std::string a;
                 for (const auto& k : e.kids) a += (a.empty() ? "" : ", ") + expr(sc, k);
+                // a verified private function (Christine, compiled): its C++ function
+                if (e.ext) return private_name(sc.svc->name, e.target.name) + "(ctx, {" + a + "})";
                 return "orch::fn(ctx, " + quote(e.target.name) + ", {" + a + "}, " + where + ")";
             }
         }
@@ -488,7 +498,7 @@ struct Gen {
             switch (st.kind) {
                 case Statement::Kind::skip: break;
                 case Statement::Kind::assign:
-                    out << pad << "ctx.steps += 1;\n";
+                    if (!private_) out << pad << "ctx.steps += 1;\n";
                     out << pad << lvalue(sc, *st.target) << " = " << expr(sc, st.value) << ";\n";
                     check_var(out, sc, pad, *st.target);
                     break;
@@ -520,7 +530,7 @@ struct Gen {
                     break;
                 }
                 case Statement::Kind::ite:
-                    out << pad << "ctx.steps += 1;\n";
+                    if (!private_) out << pad << "ctx.steps += 1;\n";
                     out << pad << "if (" << cond(sc, st.cond) << ") {\n";
                     statements(out, sc, st.body, ind + 2);
                     out << pad << "} else {\n";
@@ -528,10 +538,13 @@ struct Gen {
                     out << pad << "}\n";
                     break;
                 case Statement::Kind::loop:
-                    out << pad << "ctx.steps += 1;\n";
+                    if (!private_) out << pad << "ctx.steps += 1;\n";
                     out << pad << "while (" << cond(sc, st.cond) << ") {\n";
-                    out << pad << "  ctx.steps += 1;\n";
+                    // (a private function: its dispatch loop's iterations alone, one per block)
+                    if (!private_ || loop_depth_ == 0) out << pad << "  ctx.steps += 1;\n";
+                    ++loop_depth_;
                     statements(out, sc, st.body, ind + 2);
+                    --loop_depth_;
                     out << pad << "}\n";
                     break;
                 case Statement::Kind::atomic: {
@@ -544,7 +557,7 @@ struct Gen {
                     break;
                 }
                 case Statement::Kind::ret:
-                    out << pad << "result = " << expr(sc, st.value) << ";\n";
+                    out << pad << (private_ ? "return " : "result = ") << expr(sc, st.value) << ";\n";
                     break;
             }
         }
@@ -568,6 +581,7 @@ struct Gen {
             case cost::Node::Kind::ceil_div: return "std::ceil(" + cost_expr(c->kids[0], f) + " / " + std::to_string(c->value) + ")";
             case cost::Node::Kind::floor_div: return "std::floor(" + cost_expr(c->kids[0], f) + " / " + std::to_string(c->value) + ")";
             case cost::Node::Kind::log2: return "orch_bitlen(" + cost_expr(c->kids[0], f) + ")";
+            case cost::Node::Kind::exp2: return "std::pow(2.0, std::max(0.0, " + cost_expr(c->kids[0], f) + "))";
         }
         return "0.0";
     }
@@ -586,6 +600,8 @@ struct Gen {
         h << "std::unique_ptr<Location> make_location(const std::string& name, Net* net);\n";
         h << "/// the certified CerCo bound of S.f on these arguments (nullopt: not certified)\n";
         h << "std::optional<double> predicted(const std::string& function, const std::vector<Number>& args);\n";
+        h << "/// every function and client as a parametric automaton (registers, transactions): name, text\n";
+        h << "const std::vector<std::pair<std::string, std::string>>& parametric();\n";
         h << "/// whether the arguments meet S.f's preconditions (the prediction holds only there)\n";
         h << "bool within_contract(const std::string& function, const std::vector<Number>& args);\n";
         h << "/// what the simulation (orchestrate) answers to the intents, for comparison\n";
@@ -602,6 +618,47 @@ struct Gen {
         c << "bool orch_all(std::initializer_list<bool> xs) { bool r = true; for (bool x : xs) r = r && x; return r; }\n";
         c << "bool orch_any(std::initializer_list<bool> xs) { bool r = false; for (bool x : xs) r = r || x; return r; }\n";
         c << "double orch_bitlen(double a) { if (!(a >= 1)) return 0; return std::floor(std::log2(std::floor(a))) + 1; }\n";
+        // the verified private functions (Christine, compiled to While): one step for the caller, their
+        // blocks (the machine's steps) counted, their arguments taken as floor(max(0, x))
+        for (const auto& pf : rep.christine) {
+            const Service* sv = service(pf.service);
+            if (!sv || !pf.decl) continue;
+            c << "// " << pf.name << " : " << pf.type << "   (certified: " << pf.cost << " blocks, " << pf.big_o << ")\n";
+            c << "Number " << private_name(pf.service, pf.name) << "(Ctx& ctx, std::vector<Number> args) {\n";
+            std::set<std::string> declared;
+            for (std::size_t i = 0; i < pf.decl->params.size(); ++i) {
+                c << "  Number L_" << ident(pf.decl->params[i].name) << " = args.size() > " << i << " ? orch::ap(ctx, mdf::Fn::floor, {orch::ap(ctx, mdf::Fn::max, {args["
+                  << i << "], Number(0)}, \"\")}, \"\") : Number(0);\n";
+                declared.insert(pf.decl->params[i].name);
+            }
+            std::set<std::string> names(pf.locals.begin(), pf.locals.end());
+            std::function<void(const Expr&)> from_expr = [&](const Expr& e) {
+                if (e.kind == Expr::Kind::target) names.insert(e.target.name);
+                for (const auto& k : e.kids) from_expr(k);
+            };
+            std::function<void(const Cond&)> from_cond = [&](const Cond& x) {
+                for (const auto& e : x.sides) from_expr(e);
+                for (const auto& k : x.kids) from_cond(k);
+            };
+            std::function<void(const std::vector<Statement>&)> from = [&](const std::vector<Statement>& ss) {
+                for (const auto& st : ss) {
+                    if (st.target) names.insert(st.target->name);
+                    from_expr(st.value);
+                    from_cond(st.cond);
+                    from(st.body);
+                    from(st.otherwise);
+                }
+            };
+            from(pf.decl->body);
+            for (const auto& n : names)
+                if (!declared.contains(n)) c << "  Number L_" << ident(n) << " = Number(0);\n";
+            const Scope sc{sv, pf.decl.get()};
+            std::ostringstream body;
+            private_ = true;
+            statements(body, sc, pf.decl->body, 2);
+            private_ = false;
+            c << body.str() << "  return Number(0);\n}\n\n";
+        }
         c << "}  // namespace\n\n";
         c << "const char* architecture_name() { return " << quote(s.name) << "; }\n\n";
         c << "const std::vector<std::string>& locations() {\n  static const std::vector<std::string> v{";
@@ -645,6 +702,9 @@ struct Gen {
                 c << "    return " << cost_expr(it->second, key) << ";\n  }\n";
             }
         c << "  return std::nullopt;\n}\n\n";
+        c << "const std::vector<std::pair<std::string, std::string>>& parametric() {\n  static const std::vector<std::pair<std::string, std::string>> v{\n";
+        for (const auto& l : rep.parametric) c << "    {" << quote(l.name) << ", " << quote(l.to_string()) << "},\n";
+        c << "  };\n  return v;\n}\n\n";
         c << "bool within_contract(const std::string& function, const std::vector<Number>& args) {\n";
         for (const auto& sv : s.services)
             for (const auto& f : sv.functions) {
@@ -791,6 +851,7 @@ void help(std::ostream& out) {
            "  alice            the client (intent) alice, with its data\n"
            "  alice(4, 2)      the client alice, with these arguments\n"
            "  list             the functions and the clients\n"
+           "  lts [NAME]       a function or client (S.f, alice) as a parametric automaton: registers, transactions\n"
            "  check            every client, its answer compared with the simulation's\n"
            "  quit\n";
 }
@@ -883,6 +944,18 @@ void terminal(const Caller& call, std::istream& in, std::ostream& out, bool inte
                 for (std::size_t k = 0; k < i.data.size(); ++k) out << (k ? ", " : "") << i.data[k];
                 out << ")\n";
             }
+            continue;
+        }
+        if (line == "lts" || line.rfind("lts ", 0) == 0) {
+            // the parametric automata: registers with no value, no numeric instantiation
+            const std::string which = trim(line.substr(3));
+            bool any = false;
+            for (const auto& [name, text] : parametric())
+                if (which.empty() || name == which || name == "client " + which) {
+                    out << (which.empty() ? text.substr(0, text.find('\n') + 1) : text);
+                    any = true;
+                }
+            if (!any) out << "no function or client " << which << "\n";
             continue;
         }
         if (line == "check") {
@@ -1183,17 +1256,22 @@ std::map<std::string, std::string> generate(const Report& report) {
        << "cmake_minimum_required(VERSION 3.20)\nproject(" << name << " LANGUAGES CXX)\n"
        << "set(CMAKE_CXX_STANDARD 20)\nset(CMAKE_CXX_STANDARD_REQUIRED ON)\n"
        << "if(NOT CMAKE_BUILD_TYPE)\n  set(CMAKE_BUILD_TYPE Release)\nendif()\n\n"
-       << "# CAF: installed (CAF_ROOT / CMAKE_PREFIX_PATH), or fetched from GitHub\n"
+       << "# CAF 1.2.0: its sources in caf/ (a copy of formallogic's submodule submodules/actor-framework),\n"
+       << "# built with the project; or an installed one (-D" << name << "_SYSTEM_CAF=ON, CMAKE_PREFIX_PATH)\n"
        << "option(" << name << "_WITH_CAF \"Build the actors (CAF); off: only the local check\" ON)\n"
+       << "option(" << name << "_SYSTEM_CAF \"Use an installed CAF instead of caf/\" OFF)\n"
        << "if(" << name << "_WITH_CAF)\n"
-       << "  find_package(CAF 1.0 QUIET COMPONENTS core io)\n"
-       << "  if(NOT CAF_FOUND)\n"
-       << "    include(FetchContent)\n"
-       << "    set(CAF_ENABLE_EXAMPLES OFF CACHE BOOL \"\" FORCE)\n    set(CAF_ENABLE_TESTING OFF CACHE BOOL \"\" FORCE)\n"
-       << "    set(CAF_ENABLE_TOOLS OFF CACHE BOOL \"\" FORCE)\n    set(CAF_ENABLE_OPENSSL_MODULE OFF CACHE BOOL \"\" FORCE)\n"
-       << "    set(CAF_ENABLE_ROBOT_TESTS OFF CACHE BOOL \"\" FORCE)\n"
-       << "    FetchContent_Declare(caf GIT_REPOSITORY https://github.com/actor-framework/actor-framework.git GIT_TAG 1.2.0 GIT_SHALLOW TRUE)\n"
-       << "    FetchContent_MakeAvailable(caf)\n  endif()\nendif()\n\n"
+       << "  if(NOT " << name << "_SYSTEM_CAF AND EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/caf/CMakeLists.txt)\n"
+       << "    set(BUILD_SHARED_LIBS OFF CACHE BOOL \"\" FORCE)\n"
+       << "    foreach(o EXAMPLES TESTING TOOLS NET_MODULE OPENSSL_MODULE ROBOT_TESTS CPACK)\n"
+       << "      set(CAF_ENABLE_${o} OFF CACHE BOOL \"\" FORCE)\n"
+       << "    endforeach()\n"
+       << "    set(CAF_ENABLE_IO_MODULE ON CACHE BOOL \"\" FORCE)\n"
+       << "    add_subdirectory(caf EXCLUDE_FROM_ALL)\n"
+       << "  else()\n"
+       << "    find_package(CAF 1.0 REQUIRED COMPONENTS core io)\n"
+       << "  endif()\n"
+       << "endif()\n\n"
        << "add_library(orch_runtime STATIC runtime/mdf/numeric.cpp runtime/mdf/safe_math.cpp runtime/orch_runtime.cpp src/architecture.cpp src/terminal.cpp)\n"
        << "target_include_directories(orch_runtime PUBLIC runtime src)\n\n"
        << "# every location in one process, the calls direct: no CAF\n"
@@ -1202,7 +1280,7 @@ std::map<std::string, std::string> generate(const Report& report) {
        << "  configure_file(cluster.ini cluster.ini COPYONLY)\nendif()\n";
     files["CMakeLists.txt"] = cm.str();
     files["Makefile"] = "# " + s.name + ": make (build), make run, make check (each client against the simulation), make clean\nBUILD ?= build\n"
-                        "CMAKE_ARGS ?=\n\nall:\n\tcmake -S . -B $(BUILD) -DCMAKE_BUILD_TYPE=Release $(CMAKE_ARGS)\n\tcmake --build $(BUILD) -j\n\n"
+                        "CMAKE_ARGS ?=\nJOBS ?= 2   # parallel compilations (CAF's are large: about 1 GB each)\n\nall:\n\tcmake -S . -B $(BUILD) -DCMAKE_BUILD_TYPE=Release $(CMAKE_ARGS)\n\tcmake --build $(BUILD) -j $(JOBS)\n\n"
                         "run: all\n\tcd $(BUILD) && ./" + name + "\n\ncheck: all\n\techo check | ./$(BUILD)/" + name + "\n\n"
                         "local: all\n\t./$(BUILD)/" + name + "_local\n\nclean:\n\trm -rf $(BUILD)\n\n.PHONY: all run check local clean\n";
     std::ostringstream ini;
@@ -1216,17 +1294,19 @@ std::map<std::string, std::string> generate(const Report& report) {
     files["cluster.ini"] = ini.str();
     std::ostringstream readme;
     readme << "# " << s.name << " on CAF\n\nGenerated by formallogic (\"Generate CAF (C++)\") from the deployed specification.\n\n"
-           << "```\nmake            # cmake + build (CAF installed, or fetched)\nmake run        # the control terminal\nmake check      # every client, compared with the simulation\n```\n\n"
+           << "```\nmake            # cmake + build (CAF from caf/, built with the project)\nmake run        # the control terminal\nmake check      # every client, compared with the simulation\n```\n\n"
            << "In the terminal: `S.f(1, 2)`, a client by name (`" << (s.intents.empty() ? std::string("alice") : s.intents[0].name)
            << "`) or with arguments, `list`, `check`, `quit`.  Each call prints its result, the predicted (CerCo) and actual cost, the services "
               "involved and the runtime errors.\n\n"
            << "Distributed: list the nodes in `cluster.ini`, start `" << name << " --node=i` on each, then `" << name << "`.\n\n"
-           << "`" << name << "_local` runs the same code without actors (no CAF needed).\n";
+           << "`" << name << "_local` runs the same code without actors (no CAF needed).\n\n"
+           << "`caf/` holds the sources of CAF 1.2.0 (BSD-3-Clause, see caf/LICENSE), built with the project; "
+              "`-D" << name << "_SYSTEM_CAF=ON` uses an installed CAF instead.\n";
     files["README.md"] = readme.str();
     return files;
 }
 
-std::vector<std::string> write(const Report& report, const std::string& dir) {
+std::vector<std::string> write(const Report& report, const std::string& dir, bool with_caf) {
     const auto files = generate(report);
     std::vector<std::string> out;
     for (const auto& [rel, content] : files) {
@@ -1234,6 +1314,21 @@ std::vector<std::string> write(const Report& report, const std::string& dir) {
         fs::create_directories(p.parent_path());
         std::ofstream(p, std::ios::binary) << content;
         out.push_back(p.string());
+    }
+    if (with_caf) {
+        // CAF's sources (the submodule), the parts the project builds: core, io (and test, which CAF's
+        // own CMake always adds), its CMake modules
+        const fs::path src = fs::path(FORMALLOGIC_SOURCE_DIR) / "submodules" / "actor-framework";
+        if (!fs::exists(src / "CMakeLists.txt"))
+            throw std::runtime_error("CAF's sources are missing: git submodule update --init submodules/actor-framework (in " +
+                                     std::string(FORMALLOGIC_SOURCE_DIR) + ")");
+        const fs::path dst = fs::path(dir) / "caf";
+        fs::remove_all(dst);
+        fs::create_directories(dst);
+        for (const char* f : {"CMakeLists.txt", "LICENSE", "README.md"}) fs::copy_file(src / f, dst / f, fs::copy_options::overwrite_existing);
+        for (const char* d : {"cmake", "libcaf_core", "libcaf_io", "libcaf_test"})
+            fs::copy(src / d, dst / d, fs::copy_options::recursive | fs::copy_options::overwrite_existing);
+        out.push_back(dst.string() + "/");
     }
     return out;
 }

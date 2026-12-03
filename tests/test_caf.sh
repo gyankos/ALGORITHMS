@@ -5,8 +5,11 @@
 # GNU GPL v3 or later (see COPYING).
 #
 # usage: test_caf.sh ORCHESTRATE EXAMPLES_DIR [WORK_DIR]
-#   CAF_ROOT=prefix  also build the actors (CAF) and run the terminal through them; without it,
-#                    the project's local variant (the same generated code, no actors)
+#   CAF=submodule    also build the actors and run the terminal through them, with CAF built once
+#                    from formallogic's submodule (submodules/actor-framework) and installed in WORK_DIR
+#   CAF=subdir       the same, each project building the CAF of its own caf/ subdirectory (slow)
+#   CAF_ROOT=prefix  the same, with an installed CAF
+#   (none of these)  the project's local variant: the same generated code, no actors
 #   ONLY=name        a single specification
 set -eu
 orchestrate=$1
@@ -14,6 +17,17 @@ examples=$2
 work=${3:-${TMPDIR:-/tmp}/formallogic-caf-test}
 jobs=${JOBS:-2}
 mkdir -p "$work"
+here=$(cd "$(dirname "$0")/.." && pwd)
+if [ "${CAF:-}" = submodule ] && [ -z "${CAF_ROOT:-}" ]; then
+    CAF_ROOT="$work/caf-install"
+    if [ ! -f "$CAF_ROOT/lib/cmake/CAF/CAFConfig.cmake" ]; then
+        echo "building CAF from $here/submodules/actor-framework"
+        cmake -S "$here/submodules/actor-framework" -B "$work/caf-build" -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$CAF_ROOT" \
+            -DCAF_ENABLE_EXAMPLES=OFF -DCAF_ENABLE_TESTING=OFF -DCAF_ENABLE_NET_MODULE=OFF -DCAF_ENABLE_OPENSSL_MODULE=OFF > "$work/caf.log" 2>&1 &&
+            cmake --build "$work/caf-build" -j "$jobs" >> "$work/caf.log" 2>&1 && cmake --install "$work/caf-build" >> "$work/caf.log" 2>&1 ||
+            { echo "FAIL: CAF does not build (see $work/caf.log)"; exit 1; }
+    fi
+fi
 fail=0
 total=0
 for spec in "$examples"/*.orch "$examples"/*/*.orch; do
@@ -30,7 +44,10 @@ for spec in "$examples"/*.orch "$examples"/*/*.orch; do
     fi
     project=$(sed -n 's/^project(\([A-Za-z_0-9]*\) .*/\1/p' "$dir/CMakeLists.txt")
     if [ -n "${CAF_ROOT:-}" ]; then
-        flags="-DCMAKE_PREFIX_PATH=$CAF_ROOT"
+        flags="-D${project}_SYSTEM_CAF=ON -DCMAKE_PREFIX_PATH=$CAF_ROOT"
+        bin="$dir/build/$project"
+    elif [ "${CAF:-}" = subdir ]; then
+        flags=""
         bin="$dir/build/$project"
     else
         flags="-D${project}_WITH_CAF=OFF"

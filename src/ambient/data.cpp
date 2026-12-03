@@ -7,6 +7,23 @@
 
 namespace amb {
 
+/// The steps the external functions (verified private functions) of e run on this store: they are
+/// one step of the LTS, their own cost is added to it (the label's {cost +N}).
+std::size_t extern_cost(const mdf::Expr& e, const mdf::Store& store, const mdf::MathConfig& math) {
+    std::size_t n = 0;
+    if (const auto* a = std::get_if<mdf::Expr::App>(&e.node())) {
+        for (const auto& x : a->args) n += extern_cost(x, store, math);
+        if (a->ext && a->ext->cost) {
+            std::vector<mdf::Number> values;
+            for (const auto& x : a->args) values.push_back(mdf::eval(x, store, math).value);
+            n += a->ext->cost(values);
+        }
+    } else if (const auto* v = std::get_if<mdf::Expr::Val>(&e.node())) {
+        n += extern_cost(v->lhs, store, math) + extern_cost(v->rhs, store, math);
+    }
+    return n;
+}
+
 // --------------------------------------------------------------------------- registers
 
 nat RegisterTable::add(Register r) {
@@ -139,10 +156,12 @@ std::vector<std::pair<DataStep, Concrete>> concrete_steps(const Concrete& c, con
                     break;
                 }
                 case Effect::Kind::assign: {
+                    const std::size_t extra = extern_cost(*e.value, d.store, math);
                     const mdf::Safe v = mdf::eval(*e.value, d.store, math);
                     if (!v.admissible && ds.admissible) { ds.admissible = 0; ds.reason = v.reason; }
                     d.store[e.reg] = v.value;
                     ds.action += " {" + names(e.reg) + ":=" + v.value.to_string() + "}";
+                    if (extra) ds.action += " {cost +" + std::to_string(extra) + "}";
                     break;
                 }
                 case Effect::Kind::input: {

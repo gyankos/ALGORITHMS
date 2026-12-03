@@ -508,7 +508,7 @@ Value lts(const LtsExport& l, const Report& rep, const Specification& d) {
         Value r = Value::array(), w = Value::array();
         for (const auto& x : e.reads) r.push(x);
         for (const auto& x : e.writes) w.push(x);
-        edges.push(Value::array().push(e.src).push(e.dst).push(e.label).push(e.location).push(e.kind).push(e.owner).push(r).push(w));
+        edges.push(Value::array().push(e.src).push(e.dst).push(e.label).push(e.location).push(e.kind).push(e.owner).push(r).push(w).push(e.user).push(e.weight).push(e.caller));
     }
     auto sets = [](const std::map<std::string, std::vector<std::size_t>>& m) {
         Value o = Value::object();
@@ -629,6 +629,24 @@ Value report(const Report& r) {
                            .set("notes", strings(f.notes)));
             return a;
         }())
+        .set("parametric", [&] {
+            Value a = Value::array();
+            for (const auto& l : r.parametric) {
+                Value es = Value::array();
+                for (const auto& e : l.edges)
+                    es.push(Value::object().set("src", e.src).set("dst", e.dst).set("label", e.label()).set("action", e.action));
+                a.push(Value::object()
+                           .set("name", l.name)
+                           .set("location", l.location)
+                           .set("registers", strings(l.registers))
+                           .set("parameters", l.parameters)
+                           .set("nodes", l.nodes)
+                           .set("initial", l.initial)
+                           .set("final", l.final)
+                           .set("edges", es));
+            }
+            return a;
+        }())
         .set("text", r.to_string());
 }
 
@@ -673,7 +691,9 @@ std::string compile(const std::string& path, const Buffers& buffers, const Compi
         .set("report", report(rep))
         .set("alignments", alignments(deployed, rep))
         .set("plantuml", plantuml(*o.spec, rep))
-        .set("lts", rep.lts ? lts(*rep.lts, rep, deployed) : Value());
+        // the Runs: the compact runs (one transaction a step) by default, every step on request
+        .set("lts", rep.compact ? lts(*rep.compact, rep, deployed) : rep.lts ? lts(*rep.lts, rep, deployed) : Value())
+        .set("lts_fine", rep.lts ? lts(*rep.lts, rep, deployed) : Value());
     return out.dump();
 }
 

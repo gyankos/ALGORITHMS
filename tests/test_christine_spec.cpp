@@ -5,6 +5,7 @@
 //  * the While code, in a specification, gives the same answers (orchestrate's runs);
 //  * a theorem returns 1; calls are refused where they cannot be compiled.
 // GNU GPL v3 or later (see COPYING).
+#include <algorithm>
 #include <cmath>
 #include <fstream>
 #include <iostream>
@@ -181,6 +182,60 @@ void test_structures() {
 }
 
 /// Theorems return 1; what cannot be compiled is refused, with the reason
+/// The certified bounds are Θ: marked tight, and bound / blocks run settles at a constant (the
+/// ratio at the largest input within 1.25 of the ratio at the middle one; it does not grow)
+void test_theta() {
+    auto c = module("Module Theta.\n"
+                    "Fixpoint double (n : nat) : nat := match n with | Zero => Zero | Succ k => Succ (Succ (double k)) end.\n"
+                    "Fixpoint upto (n : nat) : list nat := match n with | Zero => nil nat | Succ k => cons nat k (upto k) end.\n"
+                    "Fixpoint sum (l : list nat) : nat := match l with | nil => Zero | cons x xs => plus x (sum xs) end.\n"
+                    "Fixpoint len (l : list nat) : nat := match l with | nil => Zero | cons x xs => Succ (len xs) end.\n"
+                    "Fixpoint rev_acc (l : list nat) (acc : list nat) : list nat := match l with | nil => acc | cons x xs => rev_acc xs (cons nat x acc) end.\n"
+                    "Definition sum_upto (n : nat) : nat := sum (upto n).\n"
+                    "Definition len_rev (n : nat) : nat := len (rev_acc (upto n) (nil nat)).\n"
+                    "Inductive tree : Type := | leaf : tree | node : tree -> nat -> tree -> tree.\n"
+                    "Fixpoint full (n : nat) : tree := match n with | Zero => leaf | Succ k => node (full k) n (full k) end.\n"
+                    "Fixpoint size (t : tree) : nat := match t with | leaf => Zero | node l v r => Succ (plus (size l) (size r)) end.\n"
+                    "Fixpoint tsum (t : tree) : nat := match t with | leaf => Zero | node l v r => plus v (plus (tsum l) (tsum r)) end.\n"
+                    "Definition full_size (n : nat) : nat := size (full n).\n"
+                    "Fixpoint fill (n : nat) (t : tree) : tree := match n with | Zero => t | Succ k => fill k (node t n leaf) end.\n"
+                    "Definition comb_size (n : nat) : nat := size (fill n leaf).\n"
+                    "Definition comb_sum (n : nat) : nat := tsum (fill n leaf).\n"
+                    "Definition mul2 (n : nat) (m : nat) : nat := mult n m.\n");
+    struct Case {
+        const char* f;
+        std::size_t arity;
+        int mid, top;
+        const char* order;
+    };
+    for (const Case& k : {Case{"double", 1, 32, 128, "Θ(@0)"}, Case{"sum_upto", 1, 32, 128, "Θ(@0²)"}, Case{"len_rev", 1, 32, 128, "Θ(@0)"},
+                          Case{"full", 1, 6, 11, "Θ(2^@0)"}, Case{"full_size", 1, 6, 11, "Θ(2^@0·@0)"}, Case{"comb_size", 1, 32, 128, "Θ(@0²)"},
+                          Case{"comb_sum", 1, 16, 48, "Θ(@0³)"}, Case{"mul2", 2, 32, 128, "Θ(@0·@1)"}}) {
+        chr::Program p;
+        chr::Machine m;
+        chr::Certificate cert;
+        christine::with_big_stack([&] {
+            p = chr::extract(c.env, k.f, k.arity);
+            m = chr::compile(p);
+            cert = chr::certify(p, m);
+        });
+        check(cert.tight, std::string(k.f) + " certified tight: " + amb::cost::show(cert.blocks));
+        check(amb::cost::theta(cert.blocks) == k.order, std::string(k.f) + ": " + amb::cost::theta(cert.blocks) + ", expected " + k.order);
+        chr::BlockMachine bm(m);
+        auto ratio = [&](int n) {
+            std::vector<BigInt> a(k.arity, BigInt(n));
+            const auto [v, steps] = bm.run(a);
+            std::map<std::string, double> env;
+            for (std::size_t i = 0; i < k.arity; ++i) env["@" + std::to_string(i)] = n;
+            const double b = amb::cost::eval(cert.blocks, env);
+            check(b >= static_cast<double>(steps), std::string(k.f) + " " + std::to_string(n) + ": " + std::to_string(steps) + " blocks above the bound");
+            return b / static_cast<double>(steps);
+        };
+        const double r1 = ratio(k.mid), r2 = ratio(k.top);
+        check(r2 <= 1.25 * r1, std::string(k.f) + ": the ratio grows (" + std::to_string(r1) + " -> " + std::to_string(r2) + "): not Θ");
+    }
+}
+
 void test_refusals() {
     auto c = module("Module R.\n"
                     "Theorem t : forall (n : nat), eq nat (plus n Zero) n.\nProof.\ninduction n.\n reflexivity.\n simpl. rewrite IHn. reflexivity.\nQed.\n"
@@ -266,6 +321,61 @@ property done : eventually <event "u1.done"> tt;
 }
 
 /// A module injected from a .christine file: checked first; refused, nothing runs
+/// The functions and clients as parametric automata: shop's checkout is 4 states, its loop a cycle,
+/// its probe the function it was resolved to; no more states than code points, whatever the data
+void test_parametric(const std::string& dir) {
+    const Report r = run(parse_file(dir + "/shop.orch"));
+    const ParametricLts* f = nullptr;
+    std::size_t clients = 0;
+    for (const auto& l : r.parametric) {
+        if (l.name == "Till.checkout") f = &l;
+        if (l.name.rfind("client ", 0) == 0) ++clients;
+    }
+    check(clients == 2, "two parametric clients");
+    check(f != nullptr, "Till.checkout as a parametric automaton");
+    if (!f) return;
+    check(f->nodes == 4 && f->edges.size() == 4, "Till.checkout: 4 states, 4 transitions:\n" + f->to_string());
+    bool cycle = false, call = false;
+    for (const auto& e : f->edges) {
+        cycle = cycle || e.dst < e.src;
+        call = call || e.action.find("Warehouse.take(") != std::string::npos;
+    }
+    check(cycle, "the loop is a cycle");
+    check(call, "the probe resolved, in the transition");
+    std::size_t states = 0;
+    for (const auto& l : r.parametric) states += l.nodes;
+    check(states < r.states / 10, "the parametric automata are far smaller than the runs of the data");
+}
+
+/// The compact runs (one transaction a step) answer as the runs of every step do, on every example
+void test_compact(const std::string& dir) {
+    for (const char* f : {"shop.orch", "records.orch", "data_mesh.orch", "ecs_shooter.orch", "ecs_declarative.orch", "christine.orch",
+                          "christine_injected/stats.orch"}) {
+        RunOptions o;
+        o.export_lts = true;
+        const Report r = run(parse_file(dir + "/" + f), o);
+        check(r.compact != nullptr, std::string(f) + ": compact runs");
+        if (!r.compact) continue;
+        check(r.compact_states * 4 < r.states, std::string(f) + ": compact (" + std::to_string(r.compact_states) + " vs " + std::to_string(r.states) + ")");
+        const auto& L = *r.compact;
+        std::size_t finals = 0;
+        for (std::size_t q = 0; q < L.stores.size(); ++q) {
+            if (!L.final[q]) continue;
+            ++finals;
+            check(!L.aborted[q], std::string(f) + ": a compact run aborts");
+            for (const auto& ic : r.intents) {
+                const auto it = std::find(L.registers.begin(), L.registers.end(), ic.intent + ".result");
+                check(it != L.registers.end(), std::string(f) + ": " + ic.intent + " answers");
+                if (it == L.registers.end()) continue;
+                const std::string got = L.stores[q][static_cast<std::size_t>(it - L.registers.begin())];
+                check(std::find(ic.outputs.begin(), ic.outputs.end(), got) != ic.outputs.end(),
+                      std::string(f) + ": " + ic.intent + " answers " + got + ", not as simulated");
+            }
+        }
+        check(finals > 0, std::string(f) + ": the compact runs end");
+    }
+}
+
 void test_injection(const std::string& dir) {
     const std::string orch = dir + "/christine_injected/stats.orch";
     {
@@ -300,9 +410,12 @@ int main(int argc, char** argv) {
     christine::with_big_stack([&] {
         if (!getenv("ONLY") || std::string(getenv("ONLY")) == "nat") test_nat();
         if (!getenv("ONLY") || std::string(getenv("ONLY")) == "structures") test_structures();
+        if (!getenv("ONLY") || std::string(getenv("ONLY")) == "theta") test_theta();
         if (!getenv("ONLY") || std::string(getenv("ONLY")) == "refusals") test_refusals();
         if (!getenv("ONLY") || std::string(getenv("ONLY")) == "spec") test_specification();
         if (!getenv("ONLY") || std::string(getenv("ONLY")) == "inject") test_injection(dir);
+        if (!getenv("ONLY") || std::string(getenv("ONLY")) == "parametric") test_parametric(dir);
+        if (!getenv("ONLY") || std::string(getenv("ONLY")) == "compact") test_compact(dir);
     });
     if (failures) {
         std::cerr << failures << " failure(s)\n";

@@ -7,3 +7,6 @@
 [submodule "submodules/nanobind"]
 	path = submodules/nanobind
 	url = https://github.com/wjakob/nanobind
+[submodule "submodules/actor-framework"]
+	path = submodules/actor-framework
+	url = https://github.com/actor-framework/actor-framework.git

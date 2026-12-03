@@ -132,3 +132,9 @@ dialog menu { display: flex; justify-content: flex-end; gap: 6px; padding: 0; ma
 #caf-dialog label { display: block; margin-top: 6px; }
 #caf-result { max-width: 520px; max-height: 160px; overflow: auto; font-family: ui-monospace, monospace; font-size: 12px; white-space: pre-wrap; margin-top: 6px; }
 #caf-result.error { color: #b00020; }
+
+/* Parametric automata */
+#view-parametric { overflow: auto; padding: 8px 12px; }
+.par-head { margin: 4px 0 10px; }
+.par-graph { border: 1px solid var(--line); border-radius: 4px; margin: 6px 0; background: #fcfcfd; }
+.par-list { font-size: 12px; background: #f6f7f9; padding: 6px 8px; border-radius: 4px; white-space: pre-wrap; }
