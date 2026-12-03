@@ -1,0 +1,47 @@
+Running Christine tests...
+⊢ Print: beq_nat_refl
+TYPE: (n : nat) -> eq bool (beq_nat n n) true
+EVAL: (λ n : nat -> match n in (λ n : nat -> eq bool (beq_nat n n) true) with eq_refl Any (beq_nat Coq.nat.Zero Coq.nat.Zero) | (λ n : (inductive Coq.nat ) -> (λ IHn : ((λ n : nat -> eq bool (beq_nat n n) true)) n -> rewrite_IHn (beq_nat ((Coq.nat.Succ n)) ((Coq.nat.Succ n))) (eq_refl Any true))))
+⊢ Print: beq_nat_true
+TYPE: (n : nat) -> (m : nat) -> (_ : (eq bool (beq_nat n m) true)) -> eq nat n m
+EVAL: (λ n : nat -> match n in (λ n : nat -> (m : nat) -> (_ : (eq bool (beq_nat n m) true)) -> eq nat n m) with (λ m : nat -> match m in (λ m : nat -> (_ : (eq bool (beq_nat Coq.nat.Zero m) true)) -> eq nat Coq.nat.Zero m) with (λ _ : eq bool (beq_nat Coq.nat.Zero Coq.nat.Zero) true -> eq_refl Any Coq.nat.Zero) | (λ m : (inductive Coq.nat ) -> (λ IHm : ((λ m : nat -> (_ : (eq bool (beq_nat Coq.nat.Zero m) true)) -> eq nat Coq.nat.Zero m)) m -> (λ H : ((inductive Coq.eq (A : U0) (x : A))) (inductive Coq.bool ) Coq.bool.false Coq.bool.true -> inversion_refl)))) | (λ n0 : (inductive Coq.nat ) -> (λ IHn0 : ((λ n : nat -> (m : nat) -> (_ : (eq bool (beq_nat n m) true)) -> eq nat n m)) n0 -> (λ m : nat -> match m in (λ m : nat -> (_ : (eq bool (beq_nat ((Coq.nat.Succ n0)) m) true)) -> eq nat ((Coq.nat.Succ n0)) m) with (λ H : ((inductive Coq.eq (A : U0) (x : A))) (inductive Coq.bool ) Coq.bool.false Coq.bool.true -> inversion_refl) | (λ m : (inductive Coq.nat ) -> (λ IHm : ((λ m : nat -> (_ : (eq bool (beq_nat ((Coq.nat.Succ n0)) m) true)) -> eq nat ((Coq.nat.Succ n0)) m)) m -> (λ H : ((inductive Coq.eq (A : U0) (x : A))) (inductive Coq.bool ) (fix beq_nat n0 m) Coq.bool.true -> ((λ E : eq nat n0 m -> rewrite_E n0 (eq_refl Any ((Coq.nat.Succ m))))) (IHn0 m H))))))))
+⊢ Print: plus_0_r
+TYPE: (n : nat) -> eq nat (plus n Zero) n
+EVAL: (λ n : nat -> match n in (λ n : nat -> eq nat (plus n Zero) n) with eq_refl Any (plus Coq.nat.Zero Zero) | (λ n : (inductive Coq.nat ) -> (λ IHn : ((λ n : nat -> eq nat (plus n Zero) n)) n -> rewrite_IHn (plus ((Coq.nat.Succ n)) Zero) (eq_refl Any ((Coq.nat.Succ n))))))
+⊢ Print: plus_S_r
+TYPE: (n : nat) -> (m : nat) -> eq nat (plus n (Succ m)) (Succ (plus n m))
+EVAL: (λ n : nat -> match n in (λ n : nat -> (m : nat) -> eq nat (plus n (Succ m)) (Succ (plus n m))) with (λ m : nat -> eq_refl Any (plus Coq.nat.Zero (Succ m))) | (λ n : (inductive Coq.nat ) -> (λ IHn : ((λ n : nat -> (m : nat) -> eq nat (plus n (Succ m)) (Succ (plus n m)))) n -> rewrite_IHn (plus ((Coq.nat.Succ n)) (Succ m)) ((λ m : (inductive Coq.nat ) -> eq_refl Any (Succ (plus ((Coq.nat.Succ n)) m)))))))
+⊢ Print: plus_assoc
+TYPE: (n : nat) -> (m : nat) -> (p : nat) -> eq nat (plus n (plus m p)) (plus (plus n m) p)
+EVAL: (λ n : nat -> match n in (λ n : nat -> (m : nat) -> (p : nat) -> eq nat (plus n (plus m p)) (plus (plus n m) p)) with (λ m : nat -> (λ p : nat -> eq_refl Any (plus Coq.nat.Zero (plus m p)))) | (λ n : (inductive Coq.nat ) -> (λ IHn : ((λ n : nat -> (m : nat) -> (p : nat) -> eq nat (plus n (plus m p)) (plus (plus n m) p))) n -> rewrite_IHn (plus ((Coq.nat.Succ n)) (plus m p)) ((λ m : (inductive Coq.nat ) -> (λ p : (inductive Coq.nat ) -> eq_refl Any (plus (plus ((Coq.nat.Succ n)) m) p)))))))
+⊢ Print: plus_comm
+TYPE: (n : nat) -> (m : nat) -> eq nat (plus n m) (plus m n)
+EVAL: (λ n : nat -> match n in (λ n : nat -> (m : nat) -> eq nat (plus n m) (plus m n)) with rewrite_plus_0_r (plus n Zero) ((λ m : (inductive Coq.nat ) -> eq_refl Any m)) | (λ n : (inductive Coq.nat ) -> (λ IHn : ((λ n : nat -> (m : nat) -> eq nat (plus n m) (plus m n))) n -> rewrite_IHn (plus ((Coq.nat.Succ n)) m) (rewrite_plus_S_r (plus n (Succ m)) ((λ m : (inductive Coq.nat ) -> eq_refl Any (Succ (plus m m))))))))
+⊢ Print: mult_0_r
+TYPE: (n : nat) -> eq nat (mult n Zero) Zero
+EVAL: (λ n : nat -> match n in (λ n : nat -> eq nat (mult n Zero) Zero) with eq_refl Any (mult Coq.nat.Zero Zero) | (λ n : (inductive Coq.nat ) -> (λ IHn : ((λ n : nat -> eq nat (mult n Zero) Zero)) n -> rewrite_IHn (mult ((Coq.nat.Succ n)) Zero) (eq_refl Any Zero))))
+⊢ Print: mult_S_r
+TYPE: (n : nat) -> (m : nat) -> eq nat (mult n (Succ m)) (plus n (mult n m))
+EVAL: (λ n : nat -> match n in (λ n : nat -> (m : nat) -> eq nat (mult n (Succ m)) (plus n (mult n m))) with (λ m : nat -> eq_refl Any (mult Coq.nat.Zero (Succ m))) | (λ n : (inductive Coq.nat ) -> (λ IHn : ((λ n : nat -> (m : nat) -> eq nat (mult n (Succ m)) (plus n (mult n m)))) n -> rewrite_IHn (mult ((Coq.nat.Succ n)) (Succ m)) ((λ m : (inductive Coq.nat ) -> eq_refl Any (plus ((Coq.nat.Succ n)) (mult ((Coq.nat.Succ n)) m)))))))
+⊢ Print: mult_plus_distr_l
+TYPE: (n : nat) -> (m : nat) -> (p : nat) -> eq nat (mult n (plus m p)) (plus (mult n m) (mult n p))
+EVAL: (λ n : nat -> match n in (λ n : nat -> (m : nat) -> (p : nat) -> eq nat (mult n (plus m p)) (plus (mult n m) (mult n p))) with (λ m : nat -> (λ p : nat -> eq_refl Any (mult Coq.nat.Zero (plus m p)))) | (λ n : (inductive Coq.nat ) -> (λ IHn : ((λ n : nat -> (m : nat) -> (p : nat) -> eq nat (mult n (plus m p)) (plus (mult n m) (mult n p)))) n -> rewrite_IHn (mult ((Coq.nat.Succ n)) (plus m p)) (rewrite_plus_assoc (plus n (plus m p)) ((λ m : (inductive Coq.nat ) -> (λ p : (inductive Coq.nat ) -> eq_refl Any (plus (plus (fix plus m (fix mult n m)) (fix mult n p)) (fix mult n p)))))))))
+⊢ Print: mult_plus_distr_r
+TYPE: (n : nat) -> (m : nat) -> (p : nat) -> eq nat (mult (plus n m) p) (plus (mult n p) (mult m p))
+EVAL: (λ n : nat -> match n in (λ n : nat -> (m : nat) -> (p : nat) -> eq nat (mult (plus n m) p) (plus (mult n p) (mult m p))) with (λ m : nat -> (λ p : nat -> eq_refl Any (mult (plus Coq.nat.Zero m) p))) | (λ n : (inductive Coq.nat ) -> (λ IHn : ((λ n : nat -> (m : nat) -> (p : nat) -> eq nat (mult (plus n m) p) (plus (mult n p) (mult m p)))) n -> rewrite_IHn (mult (plus ((Coq.nat.Succ n)) m) p) ((λ m : (inductive Coq.nat ) -> (λ p : (inductive Coq.nat ) -> eq_refl Any (plus (mult ((Coq.nat.Succ n)) p) (mult m p))))))))
+⊢ Print: mult_assoc
+TYPE: (n : nat) -> (m : nat) -> (p : nat) -> eq nat (mult n (mult m p)) (mult (mult n m) p)
+EVAL: (λ n : nat -> (λ m : nat -> (λ p : nat -> match n in (λ n : nat -> eq nat (mult n (mult m p)) (mult (mult n m) p)) with eq_refl Any (mult Coq.nat.Zero (mult m p)) | (λ n : (inductive Coq.nat ) -> (λ IHn : ((λ n : nat -> eq nat (mult n (mult m p)) (mult (mult n m) p))) n -> rewrite_IHn (mult ((Coq.nat.Succ n)) (mult m p)) (rewrite_mult_plus_distr_r (mult (plus n m) p) (eq_refl Any (plus (mult m p) (mult (fix mult m m) p)))))))))
+⊢ Print: mult_comm
+TYPE: (n : nat) -> (m : nat) -> eq nat (mult n m) (mult m n)
+EVAL: (λ n : nat -> match n in (λ n : nat -> (m : nat) -> eq nat (mult n m) (mult m n)) with rewrite_mult_0_r (mult n Zero) ((λ m : (inductive Coq.nat ) -> eq_refl Any Coq.nat.Zero)) | (λ n : (inductive Coq.nat ) -> (λ IHn : ((λ n : nat -> (m : nat) -> eq nat (mult n m) (mult m n))) n -> rewrite_IHn (mult ((Coq.nat.Succ n)) m) (rewrite_mult_S_r (mult n (Succ m)) ((λ m : (inductive Coq.nat ) -> eq_refl Any (plus m (mult m m))))))))
+⊢ Print: Coq.le_trans
+TYPE: (n : nat) -> (m : nat) -> (p : nat) -> (_ : (le n m)) -> (_ : (le m p)) -> le n p
+✓ OK (Theorems)
+
+────────────────────────────────────────
+Test Summary:
+  Total:     1
+  Success:   1
+  Failures:  0
+────────────────────────────────────────

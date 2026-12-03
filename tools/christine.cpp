@@ -2,6 +2,7 @@
 //   christine                 the interactive REPL (Theorem ... tactics ... Qed., Print, expressions)
 //   christine test FILE...    checks modules, printing what `mix christine.test` prints
 //   christine check FILE      the same, for one file, with the exit status
+//   --original                desugar recursive definitions as the original does (bugs included)
 // GNU GPL v3 or later (see COPYING).
 #include <fstream>
 #include <iostream>
@@ -56,6 +57,7 @@ int main(int argc, char** argv) {
     std::vector<std::string> args(argv + 1, argv + argc);
     bool verbose = false;
     std::erase_if(args, [&](const std::string& a) { return a == "--verbose" ? (verbose = true) : false; });
+    std::erase_if(args, [&](const std::string& a) { return a == "--original" ? (christine::options().original_desugaring = true) : false; });
     if (!args.empty() && (args[0] == "test" || args[0] == "check")) return test({args.begin() + 1, args.end()}, verbose);
     if (!args.empty()) {
         std::cerr << "usage: christine [test|check FILE...] [--verbose]\n";

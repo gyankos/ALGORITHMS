@@ -1,6 +1,8 @@
 // formallogic -- tests of the Christine port:
 //  * golden: every module of the library and of the tests prints what the original prints
-//    (`mix christine.test FILE`, christine/golden/);
+//    (`mix christine.test FILE`, christine/golden/) when desugaring as the original does, and
+//    what is expected (christine/expected/) with the corrected desugaring;
+//  * the prelude's recursive functions compute what Coq computes (beq_nat 3 3 = true);
 //  * the original's ExUnit tests of the type checker (universes, η, evaluation);
 //  * tactics: a REPL session, a proof that fails, an unknown tactic;
 //  * the COtt head reduction: its normal forms are convertible to `reduce`'s.
@@ -55,7 +57,9 @@ std::string golden_body(const fs::path& g) {
     return body;
 }
 
-void test_golden() {
+/// mode original: what the original prints (christine/golden); corrected: christine/expected
+void test_golden(bool original) {
+    options().original_desugaring = original;
     int n = 0;
     for (const char* sub : {"lib", "test"})
         for (const auto& e : fs::recursive_directory_iterator(fs::path(dir) / sub)) {
@@ -64,18 +68,57 @@ void test_golden() {
             rel.replace_extension();
             std::string name;
             for (const auto& p : rel) name += (name.empty() ? "" : "_") + p.string();
-            const fs::path g = fs::path(dir) / "golden" / (name + ".txt");
+            const fs::path g = fs::path(dir) / (original ? "golden" : "expected") / (name + ".txt");
             check(fs::exists(g), "golden file for " + name);
             bool ok = false;
             std::string mod;
             const std::string got = run_file(e.path(), ok, mod);
             check(ok, name + " compiles");
             const std::string want = golden_body(g);
-            check(got == want, name + " prints what the original prints");
+            check(got == want, name + (original ? " prints what the original prints" : " prints what is expected"));
             check(read(g).find("✓ OK (" + mod + ")") != std::string::npos, name + ": module name " + mod);
             ++n;
         }
     check(n == 19, "19 modules (" + std::to_string(n) + ")");
+    options().original_desugaring = false;
+}
+
+/// The recursive definitions of the prelude compute what Coq computes (not so in the original)
+void test_corrected() {
+    Repl r(Paths::standard(), false);
+    std::string out;
+    Env env;
+    std::string printed;
+    Compiled c = compile_module("Module C.\n", printed);
+    check(c.ok, "the prelude loads");
+    auto value = [&](const std::string& src) {
+        auto lexed = lex(src);
+        auto p = parse_expression(layout(std::get<std::vector<Token>>(lexed)));
+        return to_string(normalize(c.env, desugar_expression(p.expr, c.env)));
+    };
+    auto nat = [](int n) {
+        std::string s = "Coq.nat.Zero";
+        for (int i = 0; i < n; ++i) s = "(Coq.nat.Succ " + (i ? "(" + s + ")" : s) + ")";
+        return s;
+    };
+    const std::string T = "Coq.bool.true", F = "Coq.bool.false";
+    const std::vector<std::pair<std::string, std::string>> cases = {
+        {"beq_nat 3 3", T}, {"beq_nat 2 3", F}, {"beq_nat 3 2", F}, {"leb 2 3", T}, {"leb 4 3", F}, {"leb 3 3", T},
+        {"evenb 4", T}, {"evenb 5", F}, {"evenb 0", T}, {"minus 5 2", nat(3)}, {"minus 2 5", nat(0)},
+        {"max 3 7", nat(7)}, {"max 7 3", nat(7)}, {"plus 2 3", nat(5)}, {"mult 3 2", nat(6)}};
+    for (const auto& [e, want] : cases) {
+        const std::string got = value(e);
+        check(got == want, e + " = " + want + " (got " + got + ")");
+    }
+    // and the original's desugaring, as the original computes them
+    options().original_desugaring = true;
+    Compiled o = compile_module("Module O.\n", printed);
+    {
+        auto lexed = lex("beq_nat 3 3");
+        auto p = parse_expression(layout(std::get<std::vector<Token>>(lexed)));
+        check(to_string(normalize(o.env, desugar_expression(p.expr, o.env))) == F, "the original: beq_nat 3 3 = false");
+    }
+    options().original_desugaring = false;
 }
 
 // ---------------------------------------------------------------- the original's ExUnit tests
@@ -192,7 +235,9 @@ void test_head_reduction() {
 int main(int argc, char** argv) {
     dir = argc > 1 ? argv[1] : "christine";
     with_big_stack([] {
-        test_golden();
+        test_golden(true);
+        test_golden(false);
+        test_corrected();
         test_typechecker();
         test_repl();
         test_failing_proof();

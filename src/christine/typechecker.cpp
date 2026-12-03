@@ -422,6 +422,24 @@ T reduce(const Env& e, const T& t, long fuel) {
 
 namespace {
 
+/// A constructor not yet given its inductive's parameters (λ A -> nil A: `nil` written for
+/// `nil A`) is the constructor, its parameters unknown (Any) -- unless desugaring as the
+/// original, where such a scrutinee is stuck.
+T parameters_only(const T& t) {
+    if (options().original_desugaring || !is(t, Node::K::Lam)) return t;
+    std::vector<std::string> names;
+    T b = t;
+    while (is(b, Node::K::Lam)) {
+        names.push_back(b->name);
+        b = b->b;
+    }
+    if (!is(b, Node::K::Constr) || b->args.size() != names.size() || names.size() > b->ind->params.size()) return t;
+    for (std::size_t i = 0; i < names.size(); ++i)
+        if (!is_var(b->args[i], names[i])) return t;
+    std::vector<T> any(names.size(), var("Any"));
+    return constr(b->index, b->ind, any);
+}
+
 T do_reduce(const Env& e, const T& t, long fuel) {
     if (!t) return t;
     if (is(t, Node::K::App) && is(t->a, Node::K::Ind)) return reduce(e, t->a, fuel - 1);
@@ -450,7 +468,7 @@ T do_reduce(const Env& e, const T& t, long fuel) {
         return app(f, t->b);
     }
     if (is(t, Node::K::Ind)) {
-        T target = reduce(e, t->b, fuel - 1);
+        T target = parameters_only(reduce(e, t->b, fuel - 1));
         if (is(target, Node::K::Number)) target = reduce(e, unfold_number(target->value), fuel - 1);
         if (is(target, Node::K::Constr)) {
             IndP full = t->ind;
@@ -527,7 +545,7 @@ std::optional<T> try_unfold_fixpoint(const Env& e, const T& fix, const std::vect
     for (std::size_t i = params.size(); i < args.size(); ++i) unfolded = app(unfolded, args[i]);
     const std::vector<T> taken(args.begin(), args.begin() + static_cast<long>(params.size()));
     if (is(base, Node::K::Ind)) {
-        const T r = reduce(e, base->b, fuel - 1);
+        const T r = parameters_only(reduce(e, base->b, fuel - 1));
         if (is(r, Node::K::Constr) || is(r, Node::K::Number)) return tag_ind_with_fix(unfolded, fix->name, taken);
         return std::nullopt;
     }

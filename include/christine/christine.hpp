@@ -244,6 +244,21 @@ ParseResult parse_module(const std::vector<Token>& tokens);
 ParseResult parse_expression(const std::vector<Token>& tokens);
 ParseResult parse_declaration(const std::vector<Token>& tokens);
 
+/// The desugaring of recursive definitions.  The original (lib/christine/desugar.ex) turns a
+/// recursive call f … k … into the induction hypothesis ih_k, which the eliminator computes with
+/// the other arguments of the outer call: a recursive call with other arguments (minus k j,
+/// beq_nat k j) is computed wrongly (beq_nat 3 3 = false, minus 5 2 = 5); it takes, for each
+/// constructor, the first branch naming it (Succ Zero hides Succ (Succ k)), and has no variable
+/// or wildcard patterns.  By default the port desugars as Coq does: a recursive definition is a
+/// fixpoint whose recursive calls stay calls (unfolded when the decreasing argument is a
+/// constructor), nested, numeric, variable and wildcard patterns are compiled into nested
+/// eliminators, row by row.  `original_desugaring` reproduces the original, bugs included
+/// (the golden tests compare the original's output in that mode).
+struct Options {
+    bool original_desugaring = false;
+};
+Options& options();
+
 Module desugar(const Module& m, const Env& env);
 Decl desugar_decl(const Decl& d, const Env& env);
 T desugar_expression(const T& e, const Env& env, const std::optional<std::string>& func_name = std::nullopt);

@@ -1,0 +1,9 @@
+Running Christine tests...
+✓ OK (Data.Tree)
+
+────────────────────────────────────────
+Test Summary:
+  Total:     1
+  Success:   1
+  Failures:  0
+────────────────────────────────────────
