@@ -20,7 +20,7 @@ struct Node;
 using Cost = std::shared_ptr<const Node>;
 
 struct Node {
-    enum class Kind { num, var, add, sub, mul, max, ceil_div, floor_div, pos, inf };
+    enum class Kind { num, var, add, sub, mul, max, ceil_div, floor_div, pos, inf, log2 };
     Kind kind = Kind::num;
     double value = 0;   ///< num; the divisor of ceil_div / floor_div
     std::string name;   ///< var
@@ -37,6 +37,7 @@ Cost max(Cost a, Cost b);
 Cost ceil_div(Cost a, double c);   ///< ⌈a / c⌉, c > 0
 Cost floor_div(Cost a, double c);  ///< ⌊a / c⌋, c > 0
 Cost pos(Cost a);                  ///< max(0, a)
+Cost log2(Cost a);                 ///< ⌈log₂(max(0, a) + 1)⌉: the bit length of a (monotone)
 
 /// Replace variables by expressions.
 Cost subst(const Cost& c, const std::map<std::string, Cost>& by);
@@ -54,7 +55,7 @@ struct Range {
 /// (a missing variable: (-∞, +∞)).
 Range bound(const Cost& c, const std::map<std::string, Range>& ranges);
 
-/// "O(1)", "O(n)", "O(n·m)", "O(n²)", or "unbounded": the degree in the variables.
+/// "O(1)", "O(n)", "O(n·m)", "O(n²)", "O(n·log n)", or "unbounded": the degree in the variables.
 std::string big_o(const Cost& c);
 
 }  // namespace amb::cost

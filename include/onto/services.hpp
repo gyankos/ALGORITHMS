@@ -104,6 +104,10 @@ struct SStm {
     std::optional<nat> result;
     std::string service, function;  ///< call: the callee; probe: the probe's name in `function`
     std::vector<Arg> args;
+    /// loop: an iteration bound certified elsewhere (amb::arch::Stm::bound)
+    std::optional<amb::cost::Cost> bound;
+    std::vector<Expr> bound_args;
+    std::string bound_reason;
 };
 
 SStm stm(amb::arch::Stm s);

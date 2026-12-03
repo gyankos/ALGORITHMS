@@ -437,6 +437,7 @@ Decl desugar_decl(const Decl& d, const Env& env) {
             auto ind = std::make_shared<Inductive>();
             ind->name = d.name;
             ind->params = d.binders;
+            if (d.type) ind->arity = desugar_expression(d.type, env);
             T def_res = var(d.name);
             for (const auto& [pn, pt] : d.binders) def_res = app(def_res, var(pn));
             int idx = 1;

@@ -1,0 +1,1972 @@
+// formallogic -- Christine in the orchestration language (spec/christine.hpp): extraction,
+// the reference semantics, the block machine (COtt), the cost certificate, the While code.
+// GNU GPL v3 or later (see COPYING).
+#include "spec/christine.hpp"
+
+#include <unistd.h>
+
+#include <algorithm>
+#include <filesystem>
+#include <fstream>
+#include <functional>
+#include <sstream>
+#include <stdexcept>
+
+#include "spec/generate.hpp"
+
+namespace spec::chr {
+
+namespace cost = amb::cost;
+using christine::IndP;
+using christine::Node;
+using christine::T;
+using NK = Node::K;
+
+std::size_t Ind::Ctor::kept() const { return static_cast<std::size_t>(std::count_if(args.begin(), args.end(), [](char c) { return c != 'e'; })); }
+
+// ================================================================ values
+
+namespace {
+BigInt two() { return BigInt(2); }
+BigInt power_above(const BigInt& x) {  // the least power of two > x (1 for x = 0)
+    BigInt p(1);
+    while (p <= x) p = p * two();
+    return p;
+}
+std::size_t bitlen(const BigInt& x) {
+    std::size_t n = 0;
+    for (BigInt p(1); p <= x; p = p * two()) ++n;
+    return n;
+}
+}  // namespace
+
+BigInt pair(const BigInt& x, const BigInt& y) {
+    const BigInt p = power_above(x);
+    return p * (two() * x + BigInt(1) + two() * p * y);
+}
+
+std::pair<BigInt, BigInt> unpair(const BigInt& v) {
+    if (v <= BigInt(0)) throw std::invalid_argument("unpair: not a code (" + v.to_string() + ")");
+    BigInt p(1);
+    while (BigInt::divmod_euclid(BigInt::divmod_euclid(v, p).first, two()).second.is_zero()) p = p * two();
+    const BigInt q = BigInt::divmod_euclid(BigInt::divmod_euclid(v, p).first - BigInt(1), two()).first;
+    auto [y, x] = BigInt::divmod_euclid(q, p);
+    return {x, y};
+}
+
+namespace {
+
+BigInt encode(const Ind& ind, int ctor, const std::vector<BigInt>& args) {
+    switch (ind.enc) {
+        case Ind::Enc::peano: return ctor == 0 ? BigInt(0) : args.at(0) + BigInt(1);
+        case Ind::Enc::enumeration: return BigInt(ctor);
+        case Ind::Enc::proposition: return BigInt(1);
+        case Ind::Enc::general: {
+            BigInt v(0);
+            for (std::size_t i = args.size(); i-- > 0;) v = pair(args[i], v);
+            return pair(BigInt(ctor), v);
+        }
+    }
+    return BigInt(0);
+}
+
+std::pair<int, std::vector<BigInt>> decode(const Ind& ind, const BigInt& v) {
+    switch (ind.enc) {
+        case Ind::Enc::peano:
+            if (v.is_zero()) return {0, {}};
+            return {1, {v - BigInt(1)}};
+        case Ind::Enc::enumeration: {
+            const auto c = v.to_ll();
+            if (!c || *c < 0 || static_cast<std::size_t>(*c) >= ind.ctors.size())
+                throw std::invalid_argument(v.to_string() + " is no constructor of " + ind.name);
+            return {static_cast<int>(*c), {}};
+        }
+        case Ind::Enc::proposition: throw std::invalid_argument("a proof of " + ind.name + " is not inspected");
+        case Ind::Enc::general: {
+            auto [c, rest] = unpair(v);
+            const auto ci = c.to_ll();
+            if (!ci || *ci < 0 || static_cast<std::size_t>(*ci) >= ind.ctors.size())
+                throw std::invalid_argument(v.to_string() + " is no value of " + ind.name);
+            std::vector<BigInt> args;
+            for (std::size_t i = 0; i < ind.ctors[static_cast<std::size_t>(*ci)].kept(); ++i) {
+                auto [a, r] = unpair(rest);
+                args.push_back(a);
+                rest = r;
+            }
+            return {static_cast<int>(*ci), args};
+        }
+    }
+    return {0, {}};
+}
+
+}  // namespace
+
+std::string show_value(const Program& p, int ind, const BigInt& v) {
+    if (ind < 0) return v.to_string();
+    const Ind& I = p.inds[static_cast<std::size_t>(ind)];
+    if (I.enc == Ind::Enc::peano) return v.to_string();
+    auto [c, args] = decode(I, v);
+    std::string s = I.ctors[static_cast<std::size_t>(c)].name;
+    for (const auto& a : args) s += " " + a.to_string();
+    return args.empty() ? s : "(" + s + ")";
+}
+
+// ================================================================ extraction
+
+namespace {
+
+std::string short_name(const std::string& n) { return n.substr(n.rfind('.') == std::string::npos ? 0 : n.rfind('.') + 1); }
+
+bool is_prop_name(const std::string& n) {
+    static const std::set<std::string> props = {"eq", "Eq", "le", "lt", "ge", "gt", "and", "or", "ex", "Exists", "True", "False",
+                                                "not", "iff", "Prop", "Path"};
+    return props.contains(short_name(n));
+}
+
+T head_of(T t) {
+    while (christine::is(t, NK::App)) t = t->a;
+    return t;
+}
+
+struct LVal;
+using LP = std::shared_ptr<const LVal>;
+using Scope = std::map<std::string, LP>;
+
+struct LVal {
+    enum class K { value, erased, closure, ctor, fix, ih };
+    K k = K::erased;
+    IExpr e;                 ///< value
+    T term;                  ///< closure: the λ; fix: the fixpoint
+    Scope sc;                ///< closure
+    IndP ind;                ///< ctor
+    int index = 0;           ///< ctor (from 1)
+    std::string key;         ///< fix: the definition's name
+    std::vector<LP> given;   ///< ctor, fix: the arguments so far
+};
+
+LP value(IExpr e) {
+    auto v = std::make_shared<LVal>();
+    v->k = LVal::K::value;
+    v->e = std::move(e);
+    return v;
+}
+LP erased() {
+    static const LP e = std::make_shared<LVal>();
+    return e;
+}
+IExpr var_e(const std::string& n) {
+    IExpr e;
+    e.k = IExpr::K::var;
+    e.name = n;
+    return e;
+}
+IExpr num_e(const BigInt& v) {
+    IExpr e;
+    e.k = IExpr::K::num;
+    e.value = v;
+    return e;
+}
+IExpr unit_e() {
+    IExpr e;
+    e.k = IExpr::K::unit;
+    return e;
+}
+
+class Lowering {
+public:
+    Lowering(const christine::Env& env, Program& p) : env_(env), p_(p) {}
+
+    Program run(const std::string& name, std::size_t arity) {
+        p_.entry_name = name;
+        Fun main;
+        main.name = name;
+        p_.funs.push_back(main);
+        const auto [full, ty] = global_type(name);
+        if (!ty) throw std::invalid_argument("unknown Christine name " + name);
+        // its parameters: values (from the call), erased (types, proofs); no functions from While
+        std::vector<char> kinds;
+        T t = *ty;
+        while (true) {
+            T r = christine::is(t, NK::Pi) ? t : christine::reduce(env_, t);
+            if (!christine::is(r, NK::Pi)) break;
+            kinds.push_back(classify(r->a));
+            t = r->b;
+        }
+        const std::size_t values = static_cast<std::size_t>(std::count(kinds.begin(), kinds.end(), 'v'));
+        if (std::count(kinds.begin(), kinds.end(), 'f'))
+            throw std::invalid_argument(name + " takes a function: it cannot be called from While (call it from Christine)");
+        if (values != arity)
+            throw std::invalid_argument(name + " takes " + std::to_string(values) + " argument(s) (" + std::to_string(arity) + " given)");
+        std::vector<std::string> params;
+        for (std::size_t i = 0; i < values; ++i) params.push_back("a" + std::to_string(i));
+        if (is_proposition(t)) {
+            // a theorem: its statement holds for every argument; the proof is erased
+            p_.proposition = true;
+            p_.funs[0].params = params;
+            p_.funs[0].body = unit_e();
+            p_.notes.push_back(name + " is a proposition: its proof is erased, the call returns 1");
+            return p_;
+        }
+        LP f = resolve(name, {});
+        std::size_t vi = 0;
+        for (char k : kinds) f = apply(f, k == 'v' ? value(var_e(params[vi++])) : erased());
+        p_.funs[0].params = params;
+        p_.funs[0].body = finalize(f);
+        for (std::size_t i = 0; i < p_.funs.size(); ++i) p_.funs[i].recursive = calls(p_.funs[i].body, static_cast<int>(i));
+        return p_;
+    }
+
+private:
+    const christine::Env& env_;
+    Program& p_;
+    std::map<std::string, int> inds_, memo_;
+    int fresh_ = 0;
+
+    std::string fresh(const std::string& base) {
+        std::string b;
+        for (char c : base) b += (std::isalnum(static_cast<unsigned char>(c)) || c == '_') ? c : '_';
+        if (b.empty() || std::isdigit(static_cast<unsigned char>(b[0]))) b = "v" + b;
+        return b + "_" + std::to_string(++fresh_);
+    }
+
+    static bool calls(const IExpr& e, int f) {
+        if (e.k == IExpr::K::call && e.fun == f) return true;
+        for (const auto& a : e.args)
+            if (calls(a, f)) return true;
+        for (const auto& b : e.branches)
+            if (calls(b.body, f)) return true;
+        return false;
+    }
+
+    // ---------------------------------------------------------------- names, types
+
+    std::optional<std::string> qualified(const std::string& n, const christine::PMap<T>& m) const {
+        if (m.get(n)) return n;
+        if (const auto* mod = env_.name_to_mod.get(n); mod && *mod != "local" && m.get(*mod + "." + n)) return *mod + "." + n;
+        for (const auto& [k, v] : m.map())
+            if (k.size() > n.size() && k.compare(k.size() - n.size() - 1, std::string::npos, "." + n) == 0) return k;
+        return std::nullopt;
+    }
+
+    std::pair<std::string, std::optional<T>> global_type(const std::string& n) const {
+        if (auto q = qualified(n, env_.global_ctx)) return {*q, *env_.global_ctx.get(*q)};
+        if (const auto* c = env_.ctx.find(n)) return {n, c->type};
+        return {n, std::nullopt};
+    }
+
+    /// 'e' a type or a proof (erased), 'f' a function, 'v' a value
+    char classify(const T& type) const {
+        if (!type) return 'v';
+        if (christine::is(type, NK::Universe)) return 'e';
+        if (christine::is(type, NK::Pi)) return 'f';
+        const T h = head_of(type);
+        if (christine::is(h, NK::Var)) {
+            if (h->name == "Any") return 'v';
+            if (h->name == "Set" || h->name == "Type" || h->name == "Prop") return 'e';
+            if (is_prop_name(h->name)) return 'e';
+            // a definition of a proposition (lt n m := le (Succ n) m), or a type synonym
+            if (auto q = qualified(h->name, env_.defs)) {
+                const T r = christine::reduce(env_, type);
+                if (r && r != type && !christine::deep_equal(r, type)) return classify(r);
+            }
+            return 'v';
+        }
+        if (christine::is(h, NK::Inductive)) return is_prop_name(h->ind->name) ? 'e' : 'v';
+        if (christine::is(h, NK::Lam)) {
+            const T r = christine::reduce(env_, type);
+            if (r && !christine::deep_equal(r, type)) return classify(r);
+        }
+        return 'v';
+    }
+
+    bool is_proposition(const T& concl) const { return classify(concl) == 'e' && !christine::is(concl, NK::Universe); }
+
+    int ind_index(IndP ind) {
+        if (ind->constrs_nil || ind->constrs.empty()) {
+            if (const IndP* x = env_.env.get(ind->name)) ind = *x;
+            else
+                for (const auto& [n, i] : env_.env.map())
+                    if (christine::names_match(n, ind->name)) {
+                        ind = i;
+                        break;
+                    }
+        }
+        if (auto it = inds_.find(ind->name); it != inds_.end()) return it->second;
+        Ind I;
+        I.name = ind->name;
+        I.params = ind->params.size();
+        for (const auto& c : ind->constrs) {
+            Ind::Ctor C;
+            C.name = c.name;
+            T t = c.type;
+            for (std::size_t i = 0; i < I.params && christine::is(t, NK::Pi); ++i) t = t->b;
+            for (; christine::is(t, NK::Pi); t = t->b) {
+                const T h = head_of(t->a);
+                const bool rec = (christine::is(h, NK::Var) && christine::names_match(h->name, ind->name)) ||
+                                 (christine::is(h, NK::Inductive) && christine::names_match(h->ind->name, ind->name));
+                if (rec) C.args.push_back('r');
+                else {
+                    const char k = classify(t->a);
+                    if (k == 'f')
+                        throw std::invalid_argument("the constructor " + c.name + " of " + ind->name +
+                                                    " holds a function (a W-type): its values are not first-order data");
+                    C.args.push_back(k == 'e' ? 'e' : 'v');
+                }
+            }
+            I.ctors.push_back(C);
+        }
+        if (is_prop_name(ind->name)) I.enc = Ind::Enc::proposition;
+        else if (I.ctors.size() == 2 && I.ctors[0].kept() == 0 && I.ctors[1].kept() == 1 &&
+                 std::count(I.ctors[1].args.begin(), I.ctors[1].args.end(), 'r') == 1)
+            I.enc = Ind::Enc::peano;
+        else if (std::all_of(I.ctors.begin(), I.ctors.end(), [](const Ind::Ctor& c) { return c.kept() == 0; }))
+            I.enc = Ind::Enc::enumeration;
+        else I.enc = Ind::Enc::general;
+        p_.inds.push_back(I);
+        inds_[ind->name] = static_cast<int>(p_.inds.size()) - 1;
+        return inds_[ind->name];
+    }
+
+    // ---------------------------------------------------------------- terms
+
+    LP resolve(const std::string& name, const Scope&) {
+        if (name == "Any" || name == "U-1" || name.rfind("missing_branch", 0) == 0) {
+            if (name.rfind("missing_branch", 0) == 0) return value(num_e(BigInt(0)));  // (unreachable)
+            return erased();
+        }
+        if (auto q = qualified(name, env_.defs)) {
+            const T d = *env_.defs.get(*q);
+            if (christine::is(d, NK::Fixpoint)) {
+                auto f = std::make_shared<LVal>();
+                f->k = LVal::K::fix;
+                f->term = d;
+                f->key = *q;
+                return f;
+            }
+            // a constructor: λ a0 … -> C a0 …
+            T b = d;
+            std::size_t lams = 0;
+            while (christine::is(b, NK::Lam)) {
+                b = b->b;
+                ++lams;
+            }
+            if (christine::is(b, NK::Constr) && b->args.size() == lams) {
+                auto c = std::make_shared<LVal>();
+                c->k = LVal::K::ctor;
+                c->ind = b->ind;
+                c->index = b->index;
+                return c;
+            }
+            if (christine::is(d, NK::Inductive) || christine::is(d, NK::Universe) || christine::is(d, NK::Pi)) return erased();
+            // a proof (a theorem used in a definition): erased
+            if (auto [full, ty] = global_type(*q); ty) {
+                T c = *ty;
+                while (christine::is(c, NK::Pi)) c = c->b;
+                if (is_proposition(c)) return erased();
+            }
+            return lower(d, {});  // a definition: inlined
+        }
+        if (env_.env.get(name) || qualified_ind(name)) return erased();  // a type
+        if (auto [full, ty] = global_type(name); ty) {
+            T c = *ty;
+            while (christine::is(c, NK::Pi)) c = c->b;
+            if (is_proposition(c) || christine::is(*ty, NK::Universe)) return erased();
+            throw std::invalid_argument(name + " is declared without a definition: it has no computational content");
+        }
+        throw std::invalid_argument("unknown Christine name " + name);
+    }
+    bool qualified_ind(const std::string& n) const {
+        for (const auto& [k, v] : env_.env.map())
+            if (christine::names_match(k, n)) return true;
+        return false;
+    }
+
+    LP lower(const T& t, const Scope& sc) {
+        if (!t) return erased();
+        switch (t->k) {
+            case NK::Var: {
+                if (auto it = sc.find(t->name); it != sc.end()) return it->second;
+                return resolve(t->name, sc);
+            }
+            case NK::Universe:
+            case NK::Pi:
+            case NK::Inductive: return erased();
+            case NK::Lam: {
+                auto c = std::make_shared<LVal>();
+                c->k = LVal::K::closure;
+                c->term = t;
+                c->sc = sc;
+                return c;
+            }
+            case NK::App: {
+                auto [h, args] = christine::collect_app_args(t);
+                LP f = lower(h, sc);
+                for (const auto& a : args) {
+                    if (f->k == LVal::K::value && christine::is(h, NK::Ind)) break;  // (an eliminator drops its arguments)
+                    f = apply(f, lower(a, sc));
+                }
+                return f;
+            }
+            case NK::Let: {
+                Scope s = sc;
+                for (const auto& [n, d] : t->decls) s[n] = lower(d, s);
+                return lower(t->b, s);
+            }
+            case NK::Number: return value(num_e(BigInt(t->value)));
+            case NK::Constr: {
+                auto c = std::make_shared<LVal>();
+                c->k = LVal::K::ctor;
+                c->ind = t->ind;
+                c->index = t->index;
+                for (const auto& a : t->args) c->given.push_back(lower(a, sc));
+                return complete(c);
+            }
+            case NK::Fixpoint: {
+                auto f = std::make_shared<LVal>();
+                f->k = LVal::K::fix;
+                f->term = t;
+                f->key = "fix:" + christine::to_string(t);
+                if (auto q = qualified(t->name, env_.defs); q && christine::deep_equal(*env_.defs.get(*q), t)) f->key = *q;
+                for (const auto& a : t->args) f->given.push_back(lower(a, sc));
+                return complete(f);
+            }
+            case NK::Ind: return lower_match(t, sc);
+            default: throw std::invalid_argument("cannot compile " + christine::to_string(t));
+        }
+    }
+
+    std::size_t fix_arity(const T& fix) const {
+        std::size_t n = 0;
+        for (T t = fix->a; christine::is(t, NK::Pi); t = t->b) ++n;
+        if (n == 0)
+            for (T b = fix->b; christine::is(b, NK::Lam); b = b->b) ++n;
+        return n;
+    }
+    std::size_t ctor_arity(const IndP& ind, int index) {
+        const Ind& I = p_.inds[static_cast<std::size_t>(ind_index(ind))];
+        return I.params + I.ctors[static_cast<std::size_t>(index - 1)].args.size();
+    }
+
+    LP complete(const std::shared_ptr<LVal>& v) {
+        if (v->k == LVal::K::ctor && v->given.size() == ctor_arity(v->ind, v->index)) return value(make_ctor(*v));
+        if (v->k == LVal::K::fix && v->given.size() == fix_arity(v->term)) return value(make_call(*v));
+        return v;
+    }
+
+    LP apply(const LP& f, const LP& a) {
+        switch (f->k) {
+            case LVal::K::erased: return erased();
+            case LVal::K::value: throw std::invalid_argument("a value applied to an argument (a higher-order value)");
+            case LVal::K::ih: throw std::invalid_argument("an induction hypothesis used as a function");
+            case LVal::K::closure: {
+                Scope s = f->sc;
+                s[f->term->name] = classify(f->term->a) == 'e' ? erased() : a;
+                return lower(f->term->b, s);
+            }
+            case LVal::K::ctor:
+            case LVal::K::fix: {
+                auto g = std::make_shared<LVal>(*f);
+                g->given.push_back(a);
+                return complete(g);
+            }
+        }
+        return erased();
+    }
+
+    IExpr finalize(const LP& v) {
+        switch (v->k) {
+            case LVal::K::value: return v->e;
+            case LVal::K::erased: return unit_e();
+            case LVal::K::ctor: {
+                // its parameters left out (nil for nil A)
+                const Ind& I = p_.inds[static_cast<std::size_t>(ind_index(v->ind))];
+                const auto& C = I.ctors[static_cast<std::size_t>(v->index - 1)];
+                if (v->given.size() == C.args.size()) {
+                    LVal w = *v;
+                    std::vector<LP> g(I.params, erased());
+                    g.insert(g.end(), v->given.begin(), v->given.end());
+                    w.given = g;
+                    return make_ctor(w);
+                }
+                throw std::invalid_argument("the constructor " + C.name + " applied partially");
+            }
+            case LVal::K::fix: throw std::invalid_argument("the recursive function " + v->key + " applied partially");
+            case LVal::K::closure: throw std::invalid_argument("a function where a value is expected");
+            case LVal::K::ih: throw std::invalid_argument("an induction hypothesis used as a value (a proof term)");
+        }
+        return unit_e();
+    }
+
+    IExpr make_ctor(const LVal& c) {
+        const int ii = ind_index(c.ind);
+        const Ind& I = p_.inds[static_cast<std::size_t>(ii)];
+        if (I.enc == Ind::Enc::proposition) return unit_e();
+        const auto& C = I.ctors[static_cast<std::size_t>(c.index - 1)];
+        IExpr e;
+        e.k = IExpr::K::ctor;
+        e.ind = ii;
+        e.ctor = c.index - 1;
+        for (std::size_t i = 0; i < C.args.size(); ++i)
+            if (C.args[i] != 'e') e.args.push_back(finalize(c.given[I.params + i]));
+        return e;
+    }
+
+    /// A key for a function argument, for specialisation; it must not capture local values
+    std::string fn_key(const LP& v) {
+        switch (v->k) {
+            case LVal::K::fix: {
+                std::string k = "fix:" + v->key;
+                for (const auto& g : v->given) k += "," + (g->k == LVal::K::value ? throw std::invalid_argument("a recursive function partially applied to values, as an argument") : fn_key(g));
+                return k;
+            }
+            case LVal::K::ctor: return "ctor:" + v->ind->name + "#" + std::to_string(v->index) + "/" + std::to_string(v->given.size());
+            case LVal::K::erased: return "_";
+            case LVal::K::closure: {
+                std::string k = "λ:" + christine::to_string(v->term);
+                for (const auto& [n, b] : v->sc) {
+                    if (!mentions(v->term, n)) continue;
+                    if (b->k == LVal::K::value || b->k == LVal::K::ih)
+                        throw std::invalid_argument("a function argument capturing the local value " + n +
+                                                    " (pass it as an argument instead)");
+                    k += "," + n + "=" + fn_key(b);
+                }
+                return k;
+            }
+            default: throw std::invalid_argument("a value where a function is expected");
+        }
+    }
+    static bool mentions(const T& t, const std::string& n) {
+        if (!t) return false;
+        if (christine::is(t, NK::Var)) return t->name == n;
+        if ((christine::is(t, NK::Lam) || christine::is(t, NK::Pi)) && t->name == n) return mentions(t->a, n);
+        if (mentions(t->a, n) || mentions(t->b, n)) return true;
+        for (const auto& a : t->args)
+            if (mentions(a, n)) return true;
+        for (const auto& [x, d] : t->decls)
+            if (mentions(d, n)) return true;
+        return false;
+    }
+
+    IExpr make_call(const LVal& f) {
+        // the parameters: value, function, erased
+        std::vector<std::pair<std::string, char>> ps;
+        {
+            T t = f.term->a;
+            T b = f.term->b;
+            std::size_t n = fix_arity(f.term);
+            for (std::size_t i = 0; i < n; ++i) {
+                std::string name = christine::is(b, NK::Lam) ? b->name : "p" + std::to_string(i);
+                char k = 'v';
+                if (christine::is(t, NK::Pi)) {
+                    k = classify(t->a);
+                    t = t->b;
+                } else if (christine::is(b, NK::Lam)) {
+                    k = classify(b->a);
+                }
+                if (christine::is(b, NK::Lam)) b = b->b;
+                ps.emplace_back(name, k);
+            }
+        }
+        std::string key = f.key + "(";
+        std::vector<IExpr> args;
+        for (std::size_t i = 0; i < ps.size(); ++i) {
+            const LP& a = f.given[i];
+            if (ps[i].second == 'e') continue;
+            if (ps[i].second == 'f' || (a->k != LVal::K::value && a->k != LVal::K::erased && a->k != LVal::K::ctor)) {
+                key += ps[i].first + "=" + fn_key(a) + ";";
+                continue;
+            }
+            args.push_back(finalize(a));
+        }
+        key += ")";
+        int idx;
+        if (auto it = memo_.find(key); it != memo_.end()) idx = it->second;
+        else {
+            idx = static_cast<int>(p_.funs.size());
+            memo_[key] = idx;
+            Fun fn;
+            fn.name = short_name(f.key.rfind("fix:", 0) == 0 ? f.term->name : f.key);
+            // specialised for its function arguments: name[f := …]
+            std::string spec;
+            for (std::size_t i = 0; i < ps.size(); ++i)
+                if (ps[i].second == 'f' || (f.given[i]->k != LVal::K::value && f.given[i]->k != LVal::K::erased && f.given[i]->k != LVal::K::ctor))
+                    spec += (spec.empty() ? "" : ", ") + ps[i].first + " := " + describe(f.given[i]);
+            if (!spec.empty()) fn.name += "[" + spec + "]";
+            p_.funs.push_back(fn);
+            Scope s;
+            // the fixpoint's own name: itself (its recursive calls)
+            auto self = std::make_shared<LVal>();
+            self->k = LVal::K::fix;
+            self->term = f.term;
+            self->key = f.key;
+            s[f.term->name] = self;
+            std::vector<std::string> params;
+            T b = f.term->b;
+            std::size_t i = 0;
+            for (; i < ps.size() && christine::is(b, NK::Lam); ++i, b = b->b) {
+                const LP& a = f.given[i];
+                if (ps[i].second == 'e') s[b->name] = erased();
+                else if (ps[i].second == 'f' || (a->k != LVal::K::value && a->k != LVal::K::erased && a->k != LVal::K::ctor)) s[b->name] = a;
+                else {
+                    const std::string v = fresh(b->name);
+                    params.push_back(v);
+                    s[b->name] = value(var_e(v));
+                }
+            }
+            if (i < ps.size()) throw std::invalid_argument(f.key + ": its body takes fewer arguments than its type");
+            p_.funs[static_cast<std::size_t>(idx)].params = params;
+            IExpr body = finalize(lower(b, s));
+            p_.funs[static_cast<std::size_t>(idx)].body = std::move(body);
+        }
+        IExpr e;
+        e.k = IExpr::K::call;
+        e.fun = idx;
+        e.args = std::move(args);
+        return e;
+    }
+    std::string describe(const LP& v) const {
+        switch (v->k) {
+            case LVal::K::fix: return short_name(v->key.rfind("fix:", 0) == 0 ? v->term->name : v->key);
+            case LVal::K::ctor: return v->ind->name + "#" + std::to_string(v->index);
+            case LVal::K::closure: return christine::to_string(v->term);
+            default: return "_";
+        }
+    }
+
+    LP lower_match(const T& t, const Scope& sc) {
+        const int ii = ind_index(t->ind);
+        const Ind I = p_.inds[static_cast<std::size_t>(ii)];
+        if (I.enc == Ind::Enc::proposition) throw std::invalid_argument("a match on a proof of " + I.name + " (proofs are erased)");
+        IExpr scrut = finalize(lower(t->b, sc));
+        std::string sv;
+        IExpr out;
+        if (scrut.k == IExpr::K::var) sv = scrut.name;
+        else sv = fresh("s");
+        IExpr m;
+        m.k = IExpr::K::match;
+        m.ind = ii;
+        m.args.push_back(var_e(sv));
+        for (std::size_t c = 0; c < I.ctors.size(); ++c) {
+            Branch br;
+            br.ctor = static_cast<int>(c);
+            LP f = c < t->args.size() ? lower(t->args[c], sc) : value(num_e(BigInt(0)));
+            for (char k : I.ctors[c].args) {
+                if (k == 'e') {
+                    f = apply(f, erased());
+                    continue;
+                }
+                const std::string v = fresh("x");
+                br.vars.push_back(v);
+                f = apply(f, value(var_e(v)));
+                if (k == 'r' && f->k == LVal::K::closure) {
+                    auto ih = std::make_shared<LVal>();
+                    ih->k = LVal::K::ih;
+                    f = apply(f, ih);
+                }
+            }
+            br.body = finalize(f);
+            m.branches.push_back(std::move(br));
+        }
+        if (scrut.k == IExpr::K::var) return value(m);
+        IExpr l;
+        l.k = IExpr::K::let;
+        l.name = sv;
+        l.args = {scrut, m};
+        return value(l);
+    }
+};
+
+std::string expr_text(const Program& p, const IExpr& e, int ind) {
+    const std::string pad(static_cast<std::size_t>(ind), ' ');
+    switch (e.k) {
+        case IExpr::K::var: return e.name;
+        case IExpr::K::num: return e.value.to_string();
+        case IExpr::K::unit: return "()";
+        case IExpr::K::ctor: {
+            std::string s = p.inds[static_cast<std::size_t>(e.ind)].ctors[static_cast<std::size_t>(e.ctor)].name;
+            for (const auto& a : e.args) s += " " + (a.k == IExpr::K::var || a.k == IExpr::K::num ? expr_text(p, a, ind) : "(" + expr_text(p, a, ind) + ")");
+            return s;
+        }
+        case IExpr::K::call: {
+            std::string s = p.funs[static_cast<std::size_t>(e.fun)].name + "(";
+            for (std::size_t i = 0; i < e.args.size(); ++i) s += (i ? ", " : "") + expr_text(p, e.args[i], ind);
+            return s + ")";
+        }
+        case IExpr::K::let: return "let " + e.name + " = " + expr_text(p, e.args[0], ind) + " in\n" + pad + expr_text(p, e.args[1], ind);
+        case IExpr::K::match: {
+            std::string s = "match " + expr_text(p, e.args[0], ind) + " with";
+            const Ind& I = p.inds[static_cast<std::size_t>(e.ind)];
+            for (const auto& b : e.branches) {
+                s += "\n" + pad + "| " + I.ctors[static_cast<std::size_t>(b.ctor)].name;
+                for (const auto& v : b.vars) s += " " + v;
+                s += " => " + expr_text(p, b.body, ind + 4);
+            }
+            return s + "\n" + pad + "end";
+        }
+    }
+    return "";
+}
+
+}  // namespace
+
+std::string Program::to_string() const {
+    std::string out;
+    for (std::size_t i = 0; i < funs.size(); ++i) {
+        const auto& f = funs[i];
+        out += std::string(i == 0 ? "entry " : (f.recursive ? "fixpoint " : "function ")) + f.name + "(";
+        for (std::size_t j = 0; j < f.params.size(); ++j) out += (j ? ", " : "") + f.params[j];
+        out += ") =\n  " + expr_text(*this, f.body, 2) + "\n";
+    }
+    for (const auto& n : notes) out += "-- " + n + "\n";
+    return out;
+}
+
+Program extract(const christine::Env& env, const std::string& name, std::size_t arity) {
+    Program p;
+    Lowering l(env, p);
+    return l.run(name, arity);
+}
+
+// ================================================================ the reference semantics
+
+namespace {
+struct Evaluator {
+    const Program& p;
+    std::size_t calls = 0, depth = 0;
+    BigInt eval(const IExpr& e, std::map<std::string, BigInt>& env) {
+        switch (e.k) {
+            case IExpr::K::var: return env.at(e.name);
+            case IExpr::K::num: return e.value;
+            case IExpr::K::unit: return BigInt(1);
+            case IExpr::K::ctor: {
+                std::vector<BigInt> vs;
+                for (const auto& a : e.args) vs.push_back(eval(a, env));
+                return encode(p.inds[static_cast<std::size_t>(e.ind)], e.ctor, vs);
+            }
+            case IExpr::K::call: {
+                std::vector<BigInt> vs;
+                for (const auto& a : e.args) vs.push_back(eval(a, env));
+                return call(e.fun, vs);
+            }
+            case IExpr::K::let: {
+                const BigInt v = eval(e.args[0], env);
+                auto saved = env.find(e.name) == env.end() ? std::nullopt : std::optional<BigInt>(env[e.name]);
+                env[e.name] = v;
+                BigInt r = eval(e.args[1], env);
+                if (saved) env[e.name] = *saved;
+                return r;
+            }
+            case IExpr::K::match: {
+                auto [c, vs] = decode(p.inds[static_cast<std::size_t>(e.ind)], eval(e.args[0], env));
+                const Branch& b = e.branches[static_cast<std::size_t>(c)];
+                for (std::size_t i = 0; i < b.vars.size(); ++i) env[b.vars[i]] = vs[i];
+                return eval(b.body, env);
+            }
+        }
+        return BigInt(0);
+    }
+    BigInt call(int f, const std::vector<BigInt>& args) {
+        ++calls;
+        if (++depth > 100000) throw std::runtime_error("too deep a recursion");
+        const Fun& fn = p.funs[static_cast<std::size_t>(f)];
+        std::map<std::string, BigInt> env;
+        for (std::size_t i = 0; i < fn.params.size(); ++i) env[fn.params[i]] = args.at(i);
+        BigInt r = eval(fn.body, env);
+        --depth;
+        return r;
+    }
+};
+}  // namespace
+
+BigInt evaluate(const Program& p, const std::vector<BigInt>& args, std::size_t* calls) {
+    Evaluator ev{p};
+    BigInt r = ev.call(0, args);
+    if (calls) *calls = ev.calls;
+    return r;
+}
+
+// ================================================================ the block machine
+
+namespace {
+
+class Builder {
+public:
+    Builder(const Program& p, Machine& m) : p_(p), m_(m) {}
+
+    void run() {
+        m_.entry.assign(p_.funs.size(), 0);
+        m_.regs.assign(p_.funs.size(), {});
+        m_.params.assign(p_.funs.size(), {});
+        m_.block_count.assign(p_.funs.size(), 0);
+        for (std::size_t f = 0; f < p_.funs.size(); ++f) {
+            fun_ = static_cast<int>(f);
+            temps_ = 0;
+            for (const auto& x : p_.funs[f].params) m_.params[f].push_back(reg(x));
+            for (const auto& r : m_.params[f]) note(r);
+            cur_ = open();
+            m_.entry[f] = cur_;
+            const std::string rv = reg("result");
+            note(rv);
+            emit(p_.funs[f].body, rv);
+            Block& b = blk(cur_);
+            b.term = Block::Term::ret;
+            b.value = rv;
+        }
+        m_.registers.insert({"pc", "sp", "rv", "tp", "tq", "tx"});
+        for (const auto& b : m_.blocks) ++m_.block_count[static_cast<std::size_t>(b.fun)];
+    }
+
+private:
+    const Program& p_;
+    Machine& m_;
+    int fun_ = 0, cur_ = 0, temps_ = 0;
+
+    std::string reg(const std::string& x) const { return "f" + std::to_string(fun_) + "." + x; }
+    std::string temp() {
+        const std::string r = reg("t" + std::to_string(++temps_));
+        note(r);
+        return r;
+    }
+    void note(const std::string& r) {
+        auto& v = m_.regs[static_cast<std::size_t>(fun_)];
+        if (std::find(v.begin(), v.end(), r) == v.end()) v.push_back(r);
+        m_.registers.insert(r);
+    }
+    int open() {
+        Block b;
+        b.id = static_cast<int>(m_.blocks.size()) + 1;
+        b.fun = fun_;
+        m_.blocks.push_back(b);
+        return b.id;
+    }
+    Block& blk(int id) { return m_.blocks[static_cast<std::size_t>(id - 1)]; }
+    void add(Instr i) { blk(cur_).code.push_back(std::move(i)); }
+    void set_num(const std::string& d, const BigInt& v) {
+        Instr i;
+        i.k = Instr::K::set_num;
+        i.dst = d;
+        i.num = v;
+        add(i);
+    }
+    void copy(const std::string& d, const std::string& a) {
+        Instr i;
+        i.k = Instr::K::copy;
+        i.dst = d;
+        i.a = a;
+        add(i);
+    }
+
+    void emit(const IExpr& e, const std::string& dst) {
+        switch (e.k) {
+            case IExpr::K::var: {
+                const std::string r = reg(e.name);
+                note(r);
+                copy(dst, r);
+                return;
+            }
+            case IExpr::K::num: set_num(dst, e.value); return;
+            case IExpr::K::unit: set_num(dst, BigInt(1)); return;
+            case IExpr::K::let: {
+                const std::string r = reg(e.name);
+                note(r);
+                emit(e.args[0], r);
+                emit(e.args[1], dst);
+                return;
+            }
+            case IExpr::K::ctor: {
+                std::vector<std::string> as;
+                for (const auto& a : e.args) {
+                    const std::string t = temp();
+                    emit(a, t);
+                    as.push_back(t);
+                }
+                const Ind& I = p_.inds[static_cast<std::size_t>(e.ind)];
+                switch (I.enc) {
+                    case Ind::Enc::peano:
+                        if (e.ctor == 0) set_num(dst, BigInt(0));
+                        else {
+                            Instr i;
+                            i.k = Instr::K::inc;
+                            i.dst = dst;
+                            i.a = as[0];
+                            add(i);
+                        }
+                        return;
+                    case Ind::Enc::enumeration: set_num(dst, BigInt(e.ctor)); return;
+                    case Ind::Enc::proposition: set_num(dst, BigInt(1)); return;
+                    case Ind::Enc::general: {
+                        const std::string acc = temp();
+                        set_num(acc, BigInt(0));
+                        for (std::size_t i = as.size(); i-- > 0;) {
+                            Instr x;
+                            x.k = Instr::K::pair;
+                            x.dst = acc;
+                            x.a = as[i];
+                            x.b = acc;
+                            add(x);
+                        }
+                        const std::string c = temp();
+                        set_num(c, BigInt(e.ctor));
+                        Instr x;
+                        x.k = Instr::K::pair;
+                        x.dst = dst;
+                        x.a = c;
+                        x.b = acc;
+                        add(x);
+                        return;
+                    }
+                }
+                return;
+            }
+            case IExpr::K::call: {
+                std::vector<std::string> as;
+                for (const auto& a : e.args) {
+                    const std::string t = temp();
+                    emit(a, t);
+                    as.push_back(t);
+                }
+                const int cont = open();
+                Block& b = blk(cur_);
+                b.term = Block::Term::call;
+                b.callee = e.fun;
+                b.args = as;
+                b.next = cont;
+                cur_ = cont;
+                // the continuation (the caller's registers restored by the return): the result
+                copy(dst, "rv");
+                return;
+            }
+            case IExpr::K::match: {
+                const IExpr& s = e.args[0];
+                std::string sr = reg(s.name);
+                note(sr);
+                const Ind& I = p_.inds[static_cast<std::size_t>(e.ind)];
+                const int join = open();
+                std::string ctor_reg = sr, rest;
+                if (I.enc == Ind::Enc::general) {
+                    ctor_reg = temp();
+                    rest = temp();
+                    Instr u;
+                    u.k = Instr::K::unpair;
+                    u.dst = ctor_reg;
+                    u.dst2 = rest;
+                    u.a = sr;
+                    add(u);
+                }
+                // a chain of tests on the constructor
+                for (std::size_t c = 0; c < e.branches.size(); ++c) {
+                    const Branch& br = e.branches[c];
+                    const int body = open();
+                    const bool last = c + 1 == e.branches.size();
+                    const int next = last ? 0 : open();
+                    Block& b = blk(cur_);
+                    if (last) {
+                        b.term = Block::Term::jump;
+                        b.next = body;
+                    } else {
+                        b.term = Block::Term::branch;
+                        b.test = ctor_reg;
+                        b.with = BigInt(static_cast<long long>(c));
+                        b.next = body;
+                        b.other = next;
+                    }
+                    cur_ = body;
+                    if (I.enc == Ind::Enc::peano && c == 1) {
+                        const std::string k = reg(br.vars[0]);
+                        note(k);
+                        Instr d;
+                        d.k = Instr::K::dec;
+                        d.dst = k;
+                        d.a = sr;
+                        add(d);
+                    } else if (I.enc == Ind::Enc::general) {
+                        const std::string r = temp();
+                        copy(r, rest);
+                        for (const auto& v : br.vars) {
+                            const std::string x = reg(v);
+                            note(x);
+                            Instr u;
+                            u.k = Instr::K::unpair;
+                            u.dst = x;
+                            u.dst2 = r;
+                            u.a = r;
+                            add(u);
+                        }
+                    }
+                    emit(br.body, dst);
+                    Block& end = blk(cur_);
+                    end.term = Block::Term::jump;
+                    end.next = join;
+                    cur_ = next;
+                }
+                cur_ = join;
+                return;
+            }
+        }
+    }
+};
+
+}  // namespace
+
+Machine compile(const Program& p) {
+    Machine m;
+    Builder b(p, m);
+    b.run();
+    return m;
+}
+
+// ---------------------------------------------------------------- its semantics
+
+BlockMachine::BlockMachine(const Machine& m) : m_(m) {
+    add_rule([](const std::shared_ptr<Config>& c) { return (bool)c; },
+             [this](language_semantics<Config, std::string, Config>*, const std::shared_ptr<Config>& c) {
+                 std::vector<std::pair<std::string, std::shared_ptr<Config>>> out;
+                 if (auto n = step(*c)) out.emplace_back("b" + c->regs.at("pc").to_string(), std::make_shared<Config>(*n));
+                 return out;
+             });
+}
+
+std::shared_ptr<Config> BlockMachine::start(const std::vector<BigInt>& args) const {
+    auto c = std::make_shared<Config>();
+    for (const auto& r : m_.registers) c->regs[r] = BigInt(0);
+    for (std::size_t i = 0; i < m_.params[0].size(); ++i) c->regs[m_.params[0][i]] = args.at(i);
+    c->regs["pc"] = BigInt(m_.entry[0]);
+    return c;
+}
+
+std::optional<Config> BlockMachine::step(const Config& c0) const {
+    const auto pc = c0.regs.at("pc").to_ll();
+    if (!pc || *pc == 0) return std::nullopt;
+    Config c = c0;
+    auto& R = c.regs;
+    const Block& b = m_.blocks.at(static_cast<std::size_t>(*pc - 1));
+    for (const auto& i : b.code) switch (i.k) {
+            case Instr::K::set_num: R[i.dst] = i.num; break;
+            case Instr::K::copy: R[i.dst] = R.at(i.a); break;
+            case Instr::K::inc: R[i.dst] = R.at(i.a) + BigInt(1); break;
+            case Instr::K::dec: R[i.dst] = R.at(i.a) - BigInt(1); break;
+            case Instr::K::pair: R[i.dst] = pair(R.at(i.a), R.at(i.b)); break;
+            case Instr::K::unpair: {
+                auto [x, y] = unpair(R.at(i.a));
+                R[i.dst] = x;
+                R[i.dst2] = y;
+                break;
+            }
+        }
+    switch (b.term) {
+        case Block::Term::jump: R["pc"] = BigInt(b.next); break;
+        case Block::Term::halt: R["pc"] = BigInt(0); break;
+        case Block::Term::branch: R["pc"] = BigInt(R.at(b.test) == b.with ? b.next : b.other); break;
+        case Block::Term::call: {
+            // push the caller's registers, then the continuation; the arguments into the callee's parameters
+            std::vector<BigInt> vals;
+            for (const auto& a : b.args) vals.push_back(R.at(a));
+            for (const auto& r : m_.regs[static_cast<std::size_t>(b.fun)]) R["sp"] = pair(R.at(r), R.at("sp"));
+            R["sp"] = pair(BigInt(b.next), R.at("sp"));
+            const auto& ps = m_.params[static_cast<std::size_t>(b.callee)];
+            for (std::size_t k = 0; k < ps.size(); ++k) R[ps[k]] = vals[k];
+            R["pc"] = BigInt(m_.entry[static_cast<std::size_t>(b.callee)]);
+            break;
+        }
+        case Block::Term::ret: {
+            R["rv"] = R.at(b.value);
+            if (R.at("sp").is_zero()) R["pc"] = BigInt(0);
+            else {
+                auto [cont, sp] = unpair(R.at("sp"));
+                R["sp"] = sp;
+                // the caller's registers (those of the continuation's function), in reverse
+                const Block& k = m_.blocks.at(static_cast<std::size_t>(cont.to_ll().value() - 1));
+                const auto& regs = m_.regs[static_cast<std::size_t>(k.fun)];
+                for (std::size_t j = regs.size(); j-- > 0;) {
+                    auto [v, s2] = unpair(R.at("sp"));
+                    R[regs[j]] = v;
+                    R["sp"] = s2;
+                }
+                R["pc"] = cont;
+            }
+            break;
+        }
+    }
+    return c;
+}
+
+std::pair<BigInt, std::size_t> BlockMachine::run(const std::vector<BigInt>& args, std::size_t max_steps) const {
+    Config c = *start(args);
+    std::size_t n = 0;
+    while (auto next = step(c)) {
+        c = std::move(*next);
+        if (++n > max_steps) throw std::runtime_error("the machine exceeded " + std::to_string(max_steps) + " steps");
+    }
+    return {c.regs.at("rv"), n};
+}
+
+// ================================================================ the cost certificate
+
+namespace {
+
+using cost::Cost;
+
+struct M {
+    Cost v, b;  ///< value (for a non-Peano code: a bound on the numbers it holds), bit length
+};
+M mmax(const M& x, const M& y) { return {cost::max(x.v, y.v), cost::max(x.b, y.b)}; }
+M msubst(const M& m, const std::map<std::string, Cost>& by) { return {cost::subst(m.v, by), cost::subst(m.b, by)}; }
+Cost bits_of(const BigInt& v) { return cost::num(static_cast<double>(bitlen(v))); }
+
+/// The coefficient of the variables `xs` in c, if c is additive in them (they occur under
+/// sums, maxima and max(0, ·) only); -1 otherwise
+int coefficient(const Cost& c, const std::set<std::string>& xs) {
+    const auto vs = cost::vars(c);
+    bool any = false;
+    for (const auto& x : xs) any = any || vs.contains(x);
+    if (!any) return 0;
+    switch (c->kind) {
+        case cost::Node::Kind::var: return xs.contains(c->name) ? 1 : 0;
+        case cost::Node::Kind::add: {
+            const int a = coefficient(c->kids[0], xs), b = coefficient(c->kids[1], xs);
+            return a < 0 || b < 0 ? -1 : a + b;
+        }
+        case cost::Node::Kind::max: {
+            const int a = coefficient(c->kids[0], xs), b = coefficient(c->kids[1], xs);
+            return a < 0 || b < 0 ? -1 : std::max(a, b);
+        }
+        case cost::Node::Kind::pos: return coefficient(c->kids[0], xs);
+        default: return -1;
+    }
+}
+
+std::map<std::string, Cost> zero(const std::set<std::string>& xs) {
+    std::map<std::string, Cost> z;
+    for (const auto& x : xs) z[x] = cost::num(0);
+    return z;
+}
+
+struct Summary {
+    Cost blocks;  ///< in the parameters' placeholders π<i>v, π<i>b
+    M result;
+    Cost bits;    ///< of every value handled
+    bool done = false;
+};
+
+class Analysis {
+public:
+    Analysis(const Program& p, const Machine& m) : p_(p), m_(m), sums_(p.funs.size()) {}
+    std::vector<std::string> notes;
+
+    const Summary& summary(int f) {
+        Summary& s = sums_[static_cast<std::size_t>(f)];
+        if (s.done) return s;
+        s.done = true;  // (no mutual recursion: a fixpoint calls only itself and earlier ones)
+        s = compute(f);
+        s.done = true;
+        return s;
+    }
+
+private:
+    const Program& p_;
+    const Machine& m_;
+    std::vector<Summary> sums_;
+
+    static Cost pv(std::size_t i) { return cost::var("π" + std::to_string(i) + "v"); }
+    static Cost pb(std::size_t i) { return cost::var("π" + std::to_string(i) + "b"); }
+
+    struct Site {
+        std::vector<const IExpr*> args;
+        std::vector<M> measures;
+        std::string ih;
+    };
+    struct Ctx {
+        int self = -1;
+        std::map<std::string, M> env;
+        std::map<std::string, std::string> parent;  ///< a pattern variable ↦ the variable it was taken from
+        std::map<std::string, int> matched;         ///< a variable ↦ the inductive it is matched as
+        std::vector<Site> sites;
+        Cost bits = cost::num(0);
+        int ih = 0;
+    };
+
+    std::pair<M, Cost> go(const IExpr& e, Ctx& c) {
+        auto note_bits = [&](const M& m) { c.bits = cost::max(c.bits, m.b); };
+        switch (e.k) {
+            case IExpr::K::var: return {c.env.at(e.name), cost::num(0)};
+            case IExpr::K::num: return {{cost::num(e.value.to_double()), bits_of(e.value)}, cost::num(0)};
+            case IExpr::K::unit: return {{cost::num(1), cost::num(1)}, cost::num(0)};
+            case IExpr::K::let: {
+                auto [m, k] = go(e.args[0], c);
+                c.env[e.name] = m;
+                auto [r, k2] = go(e.args[1], c);
+                return {r, cost::add(k, k2)};
+            }
+            case IExpr::K::ctor: {
+                Cost k = cost::num(0);
+                std::vector<M> as;
+                for (const auto& a : e.args) {
+                    auto [m, kk] = go(a, c);
+                    as.push_back(m);
+                    k = cost::add(k, kk);
+                }
+                const Ind& I = p_.inds[static_cast<std::size_t>(e.ind)];
+                M r;
+                switch (I.enc) {
+                    case Ind::Enc::peano:
+                        r = e.ctor == 0 ? M{cost::num(0), cost::num(0)} : M{cost::add(as[0].v, cost::num(1)), cost::add(as[0].b, cost::num(1))};
+                        break;
+                    case Ind::Enc::enumeration: r = {cost::num(e.ctor), bits_of(BigInt(e.ctor))}; break;
+                    case Ind::Enc::proposition: r = {cost::num(1), cost::num(1)}; break;
+                    case Ind::Enc::general: {
+                        Cost bits = cost::num(0), v = cost::num(0);
+                        for (std::size_t i = as.size(); i-- > 0;) {
+                            bits = cost::add(cost::add(cost::mul(cost::num(2), as[i].b), bits), cost::num(2));
+                            v = cost::max(v, as[i].v);
+                        }
+                        bits = cost::add(cost::add(cost::mul(cost::num(2), bits_of(BigInt(e.ctor))), bits), cost::num(2));
+                        r = {v, bits};
+                        break;
+                    }
+                }
+                note_bits(r);
+                return {r, k};
+            }
+            case IExpr::K::call: {
+                Cost k = cost::num(0);
+                std::vector<M> as;
+                for (const auto& a : e.args) {
+                    auto [m, kk] = go(a, c);
+                    as.push_back(m);
+                    k = cost::add(k, kk);
+                }
+                if (e.fun == c.self) {
+                    Site s;
+                    for (const auto& a : e.args) s.args.push_back(&a);
+                    s.measures = as;
+                    s.ih = "@ih" + std::to_string(++c.ih);
+                    c.sites.push_back(s);
+                    return {{cost::var(s.ih + "v"), cost::var(s.ih + "b")}, k};
+                }
+                const Summary& g = summary(e.fun);
+                std::map<std::string, Cost> by;
+                for (std::size_t i = 0; i < as.size(); ++i) {
+                    by["π" + std::to_string(i) + "v"] = as[i].v;
+                    by["π" + std::to_string(i) + "b"] = as[i].b;
+                }
+                const M r = msubst(g.result, by);
+                c.bits = cost::max(c.bits, cost::subst(g.bits, by));
+                note_bits(r);
+                return {r, cost::add(k, cost::subst(g.blocks, by))};
+            }
+            case IExpr::K::match: {
+                const std::string& sv = e.args[0].name;
+                const M ms = c.env.at(sv);
+                c.matched[sv] = e.ind;
+                const Ind& I = p_.inds[static_cast<std::size_t>(e.ind)];
+                std::optional<M> r;
+                Cost k = cost::num(0);
+                for (const auto& br : e.branches) {
+                    for (const auto& v : br.vars) {
+                        c.env[v] = ms;  // a part of the scrutinee: no larger
+                        c.parent[v] = sv;
+                    }
+                    (void)I;
+                    auto [m, kk] = go(br.body, c);
+                    r = r ? mmax(*r, m) : m;
+                    k = cost::max(k, kk);
+                }
+                return {r ? *r : M{cost::num(0), cost::num(0)}, k};
+            }
+        }
+        return {{cost::num(0), cost::num(0)}, cost::num(0)};
+    }
+
+    bool below(const Ctx& c, std::string v, const std::string& root) const {
+        // v is a proper part of root (taken from it by matches)
+        while (true) {
+            auto it = c.parent.find(v);
+            if (it == c.parent.end()) return false;
+            if (it->second == root) return true;
+            v = it->second;
+        }
+    }
+
+    /// (base, step, the most induction hypotheses in one alternative), or nullopt if not additive
+    std::optional<std::tuple<Cost, Cost, int>> split(const Cost& c, const std::set<std::string>& ihs) {
+        const auto vs = cost::vars(c);
+        int n = 0;
+        for (const auto& x : ihs)
+            if (vs.contains(x)) ++n;
+        if (n == 0) return std::make_tuple(c, cost::num(0), 0);
+        if (c->kind == cost::Node::Kind::max) {
+            auto a = split(c->kids[0], ihs), b = split(c->kids[1], ihs);
+            if (!a || !b) return std::nullopt;
+            return std::make_tuple(cost::max(std::get<0>(*a), std::get<0>(*b)), cost::max(std::get<1>(*a), std::get<1>(*b)),
+                                   std::max(std::get<2>(*a), std::get<2>(*b)));
+        }
+        for (const auto& x : ihs)
+            if (vs.contains(x) && coefficient(c, {x}) != 1) return std::nullopt;
+        return std::make_tuple(cost::num(0), cost::subst(c, zero(ihs)), n);
+    }
+
+    Summary compute(int f) {
+        const Fun& fn = p_.funs[static_cast<std::size_t>(f)];
+        Ctx c;
+        c.self = fn.recursive ? f : -1;
+        for (std::size_t i = 0; i < fn.params.size(); ++i) {
+            c.env[fn.params[i]] = {pv(i), pb(i)};
+            c.bits = cost::max(c.bits, pb(i));
+        }
+        auto [R, body] = go(fn.body, c);
+        const Cost B = cost::num(static_cast<double>(m_.block_count[static_cast<std::size_t>(f)]));
+        Summary s;
+        if (!fn.recursive) {
+            s.blocks = cost::add(B, body);
+            s.result = R;
+            s.bits = cost::max(c.bits, R.b);
+            return s;
+        }
+        auto unbounded = [&](const std::string& why) {
+            notes.push_back(fn.name + ": " + why + " -- no certified bound");
+            s.blocks = cost::infinite();
+            s.result = {cost::infinite(), cost::infinite()};
+            s.bits = cost::infinite();
+            return s;
+        };
+        // the decreasing parameter: every recursive call is on a proper part of it
+        std::optional<std::size_t> dec;
+        for (std::size_t i = 0; i < fn.params.size() && !dec; ++i) {
+            bool all = true;
+            for (const auto& site : c.sites)
+                all = all && site.args[i]->k == IExpr::K::var && below(c, site.args[i]->name, fn.params[i]);
+            if (all) dec = i;
+        }
+        if (!dec) return unbounded("no argument decreases structurally in every recursive call");
+        // the recursive calls of one activation are on disjoint parts
+        for (std::size_t a = 0; a < c.sites.size(); ++a)
+            for (std::size_t b = a + 1; b < c.sites.size(); ++b) {
+                const std::string& x = c.sites[a].args[*dec]->name;
+                const std::string& y = c.sites[b].args[*dec]->name;
+                if (x == y || below(c, x, y) || below(c, y, x))
+                    return unbounded("two recursive calls on overlapping parts of " + fn.params[*dec] + " (exponential)");
+            }
+        const auto mi = c.matched.find(fn.params[*dec]);
+        const bool peano = mi != c.matched.end() && p_.inds[static_cast<std::size_t>(mi->second)].enc == Ind::Enc::peano;
+        // the activations: at most the size of the decreasing argument, + 1
+        const Cost N = cost::add(peano ? pv(*dec) : pb(*dec), cost::num(1));
+        std::set<std::string> ihs;
+        for (const auto& site : c.sites) {
+            ihs.insert(site.ih + "v");
+            ihs.insert(site.ih + "b");
+        }
+        // the other arguments along the recursion: x + N·growth
+        std::map<std::string, Cost> Y;
+        std::set<std::string> fixed;
+        for (std::size_t j = 0; j < fn.params.size(); ++j) {
+            const std::string xv = "π" + std::to_string(j) + "v", xb = "π" + std::to_string(j) + "b";
+            if (j == *dec) {
+                fixed.insert(xv);
+                fixed.insert(xb);
+                continue;
+            }
+            bool grows = false;
+            for (const auto& site : c.sites) {
+                const M& a = site.measures[j];
+                for (const auto& [comp, x] : {std::pair{a.v, xv}, std::pair{a.b, xb}}) {
+                    if (coefficient(comp, ihs) != 0) return unbounded("an argument depends on a recursive call's result");
+                    const int k = coefficient(comp, {x});
+                    if (k < 0 || k > 1) return unbounded("the argument " + fn.params[j] + " grows more than additively");
+                    if (!(cost::show(cost::subst(comp, {{x, cost::num(0)}})) == "0")) grows = true;
+                }
+            }
+            if (!grows) {
+                fixed.insert(xv);
+                fixed.insert(xb);
+            }
+        }
+        for (std::size_t j = 0; j < fn.params.size(); ++j) {
+            const std::string xv = "π" + std::to_string(j) + "v", xb = "π" + std::to_string(j) + "b";
+            if (fixed.contains(xv)) continue;
+            Cost gv = cost::num(0), gb = cost::num(0);
+            for (const auto& site : c.sites) {
+                const Cost cv = cost::subst(site.measures[j].v, {{xv, cost::num(0)}});
+                const Cost cb = cost::subst(site.measures[j].b, {{xb, cost::num(0)}});
+                for (const auto& v : cost::vars(cv))
+                    if (!fixed.contains(v)) return unbounded("the growth of " + fn.params[j] + " depends on another growing argument");
+                for (const auto& v : cost::vars(cb))
+                    if (!fixed.contains(v)) return unbounded("the growth of " + fn.params[j] + " depends on another growing argument");
+                gv = cost::max(gv, cv);
+                gb = cost::max(gb, cb);
+            }
+            Y[xv] = cost::add(cost::var(xv), cost::mul(N, gv));
+            Y[xb] = cost::add(cost::var(xb), cost::mul(N, gb));
+        }
+        // the result: a base case, plus a constant per level (per activation, with several calls)
+        auto solve = [&](const Cost& r, const std::set<std::string>& own) -> std::optional<Cost> {
+            auto sp = split(r, own);
+            if (!sp) return std::nullopt;
+            auto [base, step, n] = *sp;
+            for (const auto& v : cost::vars(step))
+                if (ihs.contains(v)) return std::nullopt;
+            return n <= 1 ? cost::add(base, cost::mul(N, step)) : cost::mul(N, cost::add(base, step));
+        };
+        std::set<std::string> ihv, ihb;
+        for (const auto& site : c.sites) {
+            ihv.insert(site.ih + "v");
+            ihb.insert(site.ih + "b");
+        }
+        if (coefficient(R.v, ihb) != 0 || coefficient(R.b, ihv) != 0) {
+            // (a result's value from a result's size, or the converse: bound both by the larger)
+        }
+        auto Sv = solve(R.v, ihv), Sb = solve(R.b, ihb);
+        if (!Sv || !Sb) return unbounded("its result grows more than additively along the recursion");
+        M S{cost::subst(*Sv, Y), cost::subst(*Sb, Y)};
+        std::map<std::string, Cost> by = Y;
+        for (const auto& site : c.sites) {
+            by[site.ih + "v"] = S.v;
+            by[site.ih + "b"] = S.b;
+        }
+        s.result = S;
+        s.blocks = cost::mul(N, cost::add(B, cost::subst(body, by)));
+        s.bits = cost::max(cost::subst(c.bits, by), S.b);
+        return s;
+    }
+};
+
+}  // namespace
+
+Certificate certify(const Program& p, const Machine& m) {
+    Certificate c;
+    if (p.proposition) {
+        c.blocks = cost::num(static_cast<double>(m.block_count[0]));
+        c.bits = cost::num(1);
+        c.result = cost::num(1);
+        return c;
+    }
+    Analysis a(p, m);
+    const Summary& s = a.summary(0);
+    std::map<std::string, Cost> by;
+    for (std::size_t i = 0; i < p.funs[0].params.size(); ++i) {
+        by["π" + std::to_string(i) + "v"] = cost::var("@" + std::to_string(i));
+        by["π" + std::to_string(i) + "b"] = cost::log2(cost::var("@" + std::to_string(i)));
+    }
+    c.blocks = cost::subst(s.blocks, by);
+    // the program counters pushed on the stack are values too
+    c.bits = cost::max(cost::subst(s.bits, by), cost::num(static_cast<double>(bitlen(BigInt(static_cast<long long>(m.blocks.size()))))));
+    c.result = cost::subst(s.result.v, by);
+    c.notes = a.notes;
+    return c;
+}
+
+// ================================================================ While
+
+namespace {
+
+Expr num_x(long long v) {
+    Expr e;
+    e.kind = Expr::Kind::number;
+    e.value = mdf::Rational(BigInt(v));
+    return e;
+}
+Expr num_x(const BigInt& v) {
+    Expr e;
+    e.kind = Expr::Kind::number;
+    e.value = mdf::Rational(v);
+    return e;
+}
+Target tgt(const std::string& n) {
+    Target t;
+    t.name = n;
+    t.path = {n};
+    return t;
+}
+Expr rd(const std::string& n) {
+    Expr e;
+    e.kind = Expr::Kind::target;
+    e.target = tgt(n);
+    return e;
+}
+Expr bin(char op, Expr a, Expr b) {
+    Expr e;
+    e.kind = Expr::Kind::binary;
+    e.op = op;
+    e.kids = {std::move(a), std::move(b)};
+    return e;
+}
+Expr fn(const std::string& f, Expr a, Expr b) {
+    Expr e;
+    e.kind = Expr::Kind::apply;
+    e.target = tgt(f);
+    e.kids = {std::move(a), std::move(b)};
+    return e;
+}
+Cond cmp(const std::string& op, Expr a, Expr b) {
+    Cond c;
+    c.kind = Cond::Kind::compare;
+    c.op = op;
+    c.sides = {std::move(a), std::move(b)};
+    return c;
+}
+Cond conj(Cond a, Cond b) {
+    Cond c;
+    c.kind = Cond::Kind::conjunction;
+    c.kids = {std::move(a), std::move(b)};
+    return c;
+}
+Statement assign(const std::string& x, Expr v) {
+    Statement s;
+    s.kind = Statement::Kind::assign;
+    s.target = tgt(x);
+    s.value = std::move(v);
+    return s;
+}
+Statement ite(Cond c, std::vector<Statement> t, std::vector<Statement> f) {
+    Statement s;
+    s.kind = Statement::Kind::ite;
+    s.cond = std::move(c);
+    s.body = std::move(t);
+    s.otherwise = std::move(f);
+    return s;
+}
+Statement loop(Cond c, std::vector<Statement> body, const Cost& bound, std::vector<Expr> args, const std::string& why) {
+    Statement s;
+    s.kind = Statement::Kind::loop;
+    s.cond = std::move(c);
+    s.body = std::move(body);
+    s.bound = bound;
+    s.bound_args = std::move(args);
+    s.bound_reason = why;
+    return s;
+}
+
+struct Writer {
+    const Machine& m;
+    const std::string prefix;
+    Cost inner;                    ///< the bound of the pairing's loops
+    std::vector<Expr> bound_args;
+    std::set<std::string> locals;
+
+    std::string r(const std::string& reg) {
+        std::string s = prefix;
+        for (char c : reg) s += (std::isalnum(static_cast<unsigned char>(c)) || c == '_') ? c : '_';
+        locals.insert(s);
+        return s;
+    }
+
+    /// dst := ⟨a, b⟩ (b read before dst is written)
+    void pair(std::vector<Statement>& out, const std::string& dst, const Expr& a, const Expr& b) {
+        const std::string p = r("tp");
+        out.push_back(assign(p, num_x(1)));
+        out.push_back(loop(cmp("<=", rd(p), a), {assign(p, bin('*', rd(p), num_x(2)))}, inner, bound_args,
+                           "the bit length of a value (Christine: certified)"));
+        out.push_back(assign(dst, bin('*', rd(p), bin('+', bin('+', bin('*', num_x(2), a), num_x(1)), bin('*', bin('*', num_x(2), rd(p)), b)))));
+    }
+    /// (d1, d2) := unpair(v) (v read before d1, d2 are written)
+    void unpair(std::vector<Statement>& out, const std::string& d1, const std::string& d2, const std::string& v) {
+        const std::string p = r("tp"), q = r("tq");
+        out.push_back(assign(p, num_x(1)));
+        out.push_back(loop(conj(cmp(">", rd(v), num_x(0)), cmp("==", fn("mod", fn("idiv", rd(v), rd(p)), num_x(2)), num_x(0))),
+                           {assign(p, bin('*', rd(p), num_x(2)))}, inner, bound_args, "the bit length of a value (Christine: certified)"));
+        out.push_back(assign(q, fn("idiv", bin('-', fn("idiv", rd(v), rd(p)), num_x(1)), num_x(2))));
+        out.push_back(assign(d1, fn("mod", rd(q), rd(p))));
+        out.push_back(assign(d2, fn("idiv", rd(q), rd(p))));
+    }
+
+    std::vector<Statement> block(const Block& b) {
+        std::vector<Statement> out;
+        for (const auto& i : b.code) switch (i.k) {
+                case Instr::K::set_num: out.push_back(assign(r(i.dst), num_x(i.num))); break;
+                case Instr::K::copy: out.push_back(assign(r(i.dst), rd(r(i.a)))); break;
+                case Instr::K::inc: out.push_back(assign(r(i.dst), bin('+', rd(r(i.a)), num_x(1)))); break;
+                case Instr::K::dec: out.push_back(assign(r(i.dst), bin('-', rd(r(i.a)), num_x(1)))); break;
+                case Instr::K::pair: pair(out, r(i.dst), rd(r(i.a)), rd(r(i.b))); break;
+                case Instr::K::unpair: {
+                    // (into temporaries when the code is read: dst2 may be the code itself)
+                    const std::string x = r("tx");
+                    unpair(out, x, r(i.dst2), r(i.a));
+                    out.push_back(assign(r(i.dst), rd(x)));
+                    break;
+                }
+            }
+        const std::string pc = r("pc"), sp = r("sp");
+        switch (b.term) {
+            case Block::Term::jump: out.push_back(assign(pc, num_x(b.next))); break;
+            case Block::Term::halt: out.push_back(assign(pc, num_x(0))); break;
+            case Block::Term::branch:
+                out.push_back(ite(cmp("==", rd(r(b.test)), num_x(b.with)), {assign(pc, num_x(b.next))}, {assign(pc, num_x(b.other))}));
+                break;
+            case Block::Term::call: {
+                std::vector<std::string> vals;
+                for (const auto& a : b.args) vals.push_back(r(a));
+                for (const auto& reg : m.regs[static_cast<std::size_t>(b.fun)]) pair(out, sp, rd(r(reg)), rd(sp));
+                pair(out, sp, num_x(b.next), rd(sp));
+                const auto& ps = m.params[static_cast<std::size_t>(b.callee)];
+                for (std::size_t k = 0; k < ps.size(); ++k) out.push_back(assign(r(ps[k]), rd(vals[k])));
+                out.push_back(assign(pc, num_x(m.entry[static_cast<std::size_t>(b.callee)])));
+                break;
+            }
+            case Block::Term::ret: {
+                out.push_back(assign(r("rv"), rd(r(b.value))));
+                // back to the caller: its continuation, then its registers (by the continuation's function)
+                std::vector<Statement> back;
+                unpair(back, pc, sp, sp);
+                // the registers to restore depend on the continuation: one branch per calling function
+                std::map<int, std::vector<Statement>> by_fun;
+                for (const auto& k : m.blocks)
+                    if (k.term == Block::Term::call && !by_fun.contains(k.fun)) {
+                        std::vector<Statement> rs;
+                        const auto& regs = m.regs[static_cast<std::size_t>(k.fun)];
+                        for (std::size_t j = regs.size(); j-- > 0;) {
+                            const std::string x = r("tx");
+                            unpair(rs, x, sp, sp);
+                            rs.push_back(assign(r(regs[j]), rd(x)));
+                        }
+                        by_fun[k.fun] = rs;
+                    }
+                // which function a continuation belongs to: its block number's range
+                std::vector<Statement> restore;
+                for (auto it = by_fun.rbegin(); it != by_fun.rend(); ++it) {
+                    int lo = 1 << 30, hi = 0;
+                    for (const auto& k : m.blocks)
+                        if (k.fun == it->first) {
+                            lo = std::min(lo, k.id);
+                            hi = std::max(hi, k.id);
+                        }
+                    std::vector<Statement> rs = it->second;
+                    if (restore.empty()) restore = rs;
+                    else restore = {ite(conj(cmp(">=", rd(pc), num_x(lo)), cmp("<=", rd(pc), num_x(hi))), rs, restore)};
+                }
+                back.insert(back.end(), restore.begin(), restore.end());
+                out.push_back(ite(cmp("==", rd(sp), num_x(0)), {assign(pc, num_x(0))}, back));
+                break;
+            }
+        }
+        return out;
+    }
+
+    /// if (pc <= mid) … else …: a binary dispatch on the block number
+    std::vector<Statement> dispatch(int lo, int hi) {
+        if (lo == hi) return block(m.blocks[static_cast<std::size_t>(lo - 1)]);
+        const int mid = (lo + hi) / 2;
+        return {ite(cmp("<=", rd(r("pc")), num_x(mid)), dispatch(lo, mid), dispatch(mid + 1, hi))};
+    }
+};
+
+}  // namespace
+
+Compiled to_while(const Program& p, const Machine& m, const Certificate& cert, const std::string& prefix,
+                  const std::vector<Expr>& args, const Target& result) {
+    Compiled out;
+    Writer w{m, prefix, cost::add(cert.bits, cost::num(1)), {}, {}};
+    // the arguments, kept for the bounds (never written by the machine)
+    for (std::size_t i = 0; i < args.size(); ++i) {
+        const std::string a = w.r("a" + std::to_string(i));
+        out.code.push_back(assign(a, args[i]));
+        w.bound_args.push_back(rd(a));
+    }
+    if (p.proposition) {
+        Statement s;
+        s.kind = Statement::Kind::assign;
+        s.target = result;
+        s.value = num_x(1);
+        out.code.push_back(s);
+    } else {
+        for (const auto& reg : m.registers) out.code.push_back(assign(w.r(reg), num_x(0)));
+        for (std::size_t i = 0; i < m.params[0].size(); ++i) out.code.push_back(assign(w.r(m.params[0][i]), rd(w.r("a" + std::to_string(i)))));
+        out.code.push_back(assign(w.r("pc"), num_x(m.entry[0])));
+        out.code.push_back(loop(cmp("!=", rd(w.r("pc")), num_x(0)), w.dispatch(1, static_cast<int>(m.blocks.size())), cert.blocks,
+                                w.bound_args, "the blocks the Christine function runs (certified by its structural recursion)"));
+        Statement s;
+        s.kind = Statement::Kind::assign;
+        s.target = result;
+        s.value = rd(w.r("rv"));
+        out.code.push_back(s);
+    }
+    out.locals.assign(w.locals.begin(), w.locals.end());
+    // the private function, for the IDE
+    FunctionDecl f;
+    f.name = p.entry_name;
+    for (std::size_t i = 0; i < args.size(); ++i) f.params.push_back(Parameter{prefix + "a" + std::to_string(i), onto::NativeType::INTEGER, std::nullopt});
+    f.result_type = onto::NativeType::INTEGER;
+    f.body = std::vector<Statement>(out.code.begin() + static_cast<long>(args.size()), out.code.end());
+    if (!f.body.empty() && f.body.back().kind == Statement::Kind::assign && f.body.back().target && f.body.back().target->name == result.name) {
+        Statement r;
+        r.kind = Statement::Kind::ret;
+        r.value = f.body.back().value;
+        f.body.back() = r;
+    }
+    out.text = "private " + spec::gen::print(f, 0);
+    return out;
+}
+
+}  // namespace spec::chr
+
+// ================================================================ in a specification
+
+namespace spec::chr {
+
+namespace {
+
+bool language_function(const std::string& n) {
+    if (n == "old" || n == "new") return true;
+    for (const mdf::Fn f : mdf::all_fns())
+        if (n == mdf::fn_name(f)) return true;
+    return false;
+}
+
+bool has_call(const Expr& e) {
+    if (e.kind == Expr::Kind::apply && !language_function(e.target.name)) return true;
+    for (const auto& k : e.kids)
+        if (has_call(k)) return true;
+    return false;
+}
+bool has_call(const Cond& c) {
+    for (const auto& e : c.sides)
+        if (has_call(e)) return true;
+    for (const auto& k : c.kids)
+        if (has_call(k)) return true;
+    return false;
+}
+bool has_call(const std::vector<Statement>& b) {
+    for (const auto& s : b) {
+        if (has_call(s.value) || has_call(s.cond) || has_call(s.body) || has_call(s.otherwise)) return true;
+        if (s.invocation) {
+            for (const auto& a : s.invocation->args)
+                if (has_call(a)) return true;
+            for (const auto& [n, a] : s.invocation->named)
+                if (has_call(a)) return true;
+        }
+    }
+    return false;
+}
+
+struct Modules {
+    std::vector<christine::Compiled> compiled;  ///< in order (the prelude alone if none)
+    std::vector<std::string> types;
+};
+
+class Lower {
+public:
+    Lower(Specification& s) : s_(s) {}
+
+    std::vector<PrivateFunction> run() {
+        compile_modules();
+        for (auto& svc : s_.services) {
+            svc_ = &svc;
+            for (auto& f : svc.functions) {
+                where_ = svc.name + "." + f.name;
+                f.body = statements(f.body);
+            }
+            for (const auto& l : new_locals_[svc.name]) svc.locals.emplace_back(l, onto::NativeType::INTEGER);
+        }
+        s_.christine.clear();
+        std::vector<PrivateFunction> out;
+        for (auto& [k, pf] : functions_) out.push_back(pf);
+        return out;
+    }
+
+private:
+    Specification& s_;
+    Service* svc_ = nullptr;
+    std::string where_;
+    Modules mods_;
+    std::map<std::string, std::set<std::string>> new_locals_;
+    std::map<std::pair<std::string, std::string>, PrivateFunction> functions_;  ///< (service, name)
+    int calls_ = 0;
+
+    [[noreturn]] void error(std::size_t at, const std::string& what) const {
+        int line = 1, col = 1;
+        if (s_.source) {
+            const auto pos = s_.source->at(at);
+            throw ParseError(pos.line, pos.column, what, at, pos.file);
+        }
+        throw ParseError(line, col, what, at);
+    }
+
+    void compile_modules() {
+        // each module may import those before it (by its name): they are written where the loader looks
+        const auto dir = std::filesystem::temp_directory_path() / ("formallogic-christine-" + std::to_string(::getpid()));
+        christine::Paths paths = christine::Paths::standard();
+        if (!s_.christine.empty()) {
+            std::filesystem::create_directories(dir);
+            paths.dirs.insert(paths.dirs.begin(), dir.string());
+        }
+        std::string base;
+        if (s_.source && !s_.source->root.file.empty()) base = std::filesystem::path(s_.source->root.file).parent_path().string();
+        auto compile_one = [&](const std::string& text, std::size_t at) {
+            std::string printed;
+            christine::Compiled c;
+            std::string crash;
+            christine::with_big_stack([&] {
+                try {
+                    c = christine::compile_module(text, printed, paths);
+                } catch (const std::exception& e) {
+                    crash = e.what();
+                }
+            });
+            if (!crash.empty()) error(at, "the Christine module crashed the checker: " + crash);
+            if (!c.ok) error(at, "the Christine module does not check: " + c.error);
+            if (!c.module.empty()) {
+                std::string file = c.module;
+                std::replace(file.begin(), file.end(), '.', '/');
+                const auto path = dir / (file + ".christine");
+                std::filesystem::create_directories(path.parent_path());
+                std::ofstream(path) << text;
+            }
+            mods_.compiled.push_back(std::move(c));
+        };
+        for (auto& m : s_.christine) {
+            if (!m.file.empty()) {
+                std::filesystem::path p = m.file;
+                if (p.is_relative() && !base.empty()) p = std::filesystem::path(base) / p;
+                std::ifstream in(p);
+                if (!in) error(m.begin, "cannot read the Christine module " + m.file);
+                std::stringstream ss;
+                ss << in.rdbuf();
+                m.text = ss.str();
+            }
+            compile_one(m.text, m.begin);
+        }
+        if (mods_.compiled.empty()) compile_one("Module Prelude.\n", 0);
+    }
+
+    std::vector<Statement> statements(const std::vector<Statement>& in) {
+        std::vector<Statement> out;
+        for (const auto& s0 : in) {
+            Statement s = s0;
+            std::vector<Statement> before;
+            switch (s.kind) {
+                case Statement::Kind::assign:
+                case Statement::Kind::ret: s.value = expr(s.value, before, s.line); break;
+                case Statement::Kind::invoke:
+                    for (auto& a : s.invocation->args) a = expr(a, before, s.line);
+                    for (auto& [n, a] : s.invocation->named) a = expr(a, before, s.line);
+                    break;
+                case Statement::Kind::ite:
+                    s.cond = cond(s.cond, before, s.line);
+                    s.body = statements(s.body);
+                    s.otherwise = statements(s.otherwise);
+                    break;
+                case Statement::Kind::loop: {
+                    std::vector<Statement> again;
+                    s.cond = cond(s.cond, before, s.line);
+                    s.body = statements(s.body);
+                    // the condition's calls, again at the end of each iteration
+                    Cond c2 = cond(s0.cond, again, s.line);
+                    (void)c2;
+                    s.body.insert(s.body.end(), again.begin(), again.end());
+                    break;
+                }
+                case Statement::Kind::atomic: s.body = statements(s.body); break;
+                case Statement::Kind::skip: break;
+            }
+            out.insert(out.end(), before.begin(), before.end());
+            out.push_back(std::move(s));
+        }
+        return out;
+    }
+
+    Cond cond(Cond c, std::vector<Statement>& before, int line) {
+        for (auto& e : c.sides) e = expr(e, before, line);
+        for (auto& k : c.kids) k = cond(k, before, line);
+        return c;
+    }
+
+    Expr expr(Expr e, std::vector<Statement>& before, int line) {
+        for (auto& k : e.kids) k = expr(k, before, line);
+        if (e.kind != Expr::Kind::apply || language_function(e.target.name)) return e;
+        // a Christine call: its code before the statement, its result in a private local
+        const std::string name = e.target.name;
+        std::optional<Program> prog;
+        const christine::Compiled* in = nullptr;
+        std::string why;
+        for (auto it = mods_.compiled.rbegin(); it != mods_.compiled.rend() && !prog; ++it) {
+            try {
+                std::optional<Program> p;
+                std::string crash;
+                christine::with_big_stack([&] {
+                    try {
+                        p = extract(it->env, name, e.kids.size());
+                    } catch (const std::invalid_argument& x) {
+                        crash = x.what();
+                    }
+                });
+                if (p) {
+                    prog = std::move(p);
+                    in = &*it;
+                } else if (why.empty()) why = crash;
+            } catch (const std::exception& x) {
+                if (why.empty()) why = x.what();
+            }
+        }
+        if (!prog) {
+            const std::string at = where_ + ", line " + std::to_string(line);
+            if (why.rfind("unknown Christine name", 0) == 0)
+                throw std::invalid_argument(at + ": unknown function " + name + " (not of the language, nor of a Christine module)");
+            throw std::invalid_argument(at + ": " + name + " cannot be compiled from Christine: " + why);
+        }
+        const Machine m = compile(*prog);
+        const Certificate cert = certify(*prog, m);
+        const std::string prefix = "chr" + std::to_string(++calls_) + "_";
+        Target result;
+        result.name = prefix + "result";
+        result.path = {result.name};
+        const Compiled code = to_while(*prog, m, cert, prefix, e.kids, result);
+        before.insert(before.end(), code.code.begin(), code.code.end());
+        auto& locals = new_locals_[svc_->name];
+        locals.insert(code.locals.begin(), code.locals.end());
+        locals.insert(result.name);
+        // what the IDE shows: the private function (once per service and name)
+        auto& pf = functions_[{svc_->name, name}];
+        if (pf.name.empty()) {
+            pf.service = svc_->name;
+            pf.name = name;
+            const auto [full, ty] = [&]() -> std::pair<std::string, std::string> {
+                const auto& env = in->env;
+                if (const T* t = env.global_ctx.get(name)) return {name, christine::to_string(*t)};
+                for (const auto& [k, v] : env.global_ctx.map())
+                    if (k.size() > name.size() && k.compare(k.size() - name.size() - 1, std::string::npos, "." + name) == 0)
+                        return {k, christine::to_string(v)};
+                return {name, "?"};
+            }();
+            pf.type = ty;
+            pf.ir = prog->to_string();
+            // the private function: its code with generic register names
+            const Compiled shown = to_while(*prog, m, cert, "", e.kids, result);
+            std::vector<Expr> params;
+            for (std::size_t i = 0; i < e.kids.size(); ++i) {
+                Expr x;
+                x.kind = Expr::Kind::target;
+                x.target.name = "a" + std::to_string(i);
+                x.target.path = {x.target.name};
+                params.push_back(x);
+            }
+            pf.code = to_while(*prog, m, cert, "", params, result).text;
+            (void)shown;
+            pf.cost = cost::show(cert.blocks);
+            pf.big_o = cost::big_o(cert.blocks);
+            pf.theorem = prog->proposition;
+            pf.notes = cert.notes;
+            for (const auto& n : prog->notes) pf.notes.push_back(n);
+        }
+        if (std::find(pf.called_from.begin(), pf.called_from.end(), where_) == pf.called_from.end()) pf.called_from.push_back(where_);
+        Expr r;
+        r.kind = Expr::Kind::target;
+        r.target = result;
+        r.line = e.line;
+        return r;
+    }
+};
+
+}  // namespace
+
+bool uses_christine(const Specification& s) {
+    if (!s.christine.empty()) return true;
+    for (const auto& svc : s.services)
+        for (const auto& f : svc.functions)
+            if (has_call(f.body)) return true;
+    return false;
+}
+
+std::vector<PrivateFunction> lower(Specification& s) {
+    Lower l(s);
+    return l.run();
+}
+
+}  // namespace spec::chr

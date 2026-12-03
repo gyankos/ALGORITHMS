@@ -31,6 +31,7 @@ struct Token {
     std::string text;  ///< string: unquoted, unescaped
     int line, column;
     std::size_t begin, end;  ///< offsets in the source
+    bool raw = false;        ///< string: the text of a `christine { … }` block, as written
 };
 
 /// The literal tokens of the grammar: an ID with one of these texts is the
@@ -45,7 +46,7 @@ const std::set<std::string> keywords = {
     "or", "and", "event", "action", "link", "equations", "mu", "nu", "generate", "traces", "length", "where",
     "tbox", "bound", "sub", "equiv", "disjoint", "functional", "irreflexive", "disjointroles", "subrole", "then", "key",
     "entails", "witness", "top", "bottom", "not", "some", "only", "atleast", "atmost", "exactly", "inverse",
-    "concurrency", "polyadic", "interleaving", "together"};
+    "concurrency", "polyadic", "interleaving", "together", "christine"};
 
 /// The Declare templates (Bergami, GRADES-NDA 2023, Table 1; Poly-DECLARE, ComSIS, Fig. 1b).
 const std::set<std::string> templates = {
@@ -93,6 +94,46 @@ std::vector<Token> lex(const std::string& src) {
             t.kind = Token::Kind::id;
             t.text = src.substr(i, j - i);
             advance(j - i);
+            if (t.text == "christine") {
+                // christine { … }: the module's text, raw (Christine's syntax), up to the matching brace
+                std::size_t k = i;
+                while (k < src.size() && std::isspace(static_cast<unsigned char>(src[k]))) ++k;
+                if (k < src.size() && src[k] == '{') {
+                    t.end = i;
+                    out.push_back(t);
+                    advance(k - i);
+                    const int l = line, cc = col;
+                    std::size_t q = k + 1;
+                    int depth = 1;
+                    while (q < src.size() && depth > 0) {
+                        if (src.compare(q, 2, "(*") == 0) {
+                            int d = 1;
+                            q += 2;
+                            while (q < src.size() && d > 0) {
+                                if (src.compare(q, 2, "(*") == 0) ++d, q += 2;
+                                else if (src.compare(q, 2, "*)") == 0) --d, q += 2;
+                                else ++q;
+                            }
+                            continue;
+                        }
+                        if (src[q] == '"') {
+                            ++q;
+                            while (q < src.size() && src[q] != '"') ++q;
+                            ++q;
+                            continue;
+                        }
+                        if (src[q] == '{') ++depth;
+                        else if (src[q] == '}') --depth;
+                        ++q;
+                    }
+                    if (depth > 0) throw ParseError(l, cc, "unterminated christine block", k);
+                    Token b{Token::Kind::string, src.substr(k + 1, q - k - 2), l, cc, k + 1, q - 1, true};
+                    advance(q - i);
+                    b.end = q - 1;
+                    out.push_back(b);
+                    continue;
+                }
+            }
         } else if (std::isdigit(static_cast<unsigned char>(c))) {
             std::size_t j = i;
             while (j < src.size() && std::isdigit(static_cast<unsigned char>(src[j]))) ++j;
@@ -188,6 +229,12 @@ private:
         if (!is(lit)) fail("expected '" + lit + "'");
         return toks_[p_++];
     }
+    /// ID ('.' ID)* '(' ahead
+    bool qualified_call() const {
+        std::size_t k = 1;
+        while (is(".", k) && peek(k + 1).kind == Token::Kind::id) k += 2;
+        return is("(", k);
+    }
     bool is_id(std::size_t k = 0) const { return peek(k).kind == Token::Kind::id && !keywords.contains(peek(k).text); }
     std::string id() {
         if (!is_id()) fail("expected an identifier");
@@ -241,6 +288,22 @@ private:
             const std::size_t b = peek().begin;
             tbox(s);
             note("tbox", "tbox", b);
+        }
+        else if (is("christine")) {
+            // christine : 'christine' ( '{' … '}' | STRING ';' ) ;   (an optional extension: a Christine module)
+            const std::size_t b = peek().begin;
+            ++p_;
+            if (peek().kind != Token::Kind::string) fail("expected a Christine module ({ … }) or its file (a string)");
+            const Token& t = toks_[p_++];
+            ChristineModule m;
+            m.begin = t.begin;
+            if (t.raw) m.text = t.text;
+            else {
+                m.file = t.text;
+                expect(";");
+            }
+            s.christine.push_back(m);
+            note("christine", m.file.empty() ? "christine" : m.file, b);
         }
         else if (accept("concurrency")) {
             // concurrency : 'concurrency' ('polyadic' | 'interleaving') ';' ;
@@ -654,9 +717,11 @@ private:
         } else if (peek().kind == Token::Kind::number) {
             e.kind = Expr::Kind::number;
             e.value = decimal(toks_[p_++].text);
-        } else if (is_id() && is("(", 1)) {
+        } else if (is_id() && qualified_call()) {
+            // ID ('.' ID)* '(': a function of the language, or of a Christine module (M.f)
             e.kind = Expr::Kind::apply;
             e.target.name = id();
+            while (accept(".")) e.target.name += "." + toks_[p_++].text;
             expect("(");
             if (!is(")")) e.kids = arguments();
             expect(")");

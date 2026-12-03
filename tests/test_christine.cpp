@@ -60,27 +60,62 @@ std::string golden_body(const fs::path& g) {
 /// mode original: what the original prints (christine/golden); corrected: christine/expected
 void test_golden(bool original) {
     options().original_desugaring = original;
-    int n = 0;
+    // the original's files; with the corrected desugaring, christine/corrected/ replaces some
+    // (proofs the original's unsound induction accepted) and adds others (the Matita tutorial)
+    std::map<std::string, fs::path> files;
     for (const char* sub : {"lib", "test"})
-        for (const auto& e : fs::recursive_directory_iterator(fs::path(dir) / sub)) {
-            if (e.path().extension() != ".christine") continue;
-            fs::path rel = fs::relative(e.path(), dir);
-            rel.replace_extension();
-            std::string name;
-            for (const auto& p : rel) name += (name.empty() ? "" : "_") + p.string();
-            const fs::path g = fs::path(dir) / (original ? "golden" : "expected") / (name + ".txt");
-            check(fs::exists(g), "golden file for " + name);
-            bool ok = false;
-            std::string mod;
-            const std::string got = run_file(e.path(), ok, mod);
-            check(ok, name + " compiles");
-            const std::string want = golden_body(g);
-            check(got == want, name + (original ? " prints what the original prints" : " prints what is expected"));
-            check(read(g).find("✓ OK (" + mod + ")") != std::string::npos, name + ": module name " + mod);
-            ++n;
-        }
-    check(n == 19, "19 modules (" + std::to_string(n) + ")");
+        for (const auto& e : fs::recursive_directory_iterator(fs::path(dir) / sub))
+            if (e.path().extension() == ".christine") files[fs::relative(e.path(), dir).string()] = e.path();
+    if (!original && fs::exists(fs::path(dir) / "corrected"))
+        for (const auto& e : fs::recursive_directory_iterator(fs::path(dir) / "corrected"))
+            if (e.path().extension() == ".christine") files[fs::relative(e.path(), fs::path(dir) / "corrected").string()] = e.path();
+    int n = 0;
+    for (const auto& [r, path] : files) {
+        fs::path rel = r;
+        rel.replace_extension();
+        std::string name;
+        for (const auto& p : rel) name += (name.empty() ? "" : "_") + p.string();
+        const fs::path g = fs::path(dir) / (original ? "golden" : "expected") / (name + ".txt");
+        check(fs::exists(g), "golden file for " + name);
+        bool ok = false;
+        std::string mod;
+        const std::string got = run_file(path, ok, mod);
+        check(ok, name + " compiles");
+        const std::string want = golden_body(g);
+        check(got == want, name + (original ? " prints what the original prints" : " prints what is expected"));
+        check(read(g).find("✓ OK (" + mod + ")") != std::string::npos, name + ": module name " + mod);
+        ++n;
+    }
+    check(n == (original ? 19 : 20), "the modules (" + std::to_string(n) + ")");
     options().original_desugaring = false;
+}
+
+/// Unsound proofs are refused: the original's proof of mult_S_r (its induction hypothesis was the
+/// goal itself), a false statement
+void test_soundness() {
+    auto fails = [](const std::string& src, const std::string& what) {
+        std::string out;
+        const auto c = compile_module(src, out);
+        check(!c.ok, what + " is refused");
+    };
+    fails("Module S1.\nTheorem mult_S_r : forall (n m : nat), eq nat (mult n (Succ m)) (plus n (mult n m)).\n"
+          "Proof.\ninduction n.\n reflexivity.\n simpl. rewrite IHn. reflexivity.\nQed.\n",
+          "the original's proof of mult_S_r");
+    fails("Module S2.\nTheorem f : forall (n : nat), eq nat (plus n Zero) (Succ n).\n"
+          "Proof.\ninduction n.\n reflexivity.\n simpl. rewrite IHn. reflexivity.\nQed.\n",
+          "a proof of n + 0 = S n");
+    fails("Module S3.\nTheorem g : forall (n : nat), eq nat n (Succ n).\nProof.\nintros n. induction n. reflexivity. simpl. rewrite IHn. reflexivity.\nQed.\n",
+          "a proof of n = S n");
+    // the kernel's checks (Asperti et al., Sadhana 2009): positivity, guarded by destructors
+    fails("Module S4.\nInductive bad : Set :=\n| c : (bad -> nat) -> bad.\n", "a non-positive inductive type");
+    fails("Module S5.\nFixpoint loop (n : nat) : nat := loop n.\n", "a fixpoint calling itself on its argument");
+    fails("Module S6.\nFixpoint f (n : nat) : nat := match n with | Zero => Zero | Succ k => f (Succ k) end.\n",
+          "a fixpoint calling itself on a larger argument");
+    std::string out;
+    check(compile_module("Module S7.\nInductive tree : Set :=\n| leaf : tree\n| node : list tree -> tree.\n"
+                         "Fixpoint half (n : nat) : nat := match n with | Zero => Zero | Succ Zero => Zero | Succ (Succ k) => Succ (half k) end.\n",
+                         out).ok,
+          "a nested inductive type, a fixpoint on a part of a part: accepted");
 }
 
 /// The recursive definitions of the prelude compute what Coq computes (not so in the original)
@@ -238,6 +273,7 @@ int main(int argc, char** argv) {
         test_golden(true);
         test_golden(false);
         test_corrected();
+        test_soundness();
         test_typechecker();
         test_repl();
         test_failing_proof();

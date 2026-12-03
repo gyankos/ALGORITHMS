@@ -51,6 +51,7 @@ struct Inductive {
     int level = 0;
     std::vector<Constructor> constrs;
     bool constrs_nil = false;
+    T arity;            ///< as declared (indices -> sort; null: none written)
 };
 
 /// The terms of the core (Var … String), of the surface language (Lambda, Case,

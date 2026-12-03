@@ -20,6 +20,7 @@
 #include <string>
 #include <vector>
 
+#include "ambient/cost.hpp"
 #include "mdf/interval.hpp"
 #include "mdf/numeric.hpp"
 #include "onto/schema.hpp"
@@ -146,6 +147,12 @@ struct Statement {
     Cond cond;                       ///< ite, loop
     std::vector<Statement> body, otherwise;
     int line = 0;
+    /// loop: a bound on its iterations certified elsewhere (the code compiled from Christine:
+    /// the structural recursion of the function), in @0, @1, … = the values of bound_args at the
+    /// loop's entry (amb::arch::Stm::bound)
+    std::optional<amb::cost::Cost> bound;
+    std::vector<Expr> bound_args;
+    std::string bound_reason;
 };
 
 // ---------------------------------------------------------------- declarations
@@ -343,6 +350,16 @@ struct Pathway {
     Hml formula() const;
 };
 
+/// A Christine module (an optional extension of the language): `christine { … }`, its text, or
+/// `christine "file.christine";`.  Its functions and proven theorems are called from the While
+/// bodies of the services' functions -- M.f(…) or f(…) in an expression -- and compiled into
+/// them (spec/christine.hpp).
+struct ChristineModule {
+    std::string text;       ///< the module's source (read from `file` when written as a path)
+    std::string file;       ///< as written, for `christine "file";` ("" for a block)
+    std::size_t begin = 0;  ///< the offset of the module's text (or of the path) in the specification
+};
+
 struct Specification {
     std::string name;
     bool numberbatch = false;
@@ -361,6 +378,7 @@ struct Specification {
     std::vector<Equation> equations;
     std::vector<Generate> generates;
     std::vector<Axiom> tbox;
+    std::vector<ChristineModule> christine;
     std::size_t tbox_bound = 5;  ///< the largest interpretation the reasoner searches
     std::vector<Declaration> declarations;     ///< in the text parsed
     std::shared_ptr<const Source> source;      ///< the files, when parsed from a Source
@@ -494,8 +512,23 @@ struct ConcurrencyReport {
     std::vector<std::string> races;              ///< conflicting steps enabled together (data races)
 };
 
+/// A Christine function compiled into a service: private (not in its API, not aligned, not
+/// callable by the clients), in While.
+struct PrivateFunction {
+    std::string service;
+    std::string name;       ///< as called
+    std::string type;       ///< in Christine
+    std::string ir;         ///< the extracted first-order program
+    std::string code;       ///< the While code, as a private function
+    std::string cost, big_o;  ///< the certified bound on its machine's steps (blocks), in its arguments @0, @1, …
+    bool theorem = false;   ///< a proven proposition: returns 1
+    std::vector<std::string> called_from;  ///< "S.f"
+    std::vector<std::string> notes;
+};
+
 struct Report {
     std::string architecture;
+    std::vector<PrivateFunction> christine;
     TBoxReport tbox;
     ConcurrencyReport concurrency;
     /// the code generated for the functions without a body (the specification then verified is its spec)

@@ -7,7 +7,8 @@
 //   ι C      an eliminator on the constructor C takes its case (with the induction hypotheses)
 //   ν        a numeral in an eliminator becomes Succ (… Zero)
 //   κ        a constructor takes one more argument
-//   drop     an eliminator applied to an argument drops it (as `reduce` does)
+//   drop     an eliminator applied to an argument drops it (as the original's `reduce` does;
+//            with the corrected desugaring the argument is kept: the head steps inside)
 // and, inside a head that cannot be contracted, the step of its function, of its scrutinee
 // or of the argument a fixpoint is waiting for.  A term with no step is in head normal form,
 // and convertible (`equal`) to what `reduce` gives: tests/test_christine.cpp checks it.
@@ -86,7 +87,7 @@ public:
             }
             case Node::K::App: {
                 auto [head, args] = collect_app_args(t);
-                if (is(t->a, Node::K::Ind)) return std::make_pair(std::string("drop"), t->a);
+                if (is(t->a, Node::K::Ind) && options().original_desugaring) return std::make_pair(std::string("drop"), t->a);
                 if (is(t->a, Node::K::Lam)) return std::make_pair(std::string("β"), subst(t->a->name, t->b, t->a->b));
                 if (is(t->a, Node::K::Constr)) {
                     std::vector<T> as = t->a->args;

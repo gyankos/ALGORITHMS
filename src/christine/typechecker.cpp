@@ -442,7 +442,10 @@ T parameters_only(const T& t) {
 
 T do_reduce(const Env& e, const T& t, long fuel) {
     if (!t) return t;
-    if (is(t, Node::K::App) && is(t->a, Node::K::Ind)) return reduce(e, t->a, fuel - 1);
+    // (the original drops the argument of an eliminator: its induction hypotheses are not
+    // functions; with the corrected desugaring, an eliminator whose motive is a function type --
+    // an induction hypothesis ∀ m, … -- takes its arguments)
+    if (is(t, Node::K::App) && is(t->a, Node::K::Ind) && options().original_desugaring) return reduce(e, t->a, fuel - 1);
     if (is(t, Node::K::Let)) {
         Env x = e;
         for (const auto& [n, d] : t->decls) x.defs.put(n, d);
@@ -464,7 +467,7 @@ T do_reduce(const Env& e, const T& t, long fuel) {
             as.push_back(reduce(e, t->b, fuel - 1));
             return constr(f->index, f->ind, as);
         }
-        if (is(f, Node::K::Ind)) return reduce(e, f, fuel - 1);
+        if (is(f, Node::K::Ind) && options().original_desugaring) return reduce(e, f, fuel - 1);
         return app(f, t->b);
     }
     if (is(t, Node::K::Ind)) {
@@ -498,6 +501,12 @@ T do_reduce(const Env& e, const T& t, long fuel) {
             return with_term(t, target);
         }
         return with_term(t, target);
+    }
+    if (is(t, Node::K::Fixpoint) && !t->args.empty() && !options().original_desugaring) {
+        // a fixpoint applied, stuck when it was built: unfolded once its argument is a
+        // constructor (after a substitution)
+        if (auto u = try_unfold_fixpoint(e, t, t->args, fuel - 1)) return reduce(e, *u, fuel - 1);
+        return t;
     }
     if (is(t, Node::K::Var)) {
         const std::string& name = t->name;

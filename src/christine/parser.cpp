@@ -176,11 +176,17 @@ struct P {
             auto ps = decl_params(j + 1);
             if (!ps.ok) return RD::bad(ps.err);
             std::size_t r2 = ps.at;
+            T arity;
             {
                 const std::size_t c = skip(r2);
                 if (kind(c, "colon")) {
                     std::size_t k = c + 1;
                     while (k < t.size() && t[k].kind != "assign") ++k;
+                    // its arity (indices -> sort), kept for its elimination principles
+                    Toks sub(t.begin() + static_cast<long>(c + 1), t.begin() + static_cast<long>(k));
+                    P q{sub};
+                    auto ar = q.expr(0);
+                    if (ar.ok && q.skip(ar.at) >= sub.size()) arity = ar.v;
                     r2 = k;
                 }
             }
@@ -195,6 +201,7 @@ struct P {
             x.name = name;
             x.binders = ps.v;
             x.constructors = cs.v;
+            x.type = arity;
             return one(x, d + 1);
         }
         static const std::vector<std::string> defs = {"definition", "theorem", "lemma", "fact", "remark", "fixpoint", "hypothesis", "variable"};

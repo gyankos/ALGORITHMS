@@ -1,7 +1,7 @@
 Running Christine tests...
 ⊢ Print: beq_nat_refl
 TYPE: (n : nat) -> eq bool (beq_nat n n) true
-EVAL: (λ n : nat -> match n in (λ n : nat -> eq bool (beq_nat n n) true) with eq_refl Any (beq_nat Coq.nat.Zero Coq.nat.Zero) | (λ n : (inductive Coq.nat ) -> (λ IHn : ((λ n : nat -> eq bool (beq_nat n n) true)) n -> rewrite_IHn (beq_nat ((Coq.nat.Succ n)) ((Coq.nat.Succ n))) (eq_refl Any true))))
+EVAL: (λ n : nat -> match n in (λ n : nat -> eq bool (beq_nat n n) true) with eq_refl Any (beq_nat Coq.nat.Zero Coq.nat.Zero) | (λ n : (inductive Coq.nat ) -> (λ IHn : ((λ n : nat -> eq bool (beq_nat n n) true)) n -> eq_ind Any true ((λ z' : Any -> ((inductive Coq.eq (A : U0) (x : A))) (inductive Coq.bool ) z' Coq.bool.true)) (eq_refl Any true) (beq_nat n n) (eq_ind Any (beq_nat n n) ((λ z' : Any -> eq Any z' (beq_nat n n))) (eq_refl Any (beq_nat n n)) true IHn))))
 ✓ OK (Beq)
 
 ────────────────────────────────────────

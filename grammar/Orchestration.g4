@@ -22,8 +22,12 @@ declaration
     : embedding | tariff | threshold | synchronisation
     | ontology | location | service
     | intent | pathways | property
-    | equations | generate | tbox | concurrency
+    | equations | generate | tbox | concurrency | christine
     ;
+// An optional extension: a module of the Christine theorem prover (its own syntax, Coq 6.3), or
+// its file.  Its functions and proven theorems are called from the bodies of the services'
+// functions (M.f(…) in an expression), compiled into the services, private (spec/christine.hpp).
+christine : CHRISTINE_MODULE | 'christine' STRING ';' ;
 // Poly-DECLARE: with `polyadic`, two steps of different threads that commute (both orders reach the
 // same configuration) also happen together, as one step labelled by both constituents
 concurrency : 'concurrency' ( 'polyadic' | 'interleaving' ) ';' ;
@@ -99,7 +103,7 @@ comparison
 
 expression : term ( ( '+' | '-' ) term )* ;
 term       : factor ( ( '*' | '/' ) factor )* ;
-factor     : '-' factor | NUMBER | ID '(' arguments? ')' | target | '(' expression ')' ;
+factor     : '-' factor | NUMBER | ID ( '.' ID )* '(' arguments? ')' | target | '(' expression ')' ;   // a function of the language, or of a Christine module
 
 // ---------------------------------------------------------------- users' intents
 
@@ -207,6 +211,9 @@ actionSpec
 
 // ---------------------------------------------------------------- lexicon
 
+// christine { … }: the module's text, up to the matching brace (Christine's comments and strings skipped)
+CHRISTINE_MODULE : 'christine' [ \t\r\n]* CHRISTINE_BRACES ;
+fragment CHRISTINE_BRACES : '{' ( CHRISTINE_BRACES | '(*' .*? '*)' | '"' ~["]* '"' | ~[{}] )* '}' ;
 ID      : [a-zA-Z_] [a-zA-Z_0-9]* ;
 NUMBER  : [0-9]+ ( '.' [0-9]+ )? ;
 STRING  : '"' ( ~["\\] | '\\' ["\\] )* '"' ;
