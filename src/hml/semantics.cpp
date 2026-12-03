@@ -24,6 +24,7 @@
 // Created by giacomo on 14/02/2022.
 //
 
+#include <algorithm>
 #include <hml/semantics.h>
 
 ResultSet semantics(const hml_formula& s,

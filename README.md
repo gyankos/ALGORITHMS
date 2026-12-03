@@ -1,24 +1,24 @@
-# ALGORITHMS
+# ALGORItHMS
 
 This acronym stands for:
 
- ☑ Alignment of Ontologies (`include/onto`): a faithful C++ port of [simple-ontology-alignment](https://github.com/datagram-db/simple-ontology-alignment) (minimum-cost maximum-flow alignment of concepts and fields), checked against the Java original; ontologies in its barbara syntax or in OWL/RDFS (Turtle, via serd); bigram and ConceptNet Numberbatch similarities (see [Ontologies, alignment and microservices](#ontologies-alignment-and-microservices)).
+ ☑ **A**lignment of Ontologies (`include/onto`): a faithful C++ port of [simple-ontology-alignment](https://github.com/datagram-db/simple-ontology-alignment) (minimum-cost maximum-flow alignment of concepts and fields), checked against the Java original; ontologies in its barbara syntax or in OWL/RDFS (Turtle, via serd); bigram and ConceptNet Numberbatch similarities (see [Ontologies, alignment and microservices](#ontologies-alignment-and-microservices)).
 
- ☑ Labelled Transition Systems with \(\pi \)-calculus, Free-Registry Automata, and Multi-CCS Concurrency. (`include/ccs`, `include/hml`): Regular CCS with the generation of its LTS, and Hennessy–Milner Logic with recursion on finite LTSs. (`include/ambient`, `include/fra`): finite-control mobile ambients with Multi-CCS strong prefixes (atomic transactions), Fresh-Register Automata, and registers interpreted FRA-style so that the LTS stays finite over infinite data domains; While functions with interval contracts in components deployed in ambients, with race detection, automatic locks, and RPC by messenger ambients (see [Components in mobile ambients](#components-in-mobile-ambients-multi-ccs-fresh-registers-contracts)).
+ ☑ **L**abelled Transition Systems with \(\pi \)-calculus, Free-Registry Automata, and Multi-CCS Concurrency. (`include/ccs`, `include/hml`): Regular CCS with the generation of its LTS, and Hennessy–Milner Logic with recursion on finite LTSs. (`include/ambient`, `include/fra`): finite-control mobile ambients with Multi-CCS strong prefixes (atomic transactions), Fresh-Register Automata, and registers interpreted FRA-style so that the LTS stays finite over infinite data domains; While functions with interval contracts in components deployed in ambients, with race detection, automatic locks, and RPC by messenger ambients (see [Components in mobile ambients](#components-in-mobile-ambients-multi-ccs-fresh-registers-contracts)).
 
- ☑ Galois Connections (`include/lattice`): a generic library of ordered sets, lattices, closure operators, Galois connections and fixpoints. It is instantiated as the interval domain, which verifies **interval contracts** on While programs and guards their execution (`include/mdf/interval.hpp`, `contract.hpp`).
+ ☑ **G**alois Connections (`include/lattice`): a generic library of ordered sets, lattices, closure operators, Galois connections and fixpoints. It is instantiated as the interval domain, which verifies **interval contracts** on While programs and guards their execution (`include/mdf/interval.hpp`, `contract.hpp`).
 
- ☑ Orchestration and Microservice Composition (`include/onto/services.hpp`, `include/ambient/architecture.hpp`): microservices exposing functions and ontologies; function headers as concepts; call-like probes resolved by ontology alignment before deployment; records passed across ontologies by element correspondence; compiled to mobile ambients.
+ ☑ **O**rchestration and Microservice Composition (`include/onto/services.hpp`, `include/ambient/architecture.hpp`): microservices exposing functions and ontologies; function headers as concepts; call-like probes resolved by ontology alignment before deployment; records passed across ontologies by element correspondence; compiled to mobile ambients.
 
- ☐ Runtime (Time) Complexity Inference
+  ☑ **R**untime (Time) Complexity Inference: see [Time Complexity Certification](#time-complexity-certification)
 
- ☑ Inference of Complexity / Small-Step Semantics (SOS)
+ ☑ **I**nference of Complexity / Small-Step Semantics (SOS)
 
- ☑ Hennessy-Milner Logic
+ ☑ **H**ennessy-Milner Logic
 
- ☑ Monotone Frameworks: (`include/mdf`) the monotone dataflow frameworks (AE, RD, VB, LV) for the While language, both as a faithful port of the Matita original and as corrected textbook analyses.
+ ☑ **M**onotone Frameworks: (`include/mdf`) the monotone dataflow frameworks (AE, RD, VB, LV) for the While language, both as a faithful port of the Matita original and as corrected textbook analyses.
 
- ☑ Small-Step Operational Semantics through **COtt** (`include/operational_semantics`): language semantics and small-step semantics defined by prioritised rules, with the generation of the transition graph. The small-step semantics of the (extended) While language is written with it (`include/mdf/sos.hpp`), and any COtt transition graph, finite CCS included, becomes an HML `LTS`.
+ ☑ **S**mall-Step Operational Semantics through **COtt** (`include/operational_semantics`): language semantics and small-step semantics defined by prioritised rules, with the generation of the transition graph. The small-step semantics of the (extended) While language is written with it (`include/mdf/sos.hpp`), and any COtt transition graph, finite CCS included, becomes an HML `LTS`.
 
 
 This is only possible through the combined provision of:
@@ -707,6 +707,8 @@ single token.
   * every property and every pathway holds.
 
   Only then does certification run.
+
+### Time Complexity Certification
 
 **Certification** follows CerCo's labelling approach. The compiler knows how many steps of
 the compiled ambient system each construct takes (its cost label). It lifts these costs

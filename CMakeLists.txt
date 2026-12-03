@@ -1,9 +1,9 @@
 cmake_minimum_required(VERSION 3.20)
 
-project(formallogic
+project(ALGORITHMS
         VERSION 1.0.0
         DESCRIPTION "Theory of concurrent systems (CCS, HML) and the Matita Dataflow Library in C++"
-        LANGUAGES CXX)
+        LANGUAGES CXX C)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_POSITION_INDEPENDENT_CODE ON)  # the libraries also go into the Python module
@@ -14,7 +14,8 @@ option(MDF_BUILD_TESTS "Build the unit and regression tests" ON)
 if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
   set(CMAKE_BUILD_TYPE Release CACHE STRING "Build type" FORCE)
 endif()
-
+add_compile_definitions(NBUILD)
+add_compile_definitions(NDEBUG)
 add_library(matita_dataflow
   src/mdf/syntax.cpp
   src/mdf/program.cpp
@@ -94,7 +95,8 @@ endif()
 # --------------------------------------------------------------------------
 # Ontologies and their alignment (port of datagram-db/simple-ontology-alignment)
 # --------------------------------------------------------------------------
-find_package(Eigen3 3.3 REQUIRED NO_MODULE)
+include_directories(submodules/eigen)
+add_subdirectory(submodules/eigen)
 find_package(ZLIB REQUIRED)
 find_package(PkgConfig)
 if(PkgConfig_FOUND)
@@ -119,10 +121,15 @@ if(NOT MSVC)
 endif()
 # The orchestration language (grammar/Orchestration.g4): parser, driver, CLI.
 add_library(spec_lib src/spec/parser.cpp src/spec/driver.cpp src/spec/declare.cpp src/spec/tbox.cpp src/spec/polyhedra.cpp src/spec/generate.cpp src/spec/place.cpp src/spec/ide.cpp)
-find_library(CADICAL_LIB cadical REQUIRED)
-find_path(CADICAL_INCLUDE cadical.hpp REQUIRED)
-target_include_directories(spec_lib PRIVATE ${CADICAL_INCLUDE})
-target_link_libraries(spec_lib PUBLIC services_lib hmllib PRIVATE ${CADICAL_LIB})
+# Gather all .cpp and .c files in the 'src' directory
+file(GLOB CADICAL_SOURCES CONFIGURE_DEPENDS
+    "${CMAKE_CURRENT_SOURCE_DIR}/submodules/cadical/src/*.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/submodules/cadical/src/*.c"
+)
+include_directories(submodules/cadical/src)
+add_library(cadical ${CADICAL_SOURCES})
+target_include_directories(spec_lib PRIVATE)
+target_link_libraries(spec_lib PUBLIC services_lib hmllib PRIVATE cadical)
 if(NOT MSVC)
   target_compile_options(spec_lib PRIVATE -Wall -Wextra -Wpedantic)
 endif()
@@ -149,7 +156,8 @@ if(FORMALLOGIC_PYTHON)
   find_package(Python 3.9 COMPONENTS Interpreter Development.Module REQUIRED)
   execute_process(COMMAND "${Python_EXECUTABLE}" -m nanobind --cmake_dir
                   OUTPUT_STRIP_TRAILING_WHITESPACE OUTPUT_VARIABLE nanobind_ROOT)
-  find_package(nanobind CONFIG REQUIRED)
+  add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/submodules/nanobind)
+  include_directories(submodules/nanobind/include)
   nanobind_add_module(formallogic python/formallogic_module.cpp)
   target_link_libraries(formallogic PRIVATE spec_lib)
   set_target_properties(formallogic PROPERTIES BUILD_RPATH "$ORIGIN" INSTALL_RPATH "$ORIGIN")

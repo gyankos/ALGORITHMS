@@ -1,0 +1,9 @@
+[submodule "submodules/eigen"]
+	path = submodules/eigen
+	url = https://gitlab.com/libeigen/eigen
+[submodule "submodules/cadical"]
+	path = submodules/cadical
+	url = https://github.com/arminbiere/cadical
+[submodule "submodules/nanobind"]
+	path = submodules/nanobind
+	url = https://github.com/wjakob/nanobind
