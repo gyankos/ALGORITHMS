@@ -1,0 +1,68 @@
+// FinTech: a ledger, a teller and an audit log.  Money moves between two accounts in one
+// transaction (atomic), balances never go negative (invariants, contracts), every movement is
+// audited after the transfer (Declare), tellers never write the audit log (pathways), and each
+// payment has a certified worst-case cost and fee (tariff).
+architecture Ledger;
+
+tariff 0.001 per step;                         // the fee of one certified step
+
+location Branch;
+location Bank {
+  var alice : INTEGER = 100 in [0, inf) exact; // an invariant: never negative
+  var bob : INTEGER = 50 in [0, inf) exact;
+  var audited : INTEGER = 0 in [0, inf) exact;
+}
+
+service Audit at Bank {
+  function note(amount : INTEGER) -> INTEGER
+    requires amount in [1, 200] exact;
+  {
+    audited := audited + 1;
+    return audited;
+  }
+}
+
+service Accounts at Bank {
+  local moved : INTEGER;
+  local n : INTEGER;
+  function transfer(amount : INTEGER) -> INTEGER
+    requires amount in [1, 200] exact;          // the contract: what a caller may ask
+    ensures result in [0, inf);
+  {
+    moved := 0;
+    atomic {                                    // one transaction: nobody sees half a transfer
+      if (alice >= amount) {
+        alice := max(alice - amount, 0);        // (intervals are not relational: max says alice >= amount)
+        bob := bob + amount;
+        moved := amount;
+      }
+    }
+    if (moved > 0) { n := call Audit.note(amount); }
+    return alice;
+  }
+}
+
+service Teller at Branch {
+  local left : INTEGER;
+  function pay(amount : INTEGER) -> INTEGER
+    requires amount in [1, 200] exact;
+  {
+    left := call Accounts.transfer(amount);
+    return left;
+  }
+}
+
+// two clients, each a use case with its data (parametric: any amount in the contract)
+intent alice_pays : Teller.pay(30);
+intent alice_pays_more : Teller.pay(80);
+
+pathways {
+  require Teller -> Accounts;                   // a payment reaches the accounts
+  forbid Teller -> Audit;                       // a teller never writes the audit log itself
+}
+
+property no_deadlock : deadlockfree;
+property money_kept : always { Bank.alice + Bank.bob == 150 };           // no half transfer, ever
+property never_negative : always { Bank.alice in [0, inf) && Bank.bob in [0, inf) };
+property audited_after : Precedence(call Accounts.transfer, call Audit.note);
+property both_served : eventually <event "alice_pays.done"> tt and eventually <event "alice_pays_more.done"> tt;
