@@ -649,19 +649,55 @@ IndP get_inductive_head(const Env& env, const T& ty) {
 std::vector<std::pair<std::string, T>> extract_constructor_binders(Env env, T cty, const IndP& ind, const T& motive,
                                                                    std::vector<std::pair<std::string, T>> acc, const std::string& base,
                                                                    bool gen_ih) {
+    // an argument of the type being eliminated (applied to its parameters: list A), its head
+    // compared up to qualification -- not a nested occurrence (list tree is not recursive)
+    auto is_recursive = [&](const T& d) {
+        if (is(d, Node::K::Var)) return d->name == ind->name || (!options().original_desugaring && names_match(d->name, ind->name));
+        if (is(d, Node::K::Inductive)) return d->ind->name == ind->name;
+        if (is(d, Node::K::App)) {
+            if (auto u = unwrap_constr(d->a); u && u->second == ind->name) return true;
+            if (options().original_desugaring) return false;
+            T h = d;
+            while (is(h, Node::K::App)) h = h->a;
+            if (is(h, Node::K::Var)) return names_match(h->name, ind->name);
+            if (is(h, Node::K::Inductive)) return h->ind->name == ind->name;
+        }
+        return false;
+    };
+    // the names, as Coq gives them: the recursive arguments x (or x1, x2, … when several), each
+    // followed by its hypothesis IHx (IHx1, …)
+    std::size_t recursive_count = 0;
+    if (!options().original_desugaring) {
+        Env e2 = env;
+        for (T c = cty;;) {
+            const T n = normalize(e2, c);
+            if (!is(n, Node::K::Pi)) break;
+            if (is_recursive(n->a)) ++recursive_count;
+            e2 = e2.with_ctx(n->name, n->a);
+            c = n->b;
+        }
+    }
+    std::size_t recursive_seen = 0;
+    std::set<std::string> used;
+    for (const auto& [n, t] : acc) used.insert(n);
     while (true) {
         const T n = normalize(env, cty);
         if (!is(n, Node::K::Pi)) return acc;
         const T& d = n->a;
-        bool recursive = false;
-        if (is(d, Node::K::Var)) recursive = d->name == ind->name;
-        else if (is(d, Node::K::Inductive)) recursive = d->ind->name == ind->name;
-        else if (is(d, Node::K::App)) {
-            auto u = unwrap_constr(d->a);
-            recursive = u && u->second == ind->name;
-        }
+        const bool recursive = is_recursive(d);
         std::string name = n->name;
-        if (name == "_" || name.empty()) name = acc.empty() ? base : base + std::to_string(acc.size());
+        if (name == "_" || name.empty()) {
+            if (options().original_desugaring) name = acc.empty() ? base : base + std::to_string(acc.size());
+            else if (recursive) name = recursive_count > 1 ? base + std::to_string(++recursive_seen) : base;
+            else {
+                // another argument: a fresh name (not the recursive ones')
+                for (std::size_t k = 0;; ++k) {
+                    name = k == 0 ? "a" : "a" + std::to_string(k);
+                    if (!used.contains(name) && name != base) break;
+                }
+            }
+        }
+        used.insert(name);
         if (recursive && gen_ih) {
             acc.emplace_back(name, d);
             acc.emplace_back("IH" + name, app(motive, var(name)));
@@ -975,7 +1011,13 @@ TacticResult apply_parsed(const ProofState& ps, const Tac& tac) {
                 if (is(bt, Node::K::App) && deep_equal(bt->a, motive)) ++ihs;
             const std::size_t nargs = binders.size() - ihs;
             std::vector<T> cargs = params;
-            for (std::size_t i = 0; i < std::min(nargs, renamed.size()); ++i) cargs.push_back(var(renamed[i].first));
+            if (options().original_desugaring) {
+                for (std::size_t i = 0; i < std::min(nargs, renamed.size()); ++i) cargs.push_back(var(renamed[i].first));
+            } else {
+                // the constructor's arguments: the binders that are not hypotheses (they interleave)
+                for (std::size_t i = 0; i < std::min(binders.size(), renamed.size()); ++i)
+                    if (!(is(binders[i].second, Node::K::App) && deep_equal(binders[i].second->a, motive))) cargs.push_back(var(renamed[i].first));
+            }
             const T cterm = constr(con.index, ind, cargs);
             std::vector<std::pair<std::string, T>> items = renamed;
             const auto old_items = ctx.items();
