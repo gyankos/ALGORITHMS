@@ -1,0 +1,669 @@
+// formallogic -- Christine: the type checker (lib/christine/typechecker.ex): inference,
+// checking, reduction (β, ι, the unfolding of fixpoints), normalization, equality.
+// GNU GPL v3 or later (see COPYING); the original under the DHARMA License.
+#include <algorithm>
+
+#include "christine/christine.hpp"
+
+namespace christine {
+
+namespace {
+
+using Clock = std::chrono::steady_clock;
+
+Env with_deadline(const Env& e) {
+    if (e.deadline) return e;
+    Env x = e;
+    x.deadline = Clock::now() + std::chrono::milliseconds(10000);
+    return x;
+}
+
+T err_unbound(const std::string& name) { return error("unbound_variable", var(name), "error(unbound: " + name + ")"); }
+T err_tagged(const std::string& tag, const T& payload) {
+    if (tag == "application_requires_pi") return error(tag, payload, "error(not_a_function: " + to_string(payload) + ")");
+    return error(tag, payload, "error(" + tag + ")");
+}
+
+std::string prefix_of(const std::string& mod) { return mod == "local" ? "" : mod + "."; }
+
+const T* find_def(const Env& e, const std::string& name) {
+    if (const auto* mod = e.name_to_mod.get(name)) {
+        if (const T* v = e.defs.get(prefix_of(*mod) + name)) return v;
+        return e.defs.get(name);
+    }
+    return e.defs.get(name);
+}
+
+const T* find_ctor_def(const Env& e, const std::string& name) {
+    if (const T* v = e.defs.get(name)) return v;
+    const auto* mod = e.name_to_mod.get(name);
+    if (!mod) return nullptr;
+    const std::string prefix = prefix_of(*mod), suffix = "." + name;
+    for (const auto& [k, v] : e.defs.map())
+        if (k.rfind(prefix, 0) == 0 && k.size() >= suffix.size() && k.compare(k.size() - suffix.size(), suffix.size(), suffix) == 0) return &v;
+    return nullptr;
+}
+
+const T* find_global_ty(const Env& e, const std::string& name) {
+    if (const T* v = e.global_ctx.get(name)) return v;
+    if (const auto* mod = e.name_to_mod.get(name)) return e.global_ctx.get(prefix_of(*mod) + name);
+    return nullptr;
+}
+
+IndP find_inductive(const Env& e, const std::string& name) {
+    if (const IndP* v = e.env.get(name)) return *v;
+    if (const auto* mod = e.name_to_mod.get(name))
+        if (const IndP* v = e.env.get(prefix_of(*mod) + name)) return *v;
+    return nullptr;
+}
+
+bool constructor_def(const T& t) {
+    if (is(t, Node::K::Constr)) return true;
+    if (is(t, Node::K::Lam)) return constructor_def(t->b);
+    return false;
+}
+
+std::pair<T, std::vector<T>> peel(const T& t) {
+    std::vector<T> args;
+    T f = t;
+    while (is(f, Node::K::App)) {
+        args.insert(args.begin(), f->b);
+        f = f->a;
+    }
+    return {f, args};
+}
+
+std::pair<T, std::vector<std::string>> collect_lams(const T& t) {
+    std::vector<std::string> ps;
+    T b = t;
+    while (is(b, Node::K::Lam)) {
+        ps.push_back(b->name);
+        b = b->b;
+    }
+    return {b, ps};
+}
+
+std::optional<std::string> head_name(const T& t) {
+    if (is(t, Node::K::Var)) return t->name;
+    if (is(t, Node::K::Inductive)) return t->ind->name;
+    if (is(t, Node::K::App)) return head_name(t->a);
+    return std::nullopt;
+}
+
+T with_term(const T& ind, const T& term) {  // %{ind | term: term}
+    return ind_elim(ind->ind, ind->a, ind->args, term, ind->fix_name, ind->fix_args, ind->has_fix_args);
+}
+
+T tag_ind_with_fix(const T& t, const std::string& fname, const std::vector<T>& fargs) {
+    if (is(t, Node::K::Ind)) return ind_elim(t->ind, t->a, t->args, t->b, fname, fargs, true);
+    if (is(t, Node::K::App)) return app(tag_ind_with_fix(t->a, fname, fargs), t->b);
+    return t;
+}
+
+T fix_with_args(const T& f, std::vector<T> args) { return fixpoint(f->name, f->a, f->b, std::move(args)); }
+
+T infer_ctor(const Env& e, T ty, const std::vector<T>& args) {
+    for (const auto& a : args) {
+        const T r = reduce(e, ty);
+        if (!is(r, Node::K::Pi)) return err_tagged("constructor_requires_pi", r);
+        ty = subst(r->name, a, r->b);
+    }
+    return ty;
+}
+
+T subst_many(const std::vector<std::pair<std::string, T>>& params, T t) {
+    for (const auto& [x, ty] : params) t = subst(x, var(x), t);
+    return t;
+}
+
+std::optional<T> try_unfold_fixpoint(const Env& e, const T& fix, const std::vector<T>& args, long fuel);
+T apply_args(const Env& e, T f, const std::vector<T>& args, T sig, const T& ind);
+std::optional<T> try_resolve_ctor_app(const Env& e, const T& term);
+
+T do_reduce(const Env& e, const T& t, long fuel);
+
+int universe_level(const Env& e, const T& t) {
+    if (is_var(t, "Any")) return 0;
+    const T n = normalize(e, t);
+    return is(n, Node::K::Universe) ? static_cast<int>(n->value) : 0;
+}
+
+std::optional<T> try_unfold_force(const T& fix, const std::vector<T>& args) {
+    auto [body, params] = collect_lams(subst(fix->name, fix_with_args(fix, {}), fix->b));
+    if (args.size() >= params.size() && !params.empty()) {
+        T u = body;
+        for (std::size_t i = 0; i < params.size(); ++i) u = subst(params[i], args[i], u);
+        return u;
+    }
+    return std::nullopt;
+}
+
+T find_fixpoint(const Env& e, const T& t) {
+    if (is(t, Node::K::Fixpoint)) return t;
+    if (is(t, Node::K::App)) return find_fixpoint(e, t->a);
+    if (is(t, Node::K::Var))
+        if (const T* d = find_def(e, t->name); d && is(*d, Node::K::Fixpoint)) return *d;
+    return nullptr;
+}
+
+bool do_equal(const Env& e, const T& n1, const T& n2, int fuel) {
+    if (fuel <= 0) return structural_equal(e, n1, n2);
+    if (structural_equal(e, n1, n2)) return true;
+    if (is(n1, Node::K::App) && is(n2, Node::K::App))
+        return (do_equal(e, n1->a, n2->a, fuel) && do_equal(e, n1->b, n2->b, fuel)) ||
+               (do_equal(e, n1->a, n2->a, fuel - 1) && do_equal(e, n1->b, n2->b, fuel - 1));
+    if (is(n1, Node::K::Pi) && is(n2, Node::K::Pi))
+        return do_equal(e, n1->a, n2->a, fuel) && do_equal(e.with_ctx(n1->name, n1->a), n1->b, n2->b, fuel);
+    if (is(n1, Node::K::Lam) && is(n2, Node::K::Lam))
+        return do_equal(e, n1->a, n2->a, fuel) && do_equal(e.with_ctx(n1->name, n1->a), n1->b, n2->b, fuel);
+    if (is(n1, Node::K::Lam)) return is(n1->b, Node::K::App) && deep_equal(n1->b->a, n2) && is_var(n1->b->b, n1->name);
+    if (is(n2, Node::K::Lam)) return is(n2->b, Node::K::App) && deep_equal(n2->b->a, n1) && is_var(n2->b->b, n2->name);
+    return false;
+}
+
+}  // namespace
+
+// ---------------------------------------------------------------- substitution
+
+T subst(const std::string& x, const T& v, const T& t) {
+    if (!t) return t;
+    switch (t->k) {
+        case Node::K::Var: return t->name == x ? v : t;
+        case Node::K::App: return app(subst(x, v, t->a), subst(x, v, t->b));
+        case Node::K::Lam: return t->name == x ? lam(t->name, subst(x, v, t->a), t->b) : lam(t->name, subst(x, v, t->a), subst(x, v, t->b));
+        case Node::K::Pi: return t->name == x ? pi(t->name, subst(x, v, t->a), t->b) : pi(t->name, subst(x, v, t->a), subst(x, v, t->b));
+        case Node::K::Ind: {
+            std::vector<T> cs;
+            for (const auto& c : t->args) cs.push_back(subst(x, v, c));
+            return ind_elim(t->ind, subst(x, v, t->a), cs, subst(x, v, t->b));
+        }
+        case Node::K::Fixpoint: {
+            if (t->name == x) return t;
+            std::vector<T> as;
+            for (const auto& a : t->args) as.push_back(subst(x, v, a));
+            return fixpoint(t->name, subst(x, v, t->a), subst(x, v, t->b), as);
+        }
+        case Node::K::Constr: {
+            std::vector<T> as;
+            for (const auto& a : t->args) as.push_back(subst(x, v, a));
+            return constr(t->index, t->ind, as);
+        }
+        case Node::K::Let: {
+            std::vector<std::pair<std::string, T>> ds;
+            bool bound = false;
+            for (const auto& [n, e] : t->decls) {
+                ds.emplace_back(n, subst(x, v, e));
+                bound = bound || n == x;
+            }
+            return let(ds, bound ? t->b : subst(x, v, t->b));
+        }
+        default: return t;
+    }
+}
+
+T subst_simultaneous(const std::map<std::string, T>& bindings, const T& t) {
+    if (bindings.empty() || !t) return t;
+    auto without = [&](const std::string& n) {
+        auto b = bindings;
+        b.erase(n);
+        return b;
+    };
+    switch (t->k) {
+        case Node::K::Var: {
+            auto it = bindings.find(t->name);
+            return it == bindings.end() ? t : it->second;
+        }
+        case Node::K::App: return app(subst_simultaneous(bindings, t->a), subst_simultaneous(bindings, t->b));
+        case Node::K::Lam: return lam(t->name, subst_simultaneous(bindings, t->a), subst_simultaneous(without(t->name), t->b));
+        case Node::K::Pi: return pi(t->name, subst_simultaneous(bindings, t->a), subst_simultaneous(without(t->name), t->b));
+        case Node::K::Ind: {
+            std::vector<T> cs;
+            for (const auto& c : t->args) cs.push_back(subst_simultaneous(bindings, c));
+            return ind_elim(t->ind, subst_simultaneous(bindings, t->a), cs, subst_simultaneous(bindings, t->b));
+        }
+        case Node::K::Fixpoint: {
+            std::vector<T> as;
+            for (const auto& a : t->args) as.push_back(subst_simultaneous(bindings, a));
+            return fixpoint(t->name, subst_simultaneous(bindings, t->a), subst_simultaneous(without(t->name), t->b), as);
+        }
+        case Node::K::Constr: {
+            std::vector<T> as;
+            for (const auto& a : t->args) as.push_back(subst_simultaneous(bindings, a));
+            return constr(t->index, t->ind, as);
+        }
+        case Node::K::Let: {
+            auto inner = bindings;
+            std::vector<std::pair<std::string, T>> ds;
+            for (const auto& [n, e] : t->decls) inner.erase(n);
+            for (const auto& [n, e] : t->decls) ds.emplace_back(n, subst_simultaneous(bindings, e));
+            return let(ds, subst_simultaneous(inner, t->b));
+        }
+        default: return t;
+    }
+}
+
+// ---------------------------------------------------------------- inference
+
+T infer(const Env& e, const T& t) {
+    if (!t) return universe(0);
+    switch (t->k) {
+        case Node::K::Var: {
+            const std::string& name = t->name;
+            if (name == "Any" || name == "U-1") return var("Any");
+            if (const auto* c = e.ctx.find(name)) return c->type;
+            if (const T* d = find_def(e, name); d && is(*d, Node::K::Fixpoint) && (*d)->a) return (*d)->a;
+            if (const T* g = find_global_ty(e, name)) return *g;
+            if (IndP i = find_inductive(e, name)) return universe(i->level + 1);
+            return err_unbound(name);
+        }
+        case Node::K::Universe: return universe(t->value + 1);
+        case Node::K::Inductive: return universe(t->ind->level + 1);
+        case Node::K::Constr: {
+            if (t->ind->constrs_nil) throw Crash("protocol Enumerable not implemented for nil (the constructors of " + t->ind->name + ")");
+            for (const auto& c : t->ind->constrs)
+                if (c.index == t->index) return infer_ctor(e, subst_many(t->ind->params, c.type), t->args);
+            return error("constructor_not_found", nullptr,
+                         "error({:constructor_not_found, " + std::to_string(t->index) + ", \"" + t->ind->name + "\"})");
+        }
+        case Node::K::Ind: {
+            const T r = reduce(e, infer(e, t->a));
+            if (is(r, Node::K::Pi)) return subst(r->name, t->b, r->b);
+            return err_tagged("motive_not_pi", r);
+        }
+        case Node::K::Pi: {
+            const int ua = universe_level(e, t->a), ub = universe_level(e.with_ctx(t->name, t->a), t->b);
+            return universe(std::max(ua, ub));
+        }
+        case Node::K::Lam: return pi(t->name, t->a, infer(e.with_ctx(t->name, t->a), t->b));
+        case Node::K::Fixpoint:
+            check(e, t->b, t->a);
+            return t->a;
+        case Node::K::App: {
+            const T r = reduce(e, infer(e, t->a));
+            if (is(r, Node::K::Pi)) {
+                check(e, t->b, r->a);
+                return subst(r->name, t->b, r->b);
+            }
+            if (is_var(r, "Any")) return var("Any");
+            if (is(r, Node::K::Universe)) return universe(0);
+            return err_tagged("application_requires_pi", r);
+        }
+        case Node::K::Let: {
+            Env acc = e;
+            for (const auto& [n, x] : t->decls) {
+                const T ty = infer(acc, x);
+                acc.ctx = acc.ctx.push(n, ty);
+                acc.defs.put(n, x);
+            }
+            return infer(acc, t->b);
+        }
+        case Node::K::Number: return var("Number");
+        case Node::K::String: return var("String");
+        default: throw Crash("no function clause matching in Christine.Typechecker.infer/2 (" + to_string(t) + ")");
+    }
+}
+
+T check(const Env& e, const T& t, const T& ty) {
+    if (is_var(ty, "Any")) return nullptr;
+    const T inferred = infer(e, t);
+    if (is_var(inferred, "Any") || equal(e, inferred, ty)) return nullptr;
+    return error("type_mismatch", inferred, "error({:type_mismatch, …})");
+}
+
+// ---------------------------------------------------------------- equality
+
+bool structural_equal(const Env& e, const T& t1, const T& t2) {
+    if (t1 && t2 && t1->k == t2->k) {
+        switch (t1->k) {
+            case Node::K::Var: return names_match(t1->name, t2->name);
+            case Node::K::Universe: return t1->value == t2->value;
+            case Node::K::App:
+            case Node::K::Pi:
+            case Node::K::Lam: return structural_equal(e, t1->a, t2->a) && structural_equal(e, t1->b, t2->b);
+            case Node::K::Inductive: return names_match(t1->ind->name, t2->ind->name);
+            case Node::K::Constr:
+                if (t1->index != t2->index || t1->args.size() != t2->args.size()) return false;
+                for (std::size_t i = 0; i < t1->args.size(); ++i)
+                    if (!structural_equal(e, t1->args[i], t2->args[i])) return false;
+                return true;
+            case Node::K::Fixpoint:
+                if (!names_match(t1->name, t2->name) || t1->args.size() != t2->args.size()) return false;
+                for (std::size_t i = 0; i < t1->args.size(); ++i)
+                    if (!structural_equal(e, t1->args[i], t2->args[i])) return false;
+                return true;
+            case Node::K::Ind:
+                if (!structural_equal(e, t1->b, t2->b) || t1->args.size() != t2->args.size()) return false;
+                for (std::size_t i = 0; i < t1->args.size(); ++i)
+                    if (!structural_equal(e, t1->args[i], t2->args[i])) return false;
+                return true;
+            case Node::K::Number: return t1->value == t2->value;
+            case Node::K::String: return t1->str == t2->str;
+            default: break;
+        }
+    }
+    return deep_equal(t1, t2);
+}
+
+bool equal(const Env& e0, const T& t1, const T& t2) {
+    const Env e = with_deadline(e0);
+    const T n1 = normalize(e, t1), n2 = normalize(e, t2);
+    if (structural_equal(e, n1, n2)) return true;
+    if (is(n1, Node::K::App)) {
+        if (const T f = find_fixpoint(e, n1->a)) {
+            if (auto u = try_unfold_force(f, collect_app_args(n1).second)) return equal(e, *u, n2);
+        }
+        return do_equal(e, n1, n2, 100);
+    }
+    if (is(n2, Node::K::App)) {
+        if (const T f = find_fixpoint(e, n2->a)) {
+            if (auto u = try_unfold_force(f, collect_app_args(n2).second)) return equal(e, n1, *u);
+        }
+        return do_equal(e, n1, n2, 100);
+    }
+    if (is(n1, Node::K::Fixpoint) && !n1->args.empty()) {
+        if (auto u = try_unfold_force(n1, n1->args)) return equal(e, *u, n2);
+        return do_equal(e, n1, n2, 100);
+    }
+    if (is(n2, Node::K::Fixpoint) && !n2->args.empty()) {
+        if (auto u = try_unfold_force(n2, n2->args)) return equal(e, n1, *u);
+        return do_equal(e, n1, n2, 100);
+    }
+    return do_equal(e, n1, n2, 100);
+}
+
+// ---------------------------------------------------------------- normalization, reduction
+
+T normalize(const Env& e0, const T& t) {
+    const Env e = with_deadline(e0);
+    const T red = reduce(e, t);
+    if (!red) return red;
+    switch (red->k) {
+        case Node::K::App: {
+            const T nf = normalize(e, red->a), na = normalize(e, red->b);
+            if (is(nf, Node::K::Lam)) return normalize(e, subst(nf->name, na, nf->b));
+            if (is(nf, Node::K::Var)) {
+                if (const T* d = find_def(e, nf->name)) {
+                    if (is(*d, Node::K::Lam)) return normalize(e, app(*d, na));
+                    if (is(*d, Node::K::Constr) && (*d)->args.empty()) return normalize(e, app(*d, na));
+                }
+            }
+            return app(nf, na);
+        }
+        case Node::K::Lam: return lam(red->name, normalize(e, red->a), normalize(e.with_ctx(red->name, red->a), red->b));
+        case Node::K::Pi: return pi(red->name, normalize(e, red->a), normalize(e.with_ctx(red->name, red->a), red->b));
+        case Node::K::Ind: {
+            std::vector<T> cs;
+            for (const auto& c : red->args) cs.push_back(normalize(e, c));
+            return ind_elim(red->ind, normalize(e, red->a), cs, normalize(e, red->b));
+        }
+        case Node::K::Fixpoint: {
+            std::vector<T> as;
+            for (const auto& a : red->args) as.push_back(normalize(e, a));
+            return fixpoint(red->name, normalize(e, red->a), red->b, as);
+        }
+        case Node::K::Constr: {
+            std::vector<T> as;
+            for (const auto& a : red->args) as.push_back(normalize(e, a));
+            return constr(red->index, red->ind, as);
+        }
+        case Node::K::Var: {
+            if (const T* d = find_def(e, red->name); d && is(*d, Node::K::Constr)) return *d;
+            return red;
+        }
+        default: return red;
+    }
+}
+
+T reduce(const Env& e, const T& t, long fuel) {
+    if (fuel == 0) return t;
+    if (e.deadline && Clock::now() > *e.deadline) throw Crash("Timeout");
+    return do_reduce(e, t, fuel);
+}
+
+namespace {
+
+T do_reduce(const Env& e, const T& t, long fuel) {
+    if (!t) return t;
+    if (is(t, Node::K::App) && is(t->a, Node::K::Ind)) return reduce(e, t->a, fuel - 1);
+    if (is(t, Node::K::Let)) {
+        Env x = e;
+        for (const auto& [n, d] : t->decls) x.defs.put(n, d);
+        return reduce(x, t->b, fuel - 1);
+    }
+    if (is(t, Node::K::App)) {
+        const T f = reduce(e, t->a, fuel - 1);
+        if (is(f, Node::K::Lam)) return reduce(e, subst(f->name, t->b, f->b), fuel - 1);
+        if (is(f, Node::K::Fixpoint)) {
+            std::vector<T> all = f->args;
+            all.push_back(t->b);
+            if (auto u = try_unfold_fixpoint(e, f, all, fuel - 1)) return reduce(e, *u, fuel - 1);
+            std::vector<T> as = f->args;
+            as.push_back(reduce(e, t->b, fuel - 1));
+            return fix_with_args(f, as);
+        }
+        if (is(f, Node::K::Constr)) {
+            std::vector<T> as = f->args;
+            as.push_back(reduce(e, t->b, fuel - 1));
+            return constr(f->index, f->ind, as);
+        }
+        if (is(f, Node::K::Ind)) return reduce(e, f, fuel - 1);
+        return app(f, t->b);
+    }
+    if (is(t, Node::K::Ind)) {
+        T target = reduce(e, t->b, fuel - 1);
+        if (is(target, Node::K::Number)) target = reduce(e, unfold_number(target->value), fuel - 1);
+        if (is(target, Node::K::Constr)) {
+            IndP full = t->ind;
+            if (full->constrs_nil || full->constrs.empty()) {
+                if (const IndP* x = e.env.get(full->name)) full = *x;
+                else {
+                    IndP found;
+                    for (const auto& [n, i] : e.env.map())
+                        if (names_match(n, t->ind->name)) {
+                            found = i;
+                            break;
+                        }
+                    if (found) full = found;
+                }
+            }
+            for (const auto& c : full->constrs)
+                if (c.index == target->index) {
+                    const T caze = static_cast<std::size_t>(target->index - 1) < t->args.size() ? t->args[static_cast<std::size_t>(target->index - 1)] : nullptr;
+                    const T ind2 = ind_elim(full, t->a, t->args, t->b, t->fix_name, t->fix_args, t->has_fix_args);
+                    return reduce(e, apply_args(e, caze, target->args, c.type, ind2), fuel - 1);
+                }
+            return t;
+        }
+        if (auto c = try_resolve_ctor_app(e, target)) return reduce(e, with_term(t, *c), fuel - 1);
+        if (t->fix_name && t->has_fix_args && !t->fix_args.empty() && is(t->fix_args[0], Node::K::Var) && is(target, Node::K::Var)) {
+            if (const T* d = find_def(e, *t->fix_name); d && is(*d, Node::K::Fixpoint)) return fix_with_args(*d, t->fix_args);
+            return with_term(t, target);
+        }
+        return with_term(t, target);
+    }
+    if (is(t, Node::K::Var)) {
+        const std::string& name = t->name;
+        if (e.ctx.find(name)) return t;
+        const T* d = find_def(e, name);
+        if (d && is(*d, Node::K::Fixpoint)) return *d;
+        if (!d) {
+            if (const IndP* i = e.env.get(name)) return inductive(*i);
+            if (const auto* mod = e.name_to_mod.get(name)) {
+                if (const IndP* i = e.env.get(prefix_of(*mod) + name)) return inductive(*i);
+            }
+            return t;
+        }
+        return reduce(e, *d, fuel - 1);
+    }
+    return t;
+}
+
+std::optional<T> try_resolve_ctor_app(const Env& e, const T& term) {
+    auto [root, args] = peel(term);
+    if (!is(root, Node::K::Var)) return std::nullopt;
+    const T* v = find_def(e, root->name);
+    if (!v) v = find_ctor_def(e, root->name);
+    if (!v || !constructor_def(*v)) return std::nullopt;
+    T r = *v;
+    for (const auto& a : args) {
+        if (is(r, Node::K::Lam)) r = subst(r->name, a, r->b);
+        else if (is(r, Node::K::Constr)) {
+            std::vector<T> as = r->args;
+            as.push_back(a);
+            r = constr(r->index, r->ind, as);
+        } else r = app(r, a);
+    }
+    if (is(r, Node::K::Constr)) return r;
+    return std::nullopt;
+}
+
+std::optional<T> try_unfold_fixpoint(const Env& e, const T& fix, const std::vector<T>& args, long fuel) {
+    auto [body, params] = collect_lams(subst(fix->name, fix_with_args(fix, {}), fix->b));
+    if (!(args.size() >= params.size() && !params.empty())) return std::nullopt;
+    std::map<std::string, T> m;
+    for (std::size_t i = 0; i < params.size(); ++i) m[params[i]] = args[i];
+    const T base = subst_simultaneous(m, body);
+    T unfolded = base;
+    for (std::size_t i = params.size(); i < args.size(); ++i) unfolded = app(unfolded, args[i]);
+    const std::vector<T> taken(args.begin(), args.begin() + static_cast<long>(params.size()));
+    if (is(base, Node::K::Ind)) {
+        const T r = reduce(e, base->b, fuel - 1);
+        if (is(r, Node::K::Constr) || is(r, Node::K::Number)) return tag_ind_with_fix(unfolded, fix->name, taken);
+        return std::nullopt;
+    }
+    if (is(base, Node::K::App)) {
+        const T r = reduce(e, base->a, fuel - 1);
+        if (is(r, Node::K::Constr)) return unfolded;
+        return std::nullopt;
+    }
+    return std::nullopt;
+}
+
+T apply_args(const Env& e, T f, const std::vector<T>& args, T sig, const T& ind) {
+    if (ind->ind->params_nil) throw Crash("length of nil (the parameters of " + ind->ind->name + ")");
+    std::size_t skip = ind->ind->params.size();
+    for (const auto& arg : args) {
+        std::optional<std::string> arg_name;
+        T arg_domain, next = sig;
+        if (is(sig, Node::K::Pi)) {
+            arg_name = sig->name;
+            arg_domain = sig->a;
+            next = sig->b;
+        }
+        const T updated = (arg_name && next) ? subst(*arg_name, arg, next) : next;
+        if (skip > 0) {
+            --skip;
+            sig = updated;
+            continue;
+        }
+        bool recursive = false;
+        const T nd = normalize(e, arg_domain);
+        if (is(nd, Node::K::Var)) recursive = names_match(nd->name, ind->ind->name);
+        else if (is(nd, Node::K::Inductive)) recursive = names_match(nd->ind->name, ind->ind->name);
+        else if (is(nd, Node::K::Pi)) {
+            auto h = head_name(normalize(e, nd->b));
+            recursive = h && names_match(*h, ind->ind->name);
+        } else {
+            auto h = head_name(nd);
+            recursive = h && names_match(*h, ind->ind->name);
+        }
+        if (recursive) {
+            T ih;
+            if (is(nd, Node::K::Pi)) {
+                const std::string yn = (nd->name == "_" || nd->name.empty()) ? "y" : nd->name;
+                ih = lam(yn, nd->a, ind_elim(ind->ind, ind->a, ind->args, app(arg, var(yn)), ind->fix_name, ind->fix_args, ind->has_fix_args));
+            } else {
+                std::vector<T> fa = ind->fix_args;
+                if (!fa.empty()) fa[0] = arg;
+                ih = ind_elim(ind->ind, ind->a, ind->args, arg, ind->fix_name, fa, ind->has_fix_args);
+            }
+            const T applied = reduce(e, app(f, arg), 1000);
+            f = is(applied, Node::K::Lam) ? app(applied, ih) : applied;
+        } else {
+            f = app(f, arg);
+        }
+        sig = updated;
+    }
+    return f;
+}
+
+}  // namespace
+
+T unfold_number(long long n) {
+    auto nat = std::make_shared<Inductive>();
+    nat->name = "nat";
+    nat->params_nil = true;
+    nat->constrs_nil = true;
+    T t = constr(1, nat, {});
+    for (long long i = 0; i < n; ++i) t = constr(2, nat, {t});
+    return t;
+}
+
+std::pair<T, std::vector<T>> collect_app_args(const T& t) { return peel(t); }
+
+std::optional<std::pair<T, T>> unwrap_eq(const T& term) {
+    if (!is(term, Node::K::App)) return std::nullopt;
+    auto [f, args] = peel(term);
+    std::optional<std::string> head;
+    std::vector<T> total;
+    if (is(f, Node::K::Var)) {
+        head = f->name;
+        total = args;
+    } else if (is(f, Node::K::Inductive)) {
+        head = f->ind->name;
+        for (const auto& p : f->ind->params) total.push_back(p.second);
+        total.insert(total.end(), args.begin(), args.end());
+    }
+    if (!head || !(names_match("eq", *head) || names_match("Eq", *head) || *head == "Coq.Init.Logic.eq")) return std::nullopt;
+    if (total.size() < 2) return std::nullopt;
+    return std::make_pair(total[total.size() - 2], total.back());
+}
+
+std::optional<std::string> check_module(const Module& m, const Env& env) {
+    for (const auto& d : m.decls) {
+        if (d.k == Decl::K::InductiveDecl) infer(env, inductive(d.inductive));
+        if (d.k == Decl::K::Value) {
+            const T ty = infer(env, d.expr);
+            if (is(ty, Node::K::Error)) return ty->str;
+        }
+    }
+    return std::nullopt;
+}
+
+}  // namespace christine
+
+namespace christine {
+
+// the contractions of reduce, one at a time (christine/semantics.hpp)
+std::optional<T> unfold_fixpoint_step(const Env& e, const T& fix, const std::vector<T>& args) { return try_unfold_fixpoint(e, fix, args, 500000); }
+
+std::optional<T> iota_step(const Env& e, const T& t, const T& target) {
+    IndP full = t->ind;
+    if (full->constrs_nil || full->constrs.empty()) {
+        if (const IndP* x = e.env.get(full->name)) full = *x;
+        else
+            for (const auto& [n, i] : e.env.map())
+                if (names_match(n, t->ind->name)) {
+                    full = i;
+                    break;
+                }
+    }
+    for (const auto& c : full->constrs)
+        if (c.index == target->index) {
+            const T caze = static_cast<std::size_t>(target->index - 1) < t->args.size() ? t->args[static_cast<std::size_t>(target->index - 1)] : nullptr;
+            const T ind2 = ind_elim(full, t->a, t->args, t->b, t->fix_name, t->fix_args, t->has_fix_args);
+            return apply_args(e, caze, target->args, c.type, ind2);
+        }
+    return std::nullopt;
+}
+
+std::optional<T> delta_step(const Env& e, const std::string& name) {
+    if (e.ctx.find(name)) return std::nullopt;
+    if (const T* d = find_def(e, name)) return *d;
+    if (const IndP* i = e.env.get(name)) return inductive(*i);
+    if (const auto* mod = e.name_to_mod.get(name))
+        if (const IndP* i = e.env.get(prefix_of(*mod) + name)) return inductive(*i);
+    return std::nullopt;
+}
+
+}  // namespace christine

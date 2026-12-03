@@ -1,0 +1,10 @@
+Running Christine tests...
+⚙ Testing priv/christine/Coq.christine... 
+✓ OK (Coq)
+
+────────────────────────────────────────
+Test Summary:
+  Total:     1
+  Success:   1
+  Failures:  0
+────────────────────────────────────────

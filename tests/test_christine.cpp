@@ -1,0 +1,207 @@
+// formallogic -- tests of the Christine port:
+//  * golden: every module of the library and of the tests prints what the original prints
+//    (`mix christine.test FILE`, christine/golden/);
+//  * the original's ExUnit tests of the type checker (universes, η, evaluation);
+//  * tactics: a REPL session, a proof that fails, an unknown tactic;
+//  * the COtt head reduction: its normal forms are convertible to `reduce`'s.
+// GNU GPL v3 or later (see COPYING).
+#include <filesystem>
+#include <fstream>
+#include <iostream>
+#include <sstream>
+
+#include "christine/christine.hpp"
+#include "christine/semantics.hpp"
+
+namespace fs = std::filesystem;
+using namespace christine;
+
+namespace {
+
+int failures = 0;
+void check(bool ok, const std::string& what) {
+    if (!ok) {
+        std::cerr << "FAIL: " << what << "\n";
+        ++failures;
+    }
+}
+
+std::string read(const fs::path& p) {
+    std::ifstream in(p, std::ios::binary);
+    std::stringstream ss;
+    ss << in.rdbuf();
+    return ss.str();
+}
+
+std::string dir;
+
+/// The output of `christine test FILE` without its header and summary, as in the golden file
+std::string run_file(const fs::path& f, bool& ok, std::string& module) {
+    std::string out;
+    Compiled c = compile_module(read(f), out);
+    ok = c.ok;
+    module = c.module;
+    return out;
+}
+
+std::string golden_body(const fs::path& g) {
+    std::istringstream in(read(g));
+    std::string line, body;
+    while (std::getline(in, line)) {
+        if (line.rfind("Running Christine", 0) == 0 || line.rfind("⚙ Testing", 0) == 0) continue;
+        if (line.rfind("✓ OK", 0) == 0 || line.rfind("✗", 0) == 0) break;
+        body += line + "\n";
+    }
+    return body;
+}
+
+void test_golden() {
+    int n = 0;
+    for (const char* sub : {"lib", "test"})
+        for (const auto& e : fs::recursive_directory_iterator(fs::path(dir) / sub)) {
+            if (e.path().extension() != ".christine") continue;
+            fs::path rel = fs::relative(e.path(), dir);
+            rel.replace_extension();
+            std::string name;
+            for (const auto& p : rel) name += (name.empty() ? "" : "_") + p.string();
+            const fs::path g = fs::path(dir) / "golden" / (name + ".txt");
+            check(fs::exists(g), "golden file for " + name);
+            bool ok = false;
+            std::string mod;
+            const std::string got = run_file(e.path(), ok, mod);
+            check(ok, name + " compiles");
+            const std::string want = golden_body(g);
+            check(got == want, name + " prints what the original prints");
+            check(read(g).find("✓ OK (" + mod + ")") != std::string::npos, name + ": module name " + mod);
+            ++n;
+        }
+    check(n == 19, "19 modules (" + std::to_string(n) + ")");
+}
+
+// ---------------------------------------------------------------- the original's ExUnit tests
+
+IndP nat_ind() {
+    auto n = std::make_shared<Inductive>();
+    n->name = "Nat";
+    n->constrs = {{1, "Zero", var("Nat")}, {2, "Succ", pi("n", var("Nat"), var("Nat"))}};
+    return n;
+}
+
+void test_typechecker() {
+    const IndP nat = nat_ind();
+    Env env;
+    env.env.put("Nat", nat);
+    // Type0 : Type1
+    check(equal(env, infer(env, universe(0)), universe(1)), "universe consistency");
+    // λ x -> f x == f
+    Env eta = env.with_ctx("f", pi("x", universe(0), universe(0)));
+    check(equal(eta, lam("x", universe(0), app(var("f"), var("x"))), var("f")), "eta-equality");
+    // plus 2 1 == 3
+    const T plus = fixpoint("plus", var("Any"),
+                            lam("m", var("Nat"),
+                                lam("n", var("Nat"),
+                                    ind_elim(nat, pi("_", var("Nat"), var("Nat")),
+                                             {var("m"), lam("k", var("Nat"), lam("ih", var("Nat"), constr(2, nat, {var("ih")})))},
+                                             var("n")))));
+    Env ep = env;
+    ep.defs.put("plus", plus);
+    ep.global_ctx.put("plus", var("Any"));
+    const T zero = constr(1, nat, {}), one = constr(2, nat, {zero}), two = constr(2, nat, {one}), three = constr(2, nat, {two});
+    const T e = app(app(var("plus"), two), one);
+    check(equal(ep, normalize(ep, e), three), "plus evaluation");
+    // the head reduction agrees
+    HeadReduction h(ep);
+    auto [hnf, steps] = h.evaluate(e);
+    check(steps > 0 && equal(ep, hnf, three), "plus: the head normal form of the small steps");
+    check(h.visit(std::make_shared<Term>(Term{e})), "plus: the reduction graph is finite");
+    check(h.visited_nodes.size() == steps + 1, "plus: the reduction graph is the path of the steps");
+}
+
+// ---------------------------------------------------------------- tactics
+
+void test_repl() {
+    Repl r(Paths::standard(), false);
+    std::string out;
+    auto feed = [&](const std::string& l) {
+        out.clear();
+        r.line(l, out);
+        return out;
+    };
+    // without the library: the numbers are still numbers
+    check(feed("Theorem t : forall (A : Prop), A -> A.") == "Proof started for t\n", "a theorem starts a proof");
+    check(r.prompt() == "Proof> ", "the proof prompt");
+    check(feed("intro A") == "1 goals remaining.\n", "intro");
+    check(feed("frobnicate") == "Error: :unknown_tactic\n", "an unknown tactic");
+    check(feed("intro a") == "1 goals remaining.\n", "intro again");
+    check(feed("Qed.") == "Error: Proof not finished. Remaining goals: 1\n", "Qed with goals left");
+    check(feed("exact a") == "All goals solved!\n", "exact");
+    check(feed("Qed.") == "Proof complete!\n", "Qed");
+    const std::string printed = feed("Print t");
+    check(printed.find("EVAL: (λ A : U-1 -> (λ a : A -> a))") != std::string::npos, "the proof term: " + printed);
+    std::string ignored;
+    check(!r.line(":q", ignored), ":q ends");
+}
+
+void test_failing_proof() {
+    std::string out;
+    const auto c = compile_module("Module Bad.\nInductive nat := | O | S (n : nat).\n"
+                                  "Theorem bad : forall n : nat, eq nat n O.\nProof.\nintro n.\nreflexivity.\nQed.\n",
+                                  out);
+    check(!c.ok, "a wrong proof fails");
+    check(c.error.find("tactic_error") != std::string::npos, "with a tactic error: " + c.error);
+    check(out.find("Tactic error in bad at 'reflexivity'") != std::string::npos, "and says where: " + out);
+}
+
+// ---------------------------------------------------------------- the head reduction on the library
+
+void test_head_reduction() {
+    std::string out;
+    Compiled c = compile_module("Module HR.\n", out);
+    check(c.ok, "the library loads: " + c.error);
+    std::string out2;
+    Compiled s = compile_module(read(fs::path(dir) / "test/Test/W.christine"), out2);
+    check(s.ok, "Test.W loads");
+    int n = 0;
+    for (const char* src : {"plus 2 3", "plus (Succ (Succ Zero)) (Succ Zero)", "mult 3 2", "beq_nat 3 3", "minus 5 2", "evenb 4"}) {
+        auto lexed = lex(src);
+        auto p = parse_expression(layout(std::get<std::vector<Token>>(lexed)));
+        check(p.ok, std::string("parses ") + src);
+        if (!p.ok) continue;
+        const T e = desugar_expression(p.expr, c.env);
+        HeadReduction h(c.env);
+        auto [hnf, steps] = h.evaluate(e);
+        check(steps > 0, std::string("steps for ") + src);
+        check(equal(c.env, hnf, reduce(c.env, e)), std::string("convertible to reduce: ") + src + " ~> " + to_string(hnf));
+        check(deep_equal(normalize(c.env, hnf), normalize(c.env, e)), std::string("same normal form: ") + src);
+        ++n;
+    }
+    // test_W of Test.W: W-types through the eliminators
+    {
+        const T e = var("test_W");
+        HeadReduction h(s.env);
+        auto [hnf, steps] = h.evaluate(e);
+        check(steps > 0, "test_W takes steps");
+        check(deep_equal(normalize(s.env, hnf), normalize(s.env, e)), "test_W: the same normal form");
+        check(equal(s.env, hnf, reduce(s.env, e)), "test_W: convertible to reduce");
+    }
+    check(n == 6, "six expressions");
+}
+
+}  // namespace
+
+int main(int argc, char** argv) {
+    dir = argc > 1 ? argv[1] : "christine";
+    with_big_stack([] {
+        test_golden();
+        test_typechecker();
+        test_repl();
+        test_failing_proof();
+        test_head_reduction();
+    });
+    if (failures) {
+        std::cerr << failures << " failure(s)\n";
+        return 1;
+    }
+    std::cout << "christine: all tests passed\n";
+    return 0;
+}

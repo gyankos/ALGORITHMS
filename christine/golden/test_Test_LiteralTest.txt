@@ -1,0 +1,22 @@
+Running Christine tests...
+⚙ Testing test/christine/Test/LiteralTest.christine... 
+⊢ Check: Succ (Succ (Succ Zero))
+TYPE: nat
+⊢ Check: plus (Succ (Succ (Succ Zero))) (Succ (Succ (Succ (Succ Zero))))
+TYPE: nat
+⊢ Check: cons Any (Succ Zero) (cons Any (Succ (Succ Zero)) (nil Nat))
+TYPE: list Any
+⊢ Eval: l1
+TYPE: list Any
+EVAL: (Coq.list.cons Any ((Coq.nat.Succ Coq.nat.Zero)) ((Coq.list.cons Any ((Coq.nat.Succ ((Coq.nat.Succ Coq.nat.Zero)))) ((Coq.list.nil Nat)))))
+⊢ Eval: plus (Succ Zero) (Succ (Succ Zero))
+TYPE: nat
+EVAL: (Coq.nat.Succ ((Coq.nat.Succ ((Coq.nat.Succ Coq.nat.Zero)))))
+✓ OK (LiteralTest)
+
+────────────────────────────────────────
+Test Summary:
+  Total:     1
+  Success:   1
+  Failures:  0
+────────────────────────────────────────

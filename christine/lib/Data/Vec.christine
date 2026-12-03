@@ -1,0 +1,7 @@
+(* Length-indexed vectors for Christine *)
+
+Module Data.Vec.
+
+Inductive Vec (A: Type) (n: Nat) :=
+| Vnil (A: Type)
+| Vcons (A: Type) (n: Nat) (x: A) (xs: Vec A n).

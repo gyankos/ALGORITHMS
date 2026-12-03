@@ -1,0 +1,10 @@
+Running Christine tests...
+⚙ Testing priv/christine/Data/Nat.christine... 
+✓ OK (Data.Nat)
+
+────────────────────────────────────────
+Test Summary:
+  Total:     1
+  Success:   1
+  Failures:  0
+────────────────────────────────────────

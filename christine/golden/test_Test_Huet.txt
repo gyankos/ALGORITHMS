@@ -1,0 +1,12 @@
+Running Christine tests...
+⚙ Testing test/christine/Test/Huet.christine... 
+⊢ Check: gt
+TYPE: (n : nat) -> (m : nat) -> U0
+✓ OK (Math.Tutorial)
+
+────────────────────────────────────────
+Test Summary:
+  Total:     1
+  Success:   1
+  Failures:  0
+────────────────────────────────────────

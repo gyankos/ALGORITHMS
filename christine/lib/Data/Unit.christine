@@ -1,0 +1,6 @@
+(* Unit type for Christine *)
+
+Module Data.Unit.
+
+Inductive Unit :=
+| tt.

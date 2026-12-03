@@ -1,0 +1,10 @@
+Running Christine tests...
+⚙ Testing priv/christine/Data/Tree.christine... 
+✓ OK (Data.Tree)
+
+────────────────────────────────────────
+Test Summary:
+  Total:     1
+  Success:   1
+  Failures:  0
+────────────────────────────────────────

@@ -1,0 +1,7 @@
+(* Finite sets for Christine *)
+
+Module Data.Fin.
+
+Inductive Fin (n: Nat) :=
+| Fone (n: Nat)
+| Fsucc (n: Nat) (f: Fin n).

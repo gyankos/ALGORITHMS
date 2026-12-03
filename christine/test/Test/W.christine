@@ -1,0 +1,12 @@
+(* W-defined Nat addition for Christine *)
+
+Module Test.W.
+
+import Coq.
+import Data.W.
+
+Definition test_W : W Bool B_nat := wplus wTwo wOne.
+
+Check test_W.
+Print test_W.
+Eval test_W.

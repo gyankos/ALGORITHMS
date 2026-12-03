@@ -1,0 +1,54 @@
+Running Christine tests...
+⚙ Testing test/christine/Test/Bertot.christine... 
+⊢ Check: True
+TYPE: Bool
+⊢ Check: False
+TYPE: Bool
+⊢ Check: Succ (Succ (Succ Zero))
+TYPE: nat
+⊢ Check: plus (Succ (Succ (Succ Zero))) (Succ (Succ (Succ (Succ Zero))))
+TYPE: nat
+⊢ Check: eq Any (Succ (Succ (Succ Zero))) (Succ (Succ (Succ (Succ (Succ Zero)))))
+TYPE: U0
+⊢ Check: pair (Succ (Succ (Succ Zero))) (Succ (Succ (Succ (Succ Zero))))
+TYPE: (_ : (Succ (Succ (Succ Zero)))) -> (_ : (Succ (Succ (Succ (Succ Zero))))) -> prod (Succ (Succ (Succ Zero))) (Succ (Succ (Succ (Succ Zero))))
+⊢ Check: and (eq Any (Succ (Succ (Succ Zero))) (Succ (Succ (Succ (Succ (Succ Zero)))))) True
+TYPE: U0
+⊢ Check: (_ : nat) -> U-1
+TYPE: U0
+⊢ Check: le (Succ (Succ (Succ Zero))) (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))
+TYPE: U0
+⊢ Check: (λ x : nat -> eq Any x (Succ (Succ (Succ Zero))))
+TYPE: (x : nat) -> U0
+⊢ Check: (x : nat) -> or (lt x (Succ (Succ (Succ Zero)))) (Exists nat ((λ y : nat -> eq Any x (plus y (Succ (Succ (Succ Zero)))))))
+TYPE: U0
+⊢ Check: let f = (λ x : Any -> pair (mult x (Succ (Succ (Succ Zero)))) x) in f (Succ (Succ (Succ Zero)))
+TYPE: (_ : (mult (Succ (Succ (Succ Zero))) (Succ (Succ (Succ Zero))))) -> (_ : (Succ (Succ (Succ Zero)))) -> prod (mult (Succ (Succ (Succ Zero))) (Succ (Succ (Succ Zero)))) (Succ (Succ (Succ Zero)))
+⊢ Eval: let f = (λ x : Any -> pair (mult x (Succ (Succ (Succ Zero)))) x) in f (Succ (Succ (Succ Zero)))
+TYPE: (_ : (mult (Succ (Succ (Succ Zero))) (Succ (Succ (Succ Zero))))) -> (_ : (Succ (Succ (Succ Zero)))) -> prod (mult (Succ (Succ (Succ Zero))) (Succ (Succ (Succ Zero)))) (Succ (Succ (Succ Zero)))
+EVAL: (λ a2 : (Coq.nat.Succ ((Coq.nat.Succ ((Coq.nat.Succ ((Coq.nat.Succ ((Coq.nat.Succ ((Coq.nat.Succ ((Coq.nat.Succ ((Coq.nat.Succ ((Coq.nat.Succ Coq.nat.Zero))))))))))))))))) -> (λ a3 : (Coq.nat.Succ ((Coq.nat.Succ ((Coq.nat.Succ Coq.nat.Zero))))) -> (Coq.prod.pair ((Coq.nat.Succ ((Coq.nat.Succ ((Coq.nat.Succ ((Coq.nat.Succ ((Coq.nat.Succ ((Coq.nat.Succ ((Coq.nat.Succ ((Coq.nat.Succ ((Coq.nat.Succ Coq.nat.Zero)))))))))))))))))) ((Coq.nat.Succ ((Coq.nat.Succ ((Coq.nat.Succ Coq.nat.Zero)))))) a2 a3)))
+⊢ Eval: match true in (λ _ : (inductive Coq.bool ) -> Any) with Succ (Succ (Succ (Succ (Succ Zero)))) | Succ (Succ (Succ Zero))
+TYPE: Any
+EVAL: (Coq.nat.Succ ((Coq.nat.Succ ((Coq.nat.Succ Coq.nat.Zero)))))
+⊢ Eval: sort (cons Any (Succ Zero) (cons Any (Succ (Succ (Succ (Succ Zero)))) (cons Any (Succ (Succ (Succ Zero))) (cons Any (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))))))))))))))))))) (cons Any (Succ (Succ (Succ (Succ (Succ Zero))))) (cons Any (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))))))))))))) (cons Any (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))) (nil Nat))))))))
+TYPE: list nat
+EVAL: (λ ih_tl : Any -> (fix insert (Coq.nat.Succ Coq.nat.Zero) ih_tl))
+⊢ Print: example2
+TYPE: (a : Any) -> (b : U-1) -> (_ : (and a b)) -> and b a
+EVAL: (λ a : Any -> (λ b : U-1 -> (λ H : and a b -> ((λ A : U-1 -> (λ B : U-1 -> (λ a2 : A -> (λ a3 : B -> (Coq.and.conj A B a2 a3)))))) b a intuition_placeholder intuition_placeholder)))
+⊢ Print: example3
+TYPE: (A : Any) -> (B : Any) -> (_ : (or A B)) -> or B A
+EVAL: (λ A : Any -> (λ B : Any -> (λ H : or A B -> match H in (λ H : or A B -> or B A) with (λ H1 : A -> ((λ A : U-1 -> (λ B : U-1 -> (λ a2 : B -> (Coq.or.or_intror A B a2))))) B A H1) | (λ H1 : B -> ((λ A : U-1 -> (λ B : U-1 -> (λ a2 : A -> (Coq.or.or_introl A B a2))))) B A H1))))
+⊢ Print: example4
+TYPE: le (Succ (Succ (Succ Zero))) (Succ (Succ (Succ (Succ (Succ Zero)))))
+⊢ Print: example5
+TYPE: (x : Any) -> (y : Any) -> (_ : (le x (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))))))))) -> (_ : (le (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))))))) y)) -> le x y
+EVAL: (λ x : Any -> (λ y : Any -> (λ x10 : le x (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))))))) -> (λ y10 : le (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))))))) y -> Coq.le_trans x (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))))))) y y10 y10))))
+✓ OK (Math.Bertot)
+
+────────────────────────────────────────
+Test Summary:
+  Total:     1
+  Success:   1
+  Failures:  0
+────────────────────────────────────────

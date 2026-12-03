@@ -1,0 +1,10 @@
+Running Christine tests...
+⚙ Testing test/christine/Test/List.christine... 
+✓ OK (Test.List)
+
+────────────────────────────────────────
+Test Summary:
+  Total:     1
+  Success:   1
+  Failures:  0
+────────────────────────────────────────
