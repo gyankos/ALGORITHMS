@@ -1,0 +1,136 @@
+// The house scene (S): the ontologies and the services' names, with the same rules over activities
+// (use cases named verb_object: shift_layout, move_wall, slide_door, connect_stairs, render_frame,
+// edit_design, build_construction, …).  The placement chooses a service for each activity by the
+// alignment of its words and of its data with the services' names and ontologies; an activity
+// becomes the function S.<verb>.  tests/test_spec.cpp compares it with house_scene.orch (R), as
+// ecs_placed.orch with the shooter.
+architecture PlacedHouse;
+embedding bigram;
+tariff 0.001 per step;
+concurrency polyadic;
+
+ontology "Components" {
+  concept "Position" { "X": INTEGER }
+  concept "Length" { "L": INTEGER }
+  concept "Floor" { "Level": INTEGER }
+  concept "OnWall" { "Wall": STRING }
+  concept "Connects" { "From": INTEGER "To": INTEGER }
+}
+ontology "Engine" {
+  concept "Entity" {
+    "Id": STRING
+    "Tag": LIST STRING
+    "Components": LIST CONCEPT "Component"
+  }
+  concept "Component" { "Id": STRING }
+}
+ontology "Design" {
+  concept "Edit" { "Delta": INTEGER }
+}
+ontology "Construction" {
+  concept "Build" { "Level": INTEGER "Delta": INTEGER }
+}
+
+tbox bound 6 {
+  "Entity" sub exactly 1 "Id";
+  "Component" sub exactly 1 "Id" and exactly 1 inverse "Components" . "Entity";
+  functional inverse "Components";
+  disjoint "Entity", "Component";
+  key "Entity" ("Id");
+  key "Component" ("Id");
+  "Position" sub "Component";
+  "Length" sub "Component";
+  "Floor" sub "Component";
+  "OnWall" sub "Component";
+  "Connects" sub "Component";
+  disjoint "Position", "Length", "Floor", "OnWall", "Connects";
+  // the house's entities, by their components
+  "Flooring" equiv "Entity" and some "Components" . "Floor" and some "Components" . "Length" and some "Tag" . {"flooring"};
+  "Wall" equiv "Entity" and some "Components" . "Floor" and some "Components" . "Position" and some "Components" . "Length"
+             and some "Tag" . {"wall"};
+  "Door" equiv "Entity" and some "Components" . "OnWall" and some "Components" . "Position" and some "Tag" . {"door"};
+  "Stairs" equiv "Entity" and some "Components" . "Connects" and some "Components" . "Position" and some "Components" . "Length"
+               and some "Tag" . {"stairs"};
+  entails "Door" sub some "Components" . "OnWall";
+  entails "Stairs" sub atleast 3 "Components";
+  witness "Wall";
+  witness "Door";
+  witness "Stairs";
+}
+
+property initially : { Scene.floor_len == 100 && Scene.floors == 3 && Scene.wall_x == 20 && Scene.wall_len == 30
+                       && Scene.door_x == 25 && Scene.stair_x == 60 && Scene.stair_len == 8 && Scene.stair_from == 0
+                       && Scene.stair_to == 1 && Display.frames == 0 && Display.drawn_x == 0 };
+property invariants : always { Scene.floor_len in [1, 100] && Scene.floors in [1, 3] && Scene.wall_x in [0, 100]
+                               && Scene.wall_len in [1, 100] && Scene.door_x in [0, 100] && Scene.stair_x in [0, 100]
+                               && Scene.stair_len in [1, 100] && Scene.stair_from in [0, 3] && Scene.stair_to in [0, 3]
+                               && Display.frames >= 0 && Display.drawn_x in [0, 100] };
+
+service Walls at Scene ontology "Components" { }
+service Doors at Scene ontology "Components" { }
+service Stairs at Scene ontology "Components" { }
+service Layout at Scene ontology "Components" { }
+service Render at Display ontology "Components" { }
+service Editor at Studio ontology "Design" { }
+service Builder at Site ontology "Construction" { }
+
+intent designer : edit_design(5);
+intent builder : build_construction(1, 10);
+intent outside : build_construction(2, -10);
+
+// the designer: shift the wall, slide the door, redraw
+property edit_shifts : Response(call edit_design, call shift_layout where { shift_layout.delta == edit_design.delta });
+property edit_slides : Response(call edit_design, call slide_layout where { slide_layout.delta == edit_design.delta });
+property edit_renders : Response(call edit_design, call render_frame where { render_frame.x == shift_layout.result });
+property shift_then_slide : Precedence(call shift_layout, call slide_layout);
+property slide_then_render : Precedence(call slide_layout, call render_frame);
+property edit_result : always [return edit_design] { edit_design.result == slide_layout.result };
+// the builder: connect the stairs to two floors, shift them
+property build_joins : Response(call build_construction, call join_layout where { join_layout.level == build_construction.level });
+property build_places : Response(call build_construction, call place_layout where { place_layout.delta == build_construction.delta });
+property join_then_place : Precedence(call join_layout, call place_layout);
+property build_result : always [return build_construction] { build_construction.result == place_layout.result };
+
+// the checks at the boundaries: a change is made only if the entity stays where it may be
+property a_wall_shift : possibly <link shift_layout -> move_wall> tt;
+property wall_on_flooring : always [call move_wall]
+    { move_wall.dx == shift_layout.delta && Scene.wall_x + move_wall.dx >= 0
+      && Scene.wall_x + move_wall.dx + Scene.wall_len <= Scene.floor_len };
+property a_door_slide : possibly <link slide_layout -> slide_door> tt;
+property door_on_wall : always [call slide_door]
+    { slide_door.dx == slide_layout.delta && Scene.door_x + slide_door.dx >= Scene.wall_x
+      && Scene.door_x + slide_door.dx + 2 <= Scene.wall_x + Scene.wall_len };
+property a_stairs_move : possibly <link place_layout -> move_stairs> tt;
+property stairs_on_flooring : always [call move_stairs]
+    { move_stairs.dx == place_layout.delta && Scene.stair_x + move_stairs.dx >= 0
+      && Scene.stair_x + move_stairs.dx + Scene.stair_len <= Scene.floor_len };
+property a_connection : possibly <link join_layout -> connect_stairs> tt;
+property consecutive_floors : always [call connect_stairs]
+    { connect_stairs.level == join_layout.level && connect_stairs.level >= 0
+      && connect_stairs.level + 1 <= Scene.floors - 1 };
+// what each check reports: the entity's position (or connection) after it
+property shift_reports : always [return shift_layout] { shift_layout.result == Scene.wall_x };
+property slide_reports : always [return slide_layout] { slide_layout.result == Scene.door_x };
+property place_reports : always [return place_layout] { place_layout.result == Scene.stair_x };
+property join_reports : always [return join_layout] { join_layout.result == Scene.stair_to };
+
+// the systems' effects
+property wall_moves : always [return move_wall]
+    { Scene.wall_x == old(Scene.wall_x) + move_wall.dx && Scene.door_x == old(Scene.door_x) + move_wall.dx
+      && move_wall.result == Scene.wall_x };
+property door_slides : always [return slide_door]
+    { Scene.door_x == old(Scene.door_x) + slide_door.dx && slide_door.result == Scene.door_x };
+property stairs_move : always [return move_stairs]
+    { Scene.stair_x == old(Scene.stair_x) + move_stairs.dx && move_stairs.result == Scene.stair_x };
+property stairs_connect : always [return connect_stairs]
+    { Scene.stair_from == connect_stairs.level && Scene.stair_to == connect_stairs.level + 1
+      && connect_stairs.result == Scene.stair_to };
+property render_draws : always [return render_frame]
+    { Display.frames == old(Display.frames) + 1 && Display.drawn_x == render_frame.x };
+
+property no_deadlock : deadlockfree;
+pathways {
+  require Editor -> Layout;
+  forbid Editor -> Walls;
+  forbid Builder -> Stairs;
+}

@@ -859,6 +859,36 @@ static Comparison compare_with(const spec::Report& R, const spec::Specification&
     c.steps = rs ? double(xs) / double(rs) : 0;
     return c;
 }
+/// The house scene: R (house_scene.orch), D (house_declarative.orch) and S (house_placed.orch) --
+/// stairs, walls, doors as ECS entities, every change checked at the boundaries
+static void test_house() {
+    const spec::Specification RS = spec::parse(read("house_scene.orch"));
+    const auto R = spec::run(RS);
+    if (!R.certified) std::cerr << R.to_string();
+    CHECK(R.certified);
+    // the checks reject: floors 2 and 3 cannot be joined (the house has 3), the stairs then move alone
+    for (const auto& ic : R.intents) {
+        if (ic.intent == "designer") CHECK(ic.outputs == std::vector<std::string>{"35"});
+        if (ic.intent == "outside") CHECK((ic.outputs == std::vector<std::string>{"50", "60"}));
+    }
+    const auto D = spec::run(spec::parse(read("house_declarative.orch")));
+    if (!D.certified) std::cerr << D.to_string();
+    CHECK(D.certified && D.synthesis && !D.placement);
+    if (D.synthesis) {
+        const auto cd = compare_with(R, RS, D, D.synthesis->spec);
+        std::cout << "  house (D) declarative:    " << cd.to_string() << "\n";
+        CHECK(cd.placement == 1 && cd.api == 1 && cd.calls >= 0.8 && cd.answers && cd.tbox);
+    }
+    const auto S = spec::run(spec::parse(read("house_placed.orch")));
+    if (!S.certified) std::cerr << S.to_string();
+    CHECK(S.certified && S.placement && S.placement->ok() && S.synthesis);
+    if (S.synthesis) {
+        const auto cs = compare_with(R, RS, S, S.synthesis->spec);
+        std::cout << "  house (S) placed:         " << cs.to_string() << "\n";
+        CHECK(cs.placement == 1 && cs.api == 1 && cs.calls >= 0.8 && cs.answers && cs.tbox);
+    }
+}
+
 static void test_control() {
     const spec::Specification RS = spec::parse(read("ecs_shooter.orch"));
     const auto R = spec::run(RS);
@@ -1029,6 +1059,7 @@ int main() {
     test_polyadic();
     test_synthesis();
     test_control();
+    test_house();
     test_ide();
     if (failures) {
         std::cerr << failures << " failure(s)\n";

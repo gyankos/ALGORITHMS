@@ -1096,6 +1096,36 @@ two derived versions:
 The extra steps come from the generated code's ghosts and snapshots. D also reconstructs R's
 locations: the same variables, initial values and invariants.
 
+**A second control: a house scene** (`house_scene.orch` R, `house_declarative.orch` D,
+`house_placed.orch` S, `test_house` in `tests/test_spec.cpp`).
+* **Entities and components:** the entities of a house are a flooring, a wall standing on it, a
+  door in the wall and a flight of stairs. Their components (Position, Length, Floor, OnWall,
+  Connects) are the variables of the location `Scene`, and the TBox describes them (a `Door` is an
+  entity with an `OnWall` component, `Stairs` have at least 3 components).
+* **Systems:** `Walls.move` (the door goes with its wall), `Doors.slide`, `Stairs.move` and
+  `Stairs.connect`.
+* **Checks at the boundaries:** every change goes through `Layout`, which checks it first.
+  `shift`: the wall stays on its flooring. `slide`: the door stays on its wall, so adjacent to the
+  flooring. `place`: the stairs stay on the flooring. `join`: the stairs connect two consecutive
+  floors of the house. A failed check rejects the change: the system is not called, nothing is
+  updated, and the agent gets the position as it was.
+* **External agents:** a designer (`Editor.edit`: shift the wall, slide the door, redraw) and a
+  builder (`Builder.build`: join floors, place the stairs).
+
+The `outside` builder asks to join floors 2 and 3 of a three-floor house and is rejected. The two
+builders race for the stairs, which the answers show (`60 70`, `50 60`): those accesses are
+locked, so this is a choice of order, not a data race.
+
+| | functions in R's service | call graph (Jaccard) | APIs | answers | TBox | steps |
+|---|---|---|---|---|---|---|
+| D | 11/11 | 1.00 | 11/11 | R's | consistent, entailments hold | ×1.20 |
+| S | 11/11 | 1.00 | 11/11 | R's | consistent, entailments hold | ×1.20 |
+
+In D the checks are guards on conditional calls (`always [call Walls.move] { … }` with
+`possibly <link Layout.shift -> Walls.move> tt`), which the generator turns into an atomic test
+into a flag and a guarded call. In S the activities are `shift_layout`, `move_wall`,
+`slide_door`, `connect_stairs`, …, and the placement puts each in R's service.
+
 Two observations follow from the test:
 
 * **Names carry the alignment.** In S, `resolve_hit` does not align with `Collision` by name.

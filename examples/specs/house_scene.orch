@@ -1,0 +1,235 @@
+// A house scene as an Entity-Component-System (R: the full description).  The entities are a
+// flooring (floor 0, from 0 to floor_len), a wall standing on it, a door in that wall, and a flight
+// of stairs; their components (Position, Length, Floor, OnWall, Connects) are the location Scene's
+// variables, and the systems act on them:
+//   * Walls.move: a wall shifts (its door goes with it);
+//   * Doors.slide: a door slides along its wall;
+//   * Stairs.move, Stairs.connect: the stairs shift, or connect another pair of floors.
+// Every change is checked at the boundaries by the Layout system before it is made: a wall stays on
+// its flooring, a door stays on its wall (and so adjacent to the flooring), the stairs stay on the
+// flooring and connect two consecutive floors of the house.  A change that fails is rejected: the
+// system is not called, nothing is updated, and the agent gets the position as it was.
+// Two external agents operate on the scene: an interior designer (shift the wall, slide the door,
+// redraw) and a builder (connect the stairs to other floors, shift them).
+architecture HouseScene;
+embedding bigram;
+tariff 0.001 per step;
+concurrency polyadic;
+
+ontology "Components" {
+  concept "Position" { "X": INTEGER }
+  concept "Length" { "L": INTEGER }
+  concept "Floor" { "Level": INTEGER }
+  concept "OnWall" { "Wall": STRING }
+  concept "Connects" { "From": INTEGER "To": INTEGER }
+}
+ontology "Engine" {
+  concept "Entity" {
+    "Id": STRING
+    "Tag": LIST STRING
+    "Components": LIST CONCEPT "Component"
+  }
+  concept "Component" { "Id": STRING }
+}
+ontology "Design" {
+  concept "Edit" { "Delta": INTEGER }
+}
+ontology "Construction" {
+  concept "Build" { "Level": INTEGER "Delta": INTEGER }
+}
+
+tbox bound 6 {
+  "Entity" sub exactly 1 "Id";
+  "Component" sub exactly 1 "Id" and exactly 1 inverse "Components" . "Entity";
+  functional inverse "Components";
+  disjoint "Entity", "Component";
+  key "Entity" ("Id");
+  key "Component" ("Id");
+  "Position" sub "Component";
+  "Length" sub "Component";
+  "Floor" sub "Component";
+  "OnWall" sub "Component";
+  "Connects" sub "Component";
+  disjoint "Position", "Length", "Floor", "OnWall", "Connects";
+  // the house's entities, by their components
+  "Flooring" equiv "Entity" and some "Components" . "Floor" and some "Components" . "Length" and some "Tag" . {"flooring"};
+  "Wall" equiv "Entity" and some "Components" . "Floor" and some "Components" . "Position" and some "Components" . "Length"
+             and some "Tag" . {"wall"};
+  "Door" equiv "Entity" and some "Components" . "OnWall" and some "Components" . "Position" and some "Tag" . {"door"};
+  "Stairs" equiv "Entity" and some "Components" . "Connects" and some "Components" . "Position" and some "Components" . "Length"
+               and some "Tag" . {"stairs"};
+  entails "Door" sub some "Components" . "OnWall";
+  entails "Stairs" sub atleast 3 "Components";
+  witness "Wall";
+  witness "Door";
+  witness "Stairs";
+}
+
+location Scene {
+  var floor_len : INTEGER = 100 in [1, 100] exact;   // the flooring of floor 0: [0, floor_len]
+  var floors : INTEGER = 3 in [1, 3] exact;          // the house's floors: 0 .. floors - 1
+  var wall_x : INTEGER = 20 in [0, 100] exact;       // the wall: Position
+  var wall_len : INTEGER = 30 in [1, 100] exact;     //           Length (it spans [wall_x, wall_x + wall_len])
+  var door_x : INTEGER = 25 in [0, 100] exact;       // the door, on the wall: Position (2 wide)
+  var stair_x : INTEGER = 60 in [0, 100] exact;      // the stairs: Position
+  var stair_len : INTEGER = 8 in [1, 100] exact;     //             Length
+  var stair_from : INTEGER = 0 in [0, 3] exact;      //             Connects: from this floor
+  var stair_to : INTEGER = 1 in [0, 3] exact;        //                       to the next
+}
+location Display {
+  var frames : INTEGER = 0 in [0, inf) exact;
+  var drawn_x : INTEGER = 0 in [0, 100] exact;
+}
+location Studio;
+location Site;
+
+service Walls at Scene ontology "Components" {
+  function move(dx : INTEGER) -> INTEGER
+    requires dx in [-10, 10] exact;
+    ensures result in [0, 100];
+  {
+    atomic {   // the wall and the door it carries, together
+      wall_x := max(min(wall_x + dx, 100), 0);
+      door_x := max(min(door_x + dx, 100), 0);
+    }
+    return wall_x;
+  }
+}
+service Doors at Scene ontology "Components" {
+  function slide(dx : INTEGER) -> INTEGER
+    requires dx in [-10, 10] exact;
+    ensures result in [0, 100];
+  {
+    door_x := max(min(door_x + dx, 100), 0);
+    return door_x;
+  }
+}
+service Stairs at Scene ontology "Components" {
+  function move(dx : INTEGER) -> INTEGER
+    requires dx in [-10, 10] exact;
+    ensures result in [0, 100];
+  {
+    stair_x := max(min(stair_x + dx, 100), 0);
+    return stair_x;
+  }
+  function connect(level : INTEGER) -> INTEGER
+    requires level in [0, 3] exact;
+    ensures result in [1, 3];
+  {
+    atomic {   // (a top floor has no floor above: the stairs end at the floor below it)
+      stair_from := min(level, 2);
+      stair_to := stair_from + 1;
+    }
+    return stair_to;
+  }
+}
+// The checks at the boundaries: a change is made only if the entity stays where it may be
+service Layout at Scene ontology "Components" {
+  local ok : INTEGER;
+  local pos : INTEGER;
+  function shift(delta : INTEGER) -> INTEGER
+    requires delta in [-10, 10] exact;
+    ensures result in [0, 100];
+  {
+    atomic {   // on its flooring
+      ok := 0;
+      pos := wall_x;
+      if (wall_x + delta >= 0 && wall_x + delta + wall_len <= floor_len) { ok := 1; }
+    }
+    if (ok == 1) { pos := call Walls.move(delta); }
+    return pos;
+  }
+  function slide(delta : INTEGER) -> INTEGER
+    requires delta in [-10, 10] exact;
+    ensures result in [0, 100];
+  {
+    atomic {   // on its wall, so adjacent to the flooring the wall stands on
+      ok := 0;
+      pos := door_x;
+      if (door_x + delta >= wall_x && door_x + delta + 2 <= wall_x + wall_len) { ok := 1; }
+    }
+    if (ok == 1) { pos := call Doors.slide(delta); }
+    return pos;
+  }
+  function place(delta : INTEGER) -> INTEGER
+    requires delta in [-10, 10] exact;
+    ensures result in [0, 100];
+  {
+    atomic {   // on the flooring
+      ok := 0;
+      pos := stair_x;
+      if (stair_x + delta >= 0 && stair_x + delta + stair_len <= floor_len) { ok := 1; }
+    }
+    if (ok == 1) { pos := call Stairs.move(delta); }
+    return pos;
+  }
+  function join(level : INTEGER) -> INTEGER
+    requires level in [0, 3] exact;
+    ensures result in [0, 3];
+  {
+    atomic {   // two consecutive floors of the house
+      ok := 0;
+      pos := stair_to;
+      if (level >= 0 && level + 1 <= floors - 1) { ok := 1; }
+    }
+    if (ok == 1) { pos := call Stairs.connect(level); }
+    return pos;
+  }
+}
+service Render at Display ontology "Components" {
+  function render(x : INTEGER)
+    requires x in [0, 100] exact;
+  {
+    frames := frames + 1;
+    drawn_x := x;
+  }
+}
+// The external agents
+service Editor at Studio ontology "Design" {
+  local w : INTEGER;
+  local d : INTEGER;
+  function edit(delta : INTEGER) -> INTEGER
+    requires delta in [-10, 10] exact;
+  {
+    w := call Layout.shift(delta);       // Move Wall
+    d := call Layout.slide(delta);       // Slide Door
+    call Render.render(w);                   // Render Frame
+    return d;
+  }
+}
+service Builder at Site ontology "Construction" {
+  local c : INTEGER;
+  local s : INTEGER;
+  function build(level : INTEGER, delta : INTEGER) -> INTEGER
+    requires level in [0, 3] exact;
+    requires delta in [-10, 10] exact;
+  {
+    c := call Layout.join(level);  // Connect Floors
+    s := call Layout.place(delta);     // Shift Stairs
+    return s;
+  }
+}
+
+intent designer : Editor.edit(5);
+intent builder : Builder.build(1, 10);
+intent outside : Builder.build(2, -10);  // floors 2 and 3: the house has 3 floors (0, 1, 2) -- rejected
+
+property initially : { Scene.wall_x == 20 && Scene.door_x == 25 && Scene.stair_x == 60 && Scene.stair_from == 0
+                       && Scene.stair_to == 1 && Display.frames == 0 };
+property invariants : always { Scene.wall_x in [0, 100] && Scene.door_x in [0, 100] && Scene.stair_x in [0, 100]
+                               && Scene.stair_from in [0, 3] && Scene.stair_to in [0, 3] && Display.frames >= 0 };
+// the door never leaves its wall, the wall never leaves its flooring
+property door_on_wall : always { Scene.door_x >= Scene.wall_x && Scene.door_x + 2 <= Scene.wall_x + Scene.wall_len };
+property wall_on_flooring : always { Scene.wall_x >= 0 && Scene.wall_x + Scene.wall_len <= Scene.floor_len };
+property stairs_on_flooring : always { Scene.stair_x >= 0 && Scene.stair_x + Scene.stair_len <= Scene.floor_len };
+property stairs_connect_next : always [return Stairs.connect] { Scene.stair_to == Scene.stair_from + 1 };
+property edit_moves_wall : Response(call Editor.edit, call Layout.shift);
+property edit_renders : Response(call Editor.edit, call Render.render);
+property wall_then_door : Precedence(call Layout.shift, call Layout.slide);
+property a_rejection_is_possible : possibly <return Layout.join> tt;
+property no_deadlock : deadlockfree;
+pathways {
+  require Editor -> Layout;
+  forbid Editor -> Walls;      // the agents never change an entity directly: only through the checks
+  forbid Builder -> Stairs;
+}

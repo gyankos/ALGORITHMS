@@ -1,0 +1,106 @@
+// The house scene (D): the TBox and the rules only -- no ontology, location or service.  The
+// locations come from the variables the rules mention (their initial values and invariants from the
+// properties "initially" and "invariants"), the services and their functions from the rules: the
+// calls' order (Response, Precedence), their arguments (where), the checks at the boundaries (the
+// guards of the conditional calls: always [call …] { … }), the effects (always [return …] { … }).
+// tests/test_spec.cpp compares it with house_scene.orch (R), as ecs_declarative.orch with the shooter.
+architecture DeclaredHouse;
+embedding bigram;
+tariff 0.001 per step;
+concurrency polyadic;
+
+tbox bound 6 {
+  "Entity" sub exactly 1 "Id";
+  "Component" sub exactly 1 "Id" and exactly 1 inverse "Components" . "Entity";
+  functional inverse "Components";
+  disjoint "Entity", "Component";
+  key "Entity" ("Id");
+  key "Component" ("Id");
+  "Position" sub "Component";
+  "Length" sub "Component";
+  "Floor" sub "Component";
+  "OnWall" sub "Component";
+  "Connects" sub "Component";
+  disjoint "Position", "Length", "Floor", "OnWall", "Connects";
+  // the house's entities, by their components
+  "Flooring" equiv "Entity" and some "Components" . "Floor" and some "Components" . "Length" and some "Tag" . {"flooring"};
+  "Wall" equiv "Entity" and some "Components" . "Floor" and some "Components" . "Position" and some "Components" . "Length"
+             and some "Tag" . {"wall"};
+  "Door" equiv "Entity" and some "Components" . "OnWall" and some "Components" . "Position" and some "Tag" . {"door"};
+  "Stairs" equiv "Entity" and some "Components" . "Connects" and some "Components" . "Position" and some "Components" . "Length"
+               and some "Tag" . {"stairs"};
+  entails "Door" sub some "Components" . "OnWall";
+  entails "Stairs" sub atleast 3 "Components";
+  witness "Wall";
+  witness "Door";
+  witness "Stairs";
+}
+
+property initially : { Scene.floor_len == 100 && Scene.floors == 3 && Scene.wall_x == 20 && Scene.wall_len == 30
+                       && Scene.door_x == 25 && Scene.stair_x == 60 && Scene.stair_len == 8 && Scene.stair_from == 0
+                       && Scene.stair_to == 1 && Display.frames == 0 && Display.drawn_x == 0 };
+property invariants : always { Scene.floor_len in [1, 100] && Scene.floors in [1, 3] && Scene.wall_x in [0, 100]
+                               && Scene.wall_len in [1, 100] && Scene.door_x in [0, 100] && Scene.stair_x in [0, 100]
+                               && Scene.stair_len in [1, 100] && Scene.stair_from in [0, 3] && Scene.stair_to in [0, 3]
+                               && Display.frames >= 0 && Display.drawn_x in [0, 100] };
+
+intent designer : Editor.edit(5);
+intent builder : Builder.build(1, 10);
+intent outside : Builder.build(2, -10);
+
+// the designer: shift the wall, slide the door, redraw
+property edit_shifts : Response(call Editor.edit, call Layout.shift where { Layout.shift.delta == Editor.edit.delta });
+property edit_slides : Response(call Editor.edit, call Layout.slide where { Layout.slide.delta == Editor.edit.delta });
+property edit_renders : Response(call Editor.edit, call Render.render where { Render.render.x == Layout.shift.result });
+property shift_then_slide : Precedence(call Layout.shift, call Layout.slide);
+property slide_then_render : Precedence(call Layout.slide, call Render.render);
+property edit_result : always [return Editor.edit] { Editor.edit.result == Layout.slide.result };
+// the builder: connect the stairs to two floors, shift them
+property build_joins : Response(call Builder.build, call Layout.join where { Layout.join.level == Builder.build.level });
+property build_places : Response(call Builder.build, call Layout.place where { Layout.place.delta == Builder.build.delta });
+property join_then_place : Precedence(call Layout.join, call Layout.place);
+property build_result : always [return Builder.build] { Builder.build.result == Layout.place.result };
+
+// the checks at the boundaries: a change is made only if the entity stays where it may be
+property a_wall_shift : possibly <link Layout.shift -> Walls.move> tt;
+property wall_on_flooring : always [call Walls.move]
+    { Walls.move.dx == Layout.shift.delta && Scene.wall_x + Walls.move.dx >= 0
+      && Scene.wall_x + Walls.move.dx + Scene.wall_len <= Scene.floor_len };
+property a_door_slide : possibly <link Layout.slide -> Doors.slide> tt;
+property door_on_wall : always [call Doors.slide]
+    { Doors.slide.dx == Layout.slide.delta && Scene.door_x + Doors.slide.dx >= Scene.wall_x
+      && Scene.door_x + Doors.slide.dx + 2 <= Scene.wall_x + Scene.wall_len };
+property a_stairs_move : possibly <link Layout.place -> Stairs.move> tt;
+property stairs_on_flooring : always [call Stairs.move]
+    { Stairs.move.dx == Layout.place.delta && Scene.stair_x + Stairs.move.dx >= 0
+      && Scene.stair_x + Stairs.move.dx + Scene.stair_len <= Scene.floor_len };
+property a_connection : possibly <link Layout.join -> Stairs.connect> tt;
+property consecutive_floors : always [call Stairs.connect]
+    { Stairs.connect.level == Layout.join.level && Stairs.connect.level >= 0
+      && Stairs.connect.level + 1 <= Scene.floors - 1 };
+// what each check reports: the entity's position (or connection) after it
+property shift_reports : always [return Layout.shift] { Layout.shift.result == Scene.wall_x };
+property slide_reports : always [return Layout.slide] { Layout.slide.result == Scene.door_x };
+property place_reports : always [return Layout.place] { Layout.place.result == Scene.stair_x };
+property join_reports : always [return Layout.join] { Layout.join.result == Scene.stair_to };
+
+// the systems' effects
+property wall_moves : always [return Walls.move]
+    { Scene.wall_x == old(Scene.wall_x) + Walls.move.dx && Scene.door_x == old(Scene.door_x) + Walls.move.dx
+      && Walls.move.result == Scene.wall_x };
+property door_slides : always [return Doors.slide]
+    { Scene.door_x == old(Scene.door_x) + Doors.slide.dx && Doors.slide.result == Scene.door_x };
+property stairs_move : always [return Stairs.move]
+    { Scene.stair_x == old(Scene.stair_x) + Stairs.move.dx && Stairs.move.result == Scene.stair_x };
+property stairs_connect : always [return Stairs.connect]
+    { Scene.stair_from == Stairs.connect.level && Scene.stair_to == Stairs.connect.level + 1
+      && Stairs.connect.result == Scene.stair_to };
+property render_draws : always [return Render.render]
+    { Display.frames == old(Display.frames) + 1 && Display.drawn_x == Render.render.x };
+
+property no_deadlock : deadlockfree;
+pathways {
+  require Editor -> Layout;
+  forbid Editor -> Walls;
+  forbid Builder -> Stairs;
+}
