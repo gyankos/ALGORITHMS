@@ -267,6 +267,37 @@ void test_head_reduction() {
 
 }  // namespace
 
+/// The prover of the IDE (à la Matita): a script stepped sentence by sentence -- the goals, the
+/// locked region, a failing tactic stopping it, the proof so far as a While program with its holes
+void test_prover() {
+    const std::string script =
+        "Module P.\n"
+        "Definition two : nat := Succ (Succ Zero).\n"
+        "Theorem plus_0_r : forall (n : nat), eq nat (plus n Zero) n.\n"
+        "Proof.\n"
+        "induction n.\n"
+        " reflexivity.\n"
+        " simpl. rewrite IHn. reflexivity.\n"
+        "Qed.\n";
+    const auto ss = sentences(script);
+    check(ss.size() == 10, "ten sentences (" + std::to_string(ss.size()) + ")");
+    check(ss[2].k == Sentence::K::theorem && ss[4].k == Sentence::K::tactic && ss[9].k == Sentence::K::qed, "their kinds");
+    const ScriptState a = execute(script, 5);  // after induction n
+    check(a.executed == 5 && a.proving == "plus_0_r" && a.goals.size() == 2, "induction: two goals");
+    check(a.program.find("while (k1 < n)") != std::string::npos && a.program.find("…") != std::string::npos, "the proof so far: a loop, with holes");
+    const ScriptState b = execute(script, 100);
+    check(b.executed == 10 && !b.error_at && b.proving.empty(), "the whole script");
+    bool closed = false;
+    for (const auto& e : b.browser) closed = closed || (e.name == "plus_0_r" && e.status == "proved" && e.program.find("…") == std::string::npos);
+    check(closed, "plus_0_r closed, its program without holes");
+    std::string bad = script;
+    bad.replace(bad.find(" reflexivity.\n"), 14, " discriminate.\n");
+    const ScriptState c = execute(bad, 100);
+    check(c.error_at && *c.error_at == 5 && c.executed == 5, "a tactic that does not apply stops there");
+    const ScriptState d = execute(script, 9);
+    check(d.executed == 9 && d.goals.empty() && d.proving == "plus_0_r", "no goal left before Qed");
+}
+
 int main(int argc, char** argv) {
     dir = argc > 1 ? argv[1] : "christine";
     with_big_stack([] {
@@ -278,6 +309,7 @@ int main(int argc, char** argv) {
         test_repl();
         test_failing_proof();
         test_head_reduction();
+        test_prover();
     });
     if (failures) {
         std::cerr << failures << " failure(s)\n";

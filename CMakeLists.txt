@@ -137,7 +137,7 @@ if(NOT MSVC)
 endif()
 # Christine: the C++ port of the Christine theorem prover (christine/: its library and tests)
 add_library(christine_lib src/christine/ast.cpp src/christine/lexer.cpp src/christine/parser.cpp src/christine/desugar.cpp
-            src/christine/typechecker.cpp src/christine/tactics.cpp src/christine/compiler.cpp)
+            src/christine/typechecker.cpp src/christine/tactics.cpp src/christine/compiler.cpp src/christine/program.cpp)
 target_include_directories(christine_lib PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
 target_compile_definitions(christine_lib PRIVATE CHRISTINE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/christine")
 find_package(Threads REQUIRED)

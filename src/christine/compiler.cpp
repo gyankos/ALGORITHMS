@@ -773,6 +773,376 @@ bool Repl::line(const std::string& raw, std::string& out) {
     return true;
 }
 
+
+// =========================================================================== the proof assistant
+
+namespace {
+
+bool blank(char c) { return c == ' ' || c == '\n' || c == '\t' || c == '\r'; }
+
+std::string first_word(const std::string& t, std::size_t from = 0) {
+    std::size_t i = from;
+    while (i < t.size() && blank(t[i])) ++i;
+    std::size_t j = i;
+    while (j < t.size() && (std::isalnum(static_cast<unsigned char>(t[j])) || t[j] == '_' || t[j] == '.' || t[j] == '\'')) ++j;
+    return t.substr(i, j - i);
+}
+
+/// the text without its comments (to classify a sentence by its first word)
+std::string uncommented(const std::string& t) {
+    std::string out;
+    for (std::size_t i = 0; i < t.size();) {
+        if (t.compare(i, 2, "(*") == 0) {
+            int depth = 0;
+            do {
+                if (t.compare(i, 2, "(*") == 0) { ++depth; i += 2; }
+                else if (t.compare(i, 2, "*)") == 0) { --depth; i += 2; }
+                else ++i;
+            } while (depth > 0 && i < t.size());
+            out += ' ';
+            continue;
+        }
+        if (t.compare(i, 2, "--") == 0) {
+            while (i < t.size() && t[i] != '\n') ++i;
+            continue;
+        }
+        out += t[i++];
+    }
+    return out;
+}
+
+const std::set<std::string>& theorem_words() {
+    static const std::set<std::string> w{"Theorem", "Lemma", "Corollary", "Example", "Remark", "Fact", "Proposition", "Goal"};
+    return w;
+}
+
+}  // namespace
+
+std::vector<Sentence> sentences(const std::string& s) {
+    std::vector<Sentence> out;
+    const std::size_t n = s.size();
+    std::size_t start = std::string::npos;
+    for (std::size_t i = 0; i < n;) {
+        if (s.compare(i, 2, "(*") == 0) {  // a comment: part of the sentence it is in, or of none
+            int depth = 0;
+            do {
+                if (s.compare(i, 2, "(*") == 0) { ++depth; i += 2; }
+                else if (s.compare(i, 2, "*)") == 0) { --depth; i += 2; }
+                else ++i;
+            } while (depth > 0 && i < n);
+            continue;
+        }
+        if (s.compare(i, 2, "--") == 0) {
+            while (i < n && s[i] != '\n') ++i;
+            continue;
+        }
+        const char c = s[i];
+        if (c == '"') {
+            if (start == std::string::npos) start = i;
+            for (++i; i < n && s[i] != '"'; ++i)
+                if (s[i] == '\\') ++i;
+            ++i;
+            continue;
+        }
+        if (!blank(c) && start == std::string::npos) start = i;
+        if (c == '.') {
+            if (i + 1 < n && s[i + 1] == '.') {
+                i += 2;
+                continue;
+            }
+            if (i + 1 == n || blank(s[i + 1])) {
+                if (start != std::string::npos && start < i) out.push_back(Sentence{Sentence::K::decl, start, i + 1, trim(s.substr(start, i - start))});
+                start = std::string::npos;
+            }
+        }
+        ++i;
+    }
+    // what each is: by its first word, and whether a proof is open
+    bool in_proof = false, pending = false;
+    for (auto& x : out) {
+        const std::string t = uncommented(x.text);
+        const std::string w = first_word(t);
+        if (w == "Proof" && trim(t) == "Proof") {
+            x.k = Sentence::K::proof;
+            in_proof = true;
+            pending = false;
+        } else if (w == "Qed" || w == "Defined") {
+            x.k = Sentence::K::qed;
+            in_proof = pending = false;
+        } else if (w == "Admitted" || w == "Abort") {
+            x.k = Sentence::K::admitted;
+            in_proof = pending = false;
+        } else if (in_proof || pending) {
+            x.k = Sentence::K::tactic;
+            in_proof = true;
+            pending = false;
+        } else if (w == "Module") {
+            x.k = Sentence::K::module;
+        } else if (w == "End") {
+            x.k = Sentence::K::end;
+        } else if (w == "Import" || w == "Require") {
+            x.k = Sentence::K::import;
+        } else if (theorem_words().contains(w) ||
+                   ((w == "Definition" || w == "Fixpoint") && t.find(":=") == std::string::npos)) {
+            x.k = Sentence::K::theorem;
+            pending = true;
+        } else {
+            x.k = Sentence::K::decl;
+        }
+    }
+    return out;
+}
+
+namespace {
+
+/// (λx. b) a, everywhere: the hypotheses as the tactics leave them, readable
+T beta(const T& t) {
+    if (!t) return t;
+    switch (t->k) {
+        case Node::K::App: {
+            const T f = beta(t->a), x = beta(t->b);
+            if (f && f->k == Node::K::Lam) return beta(subst(f->name, x, f->b));
+            return f == t->a && x == t->b ? t : app(f, x);
+        }
+        case Node::K::Pi: {
+            const T a = beta(t->a), b = beta(t->b);
+            return a == t->a && b == t->b ? t : pi(t->name, a, b);
+        }
+        default: return t;
+    }
+}
+
+GoalView goal_view(const Ctx& c, const T& g) {
+    GoalView v;
+    auto items = c.items();  // the newest first: a name shadowed by a newer one is not shown
+    std::set<std::string> seen;
+    std::vector<std::pair<std::string, std::string>> hs;
+    for (const auto& [n, ty] : items)
+        if (seen.insert(n).second) hs.emplace_back(n, pretty(beta(ty)));
+    std::reverse(hs.begin(), hs.end());
+    v.hyps = std::move(hs);
+    v.conclusion = pretty(beta(g));
+    return v;
+}
+
+/// the environment after the prelude (Coq), cached: every execution starts from it
+struct Prelude {
+    Env env;
+    std::string error;
+};
+const Prelude& prelude(const Paths& paths) {
+    static std::map<std::string, Prelude> cache;
+    std::string key;
+    for (const auto& d : paths.dirs) key += d + ":";
+    auto it = cache.find(key);
+    if (it != cache.end()) return it->second;
+    Prelude p;
+    std::string out;
+    Module m;
+    m.name = "Script";
+    Env env;
+    env.deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
+    auto r = resolve_imports(m, env, {}, paths, out);
+    if (auto* e = std::get_if<std::string>(&r)) p.error = *e;
+    else p.env = std::get<Env>(r);
+    p.env.deadline.reset();
+    return cache.emplace(key, std::move(p)).first->second;
+}
+
+}  // namespace
+
+ScriptState execute(const std::string& script, std::size_t upto, const Paths& paths) {
+    ScriptState st;
+    st.sentences = sentences(script);
+    upto = std::min(upto, st.sentences.size());
+    const Prelude& pre = prelude(paths);
+    Env env = pre.env;
+    env.ctx = env.ctx.push("String", universe(0)).push("Number", universe(0));
+    Loaded loaded{"Coq", "Script"};
+    std::optional<ProofState> ps;
+    std::string theorem;
+    T target;
+    std::size_t theorem_entry = 0;
+    auto entry = [&](std::string name, std::string kind, const T& type, std::string body, std::string status, std::size_t at) {
+        st.browser.push_back(BrowserEntry{std::move(name), std::move(kind), type ? pretty(type) : "", std::move(body), std::move(status), "", at, ""});
+    };
+    // a declaration of the script: parsed alone, its names local, desugared and defined in env
+    auto declare = [&](const std::string& text, std::string& out, std::size_t at) -> std::optional<std::string> {
+        auto lexed = lex(text + ".");
+        if (auto* e = std::get_if<std::string>(&lexed)) return *e;
+        auto p = parse_declaration(layout(std::get<std::vector<Token>>(lexed)));
+        if (!p.ok) return p.error;
+        Module m;
+        m.name = "Script";
+        m.decls = p.decls;
+        const Env with = collect_local_names(m, env);
+        const Module d = desugar(m, with);
+        if (auto err = check_module(d, with)) return *err;
+        auto r = populate_local_env(d, with, out);
+        if (auto* e = std::get_if<std::string>(&r)) return *e;
+        env = std::get<Env>(r);
+        for (const auto& x : d.decls) {
+            if (x.k == Decl::K::Value) {
+                const T* ty = env.global_ctx.get(x.name);
+                const bool fix = x.is_fixpoint || (x.expr && x.expr->k == Node::K::Fixpoint);
+                entry(x.name, x.expr ? (fix ? "fixpoint" : "definition") : "axiom", ty ? *ty : x.type, text, x.expr ? "defined" : "admitted", at);
+            } else if (x.k == Decl::K::InductiveDecl && x.inductive) {
+                const T* ty = env.global_ctx.get(x.inductive->name);
+                entry(x.inductive->name, "inductive", ty ? *ty : nullptr, text, "defined", at);
+                for (const auto& c : x.inductive->constrs) entry(c.name, "constructor", c.type, "", "defined", at);
+                for (const char* suffix : {"_ind", "_rect"})
+                    if (const T* e = env.global_ctx.get(x.inductive->name + suffix)) entry(x.inductive->name + suffix, "eliminator", *e, "", "defined", at);
+            }
+        }
+        return std::nullopt;
+    };
+    if (!pre.error.empty()) {
+        st.error_at = 0;
+        st.error = "the prelude does not load: " + pre.error;
+        return st;
+    }
+    for (std::size_t i = 0; i < upto; ++i) {
+        const Sentence& se = st.sentences[i];
+        std::string out;
+        std::optional<std::string> err;
+        env.deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+        try {
+            switch (se.k) {
+                case Sentence::K::module:
+                case Sentence::K::end: break;
+                case Sentence::K::import: {
+                    const std::string name = first_word(uncommented(se.text), uncommented(se.text).find(' ') + 1);
+                    auto r = load_module_to_env(name, env, loaded, paths, out);
+                    if (auto* e = std::get_if<std::string>(&r)) err = "cannot import " + name + ": " + *e;
+                    else {
+                        env = std::get<Env>(r);
+                        loaded.insert(name);
+                    }
+                    break;
+                }
+                case Sentence::K::theorem: {
+                    if (!theorem.empty()) {
+                        err = "the proof of " + theorem + " is not finished (Qed or Admitted first)";
+                        break;
+                    }
+                    auto lexed = lex(se.text + ".");
+                    if (auto* e = std::get_if<std::string>(&lexed)) {
+                        err = *e;
+                        break;
+                    }
+                    auto p = parse_declaration(layout(std::get<std::vector<Token>>(lexed)));
+                    if (!p.ok || p.decls.empty() || p.decls[0].k != Decl::K::Value) {
+                        err = p.ok ? std::string("not a statement") : p.error;
+                        break;
+                    }
+                    const std::string name = p.decls[0].name;
+                    target = desugar_expression(p.decls[0].type, env);
+                    const T sort = infer(env, target);
+                    if (sort && sort->k == Node::K::Error) {
+                        err = "the statement does not type: " + to_string(sort);
+                        break;
+                    }
+                    theorem = name;
+                    ps = start_proof(name, target, env);
+                    theorem_entry = st.browser.size();
+                    entry(name, "theorem", target, se.text, "open", i);
+                    break;
+                }
+                case Sentence::K::proof:
+                    if (theorem.empty()) err = "no statement to prove";
+                    break;
+                case Sentence::K::tactic: {
+                    if (theorem.empty() || !ps) {
+                        err = "no statement to prove";
+                        break;
+                    }
+                    if (ps->goals.empty()) {
+                        err = "no goal left: Qed.";
+                        break;
+                    }
+                    auto r = apply_to_all_goals(*ps, uncommented(se.text));
+                    if (!r.ok) err = "the tactic does not apply: " + r.error;
+                    else ps = r.ps;
+                    break;
+                }
+                case Sentence::K::qed: {
+                    if (theorem.empty() || !ps) {
+                        err = "no proof to close";
+                        break;
+                    }
+                    if (!ps->goals.empty()) {
+                        err = std::to_string(ps->goals.size()) + " goal" + (ps->goals.size() > 1 ? "s" : "") + " left: the proof is not finished";
+                        break;
+                    }
+                    env.global_ctx.put(theorem, target);
+                    if (ps->proof_term) env.defs.put(theorem, ps->proof_term);
+                    env.name_to_mod.put(theorem, "local");
+                    st.browser[theorem_entry].status = "proved";
+                    if (ps->proof_term) {
+                        st.browser[theorem_entry].body = to_string(ps->proof_term);
+                        st.browser[theorem_entry].program = while_of_proof(theorem, target, ps->proof_term);
+                    }
+                    out = theorem + " is proved";
+                    theorem.clear();
+                    ps.reset();
+                    break;
+                }
+                case Sentence::K::admitted:
+                    if (theorem.empty()) {
+                        err = "no proof to give up";
+                        break;
+                    }
+                    env.global_ctx.put(theorem, target);
+                    env.ctx = env.ctx.push(theorem, target);
+                    env.name_to_mod.put(theorem, "local");
+                    st.browser[theorem_entry].status = "admitted";
+                    out = theorem + " is admitted (an axiom)";
+                    theorem.clear();
+                    ps.reset();
+                    break;
+                case Sentence::K::decl:
+                    if (!theorem.empty()) {
+                        err = "the proof of " + theorem + " is not finished (Qed or Admitted first)";
+                        break;
+                    }
+                    err = declare(se.text, out, i);
+                    break;
+            }
+        } catch (const Crash& e) {
+            err = e.what();
+        } catch (const std::exception& e) {
+            err = e.what();
+        }
+        if (err) {
+            st.error_at = i;
+            st.error = *err + (out.empty() ? "" : "\n" + out);
+            break;
+        }
+        st.output.push_back(out);
+        st.executed = i + 1;
+    }
+    env.deadline.reset();
+    st.proving = theorem;
+    if (ps) {
+        for (const auto& [c, g] : ps->goals) st.goals.push_back(goal_view(c, g));
+        // the proof so far: each open goal a hole
+        try {
+            std::vector<T> holes;
+            for (std::size_t k = 0; k < ps->goals.size(); ++k) holes.push_back(var("?" + std::to_string(k + 1)));
+            const T partial = ps->goals.empty() ? ps->proof_term : ps->reconstructor(holes);
+            st.program = while_of_proof(theorem, target, partial);
+        } catch (const std::exception&) {
+        }
+    }
+    for (const auto& [name, ty] : pre.env.global_ctx.map()) {
+        const std::string* mod = pre.env.name_to_mod.get(name);
+        const IndP* ind = pre.env.env.get(name);
+        std::string kind = ind ? "inductive" : name.size() > 4 && (name.ends_with("_ind") || name.ends_with("_rect")) ? "eliminator" : "definition";
+        st.imported.push_back(BrowserEntry{name, kind, pretty(ty), "", "defined", mod ? *mod : "Coq", 0, ""});
+    }
+    return st;
+}
+
 void with_big_stack(const std::function<void()>& f, std::size_t bytes) {
     std::exception_ptr ep;
 #if defined(__unix__) || defined(__APPLE__)

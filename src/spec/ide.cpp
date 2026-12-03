@@ -1,6 +1,8 @@
 // formallogic -- the exports of the IDE and dashboard (see spec/ide.hpp).
 // GNU GPL v3 or later (see COPYING).
 #include "spec/ide.hpp"
+
+#include "christine/christine.hpp"
 #include "spec/caf.hpp"
 #include "spec/tbox.hpp"
 
@@ -252,9 +254,35 @@ Outlined outline_of(const std::string& path, const Buffers& buffers) {
                            .set("endLine", e.line)
                            .set("endColumn", e.column));
         }
+    // the Christine modules: where each script is (a block of a file, a whole .christine file)
+    Value modules = Value::array();
+    if (out.spec)
+        for (const auto& m : out.spec->christine) {
+            Value v = Value::object();
+            if (m.file.empty()) {
+                // (from its first line: an injected .christine file's text starts there, in that file)
+                const std::size_t from = m.begin + (!m.text.empty() && m.text[0] == '\n' ? 1 : 0);
+                const auto b = out.source.at(from), e = out.source.at(m.begin + m.text.size());
+                const bool whole = b.file != out.source.at(m.begin).file;
+                v.set("file", b.file).set("whole", whole);
+                if (!whole) v.set("line", b.line).set("column", b.column).set("endLine", e.line).set("endColumn", e.column);
+            } else {
+                const fs::path f = fs::path(file).parent_path() / m.file;
+                v.set("file", fs::weakly_canonical(f).string()).set("whole", true);
+            }
+            const auto name = christine::sentences(m.text);
+            std::string module;
+            for (const auto& x : name)
+                if (x.k == christine::Sentence::K::module) {
+                    module = x.text.substr(x.text.find_first_of(" \t\n") == std::string::npos ? 0 : x.text.find_first_of(" \t\n") + 1);
+                    break;
+                }
+            modules.push(v.set("module", module));
+        }
     out.json = Value::object()
                    .set("root", file)
                    .set("files", files)
+                   .set("christine", modules)
                    .set("injections", injection(out.source.root))
                    .set("diagnostics", diags)
                    .set("declarations", decls)
@@ -682,6 +710,65 @@ Value report(const Report& r) {
 }  // namespace
 
 std::string outline(const std::string& path, const Buffers& buffers) { return outline_of(path, buffers).json.dump(); }
+
+std::string christine_step(const std::string& script, std::size_t upto) {
+    christine::ScriptState st;
+    christine::with_big_stack([&] { st = christine::execute(script, upto); });
+    // offsets: the script's bytes, as JavaScript's (UTF-16) indices
+    std::vector<std::size_t> u16(script.size() + 1, 0);
+    {
+        std::size_t n = 0;
+        for (std::size_t i = 0; i < script.size();) {
+            const unsigned char c = static_cast<unsigned char>(script[i]);
+            const std::size_t len = c < 0x80 ? 1 : c < 0xE0 ? 2 : c < 0xF0 ? 3 : 4;
+            for (std::size_t k = 0; k < len && i + k <= script.size(); ++k) u16[i + k] = n;
+            n += len == 4 ? 2 : 1;
+            i += len;
+        }
+        u16[script.size()] = n;
+    }
+    auto at = [&](std::size_t b) { return static_cast<long>(u16[std::min(b, script.size())]); };
+    static const char* kinds[] = {"module", "import", "decl", "theorem", "proof", "tactic", "qed", "admitted", "end"};
+    Value ss = Value::array();
+    for (const auto& x : st.sentences)
+        ss.push(Value::object().set("kind", kinds[static_cast<int>(x.k)]).set("begin", at(x.begin)).set("end", at(x.end)).set("text", x.text));
+    Value goals = Value::array();
+    for (const auto& g : st.goals) {
+        Value hs = Value::array();
+        for (const auto& [n, t] : g.hyps) hs.push(Value::array().push(n).push(t));
+        goals.push(Value::object().set("hyps", hs).set("conclusion", g.conclusion));
+    }
+    auto entries = [&](const std::vector<christine::BrowserEntry>& es) {
+        Value a = Value::array();
+        for (const auto& e : es)
+            a.push(Value::object()
+                       .set("name", e.name)
+                       .set("kind", e.kind)
+                       .set("type", e.type)
+                       .set("body", e.body)
+                       .set("status", e.status)
+                       .set("module", e.module)
+                       .set("sentence", static_cast<long>(e.sentence))
+                       .set("program", e.program));
+        return a;
+    };
+    return Value::object()
+        .set("sentences", ss)
+        .set("executed", static_cast<long>(st.executed))
+        .set("output", [&] {
+            Value a = Value::array();
+            for (const auto& x : st.output) a.push(x);
+            return a;
+        }())
+        .set("error_at", st.error_at ? Value(static_cast<long>(*st.error_at)) : Value())
+        .set("error", st.error)
+        .set("proving", st.proving)
+        .set("goals", goals)
+        .set("program", st.program)
+        .set("browser", entries(st.browser))
+        .set("imported", entries(st.imported))
+        .dump();
+}
 
 std::string compile(const std::string& path, const Buffers& buffers, const CompileOptions& options) {
     Outlined o = outline_of(path, buffers);

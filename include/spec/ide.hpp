@@ -53,5 +53,9 @@ std::string deployed_source(const std::string& path, const Buffers& buffers = {}
 std::string generate_caf(const std::string& path, const std::string& dir, const Buffers& buffers = {}, const CompileOptions& options = {});
 /// The keywords of the language (JSON array).
 std::string keywords();
+/// The Christine prover (the IDE's Christine tab, à la Matita): the script's sentences [0, upto)
+/// executed -- the sentences (offsets in UTF-16 units), how far it went, the error, the goals, the
+/// proof so far as a While program, the nCic browser (JSON)
+std::string christine_step(const std::string& script, std::size_t upto);
 
 }  // namespace spec::ide

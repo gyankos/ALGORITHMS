@@ -113,7 +113,40 @@
       </div>
       <div class="view" id="view-latex"><div class="placeholder">Compile (▶) to see the compiled system in LaTeX.</div></div>
       <div class="view" id="view-parametric"><div class="placeholder">Compile (▶) to see every function and client as a parametric automaton.</div></div>
-      <div class="view" id="view-christine"><div class="placeholder">Compile (▶) to see the Christine functions compiled into the services.</div></div>
+      <div class="view split" id="view-christine">
+        <div class="chr-left">
+          <div class="chr-toolbar">
+            <select id="chr-module" title="The Christine module (its script)"></select>
+            <button id="chr-start" title="Back to the start (Ctrl+Alt+Home)">⏮</button>
+            <button id="chr-back" title="Undo the last sentence (Ctrl+Alt+↑)">◀</button>
+            <button id="chr-next" title="Execute the next sentence (Ctrl+Alt+↓)">▶</button>
+            <button id="chr-cursor" title="Execute up to the cursor, or undo down to it (Ctrl+Alt+Enter)">↧</button>
+            <button id="chr-end" title="Execute the whole script (Ctrl+Alt+End)">⏭</button>
+            <span id="chr-status"></span>
+          </div>
+          <div id="chr-editor"></div>
+          <div id="chr-message"></div>
+        </div>
+        <div class="chr-right">
+          <details open class="chr-pane"><summary>Goals</summary>
+            <div id="chr-goals"><div class="placeholder">No proof open: execute a theorem's statement (▶).</div></div>
+            <div class="chr-try"><input id="chr-tactic" placeholder="try a tactic on the current goal (Enter), e.g. simpl" spellcheck="false">
+              <button id="chr-insert" title="Insert it in the script and execute it" disabled>insert</button></div>
+            <div id="chr-try-result"></div>
+          </details>
+          <details open class="chr-pane"><summary>The proof as a program <small>(Curry–Howard, While syntax; … an open goal)</small></summary>
+            <pre id="chr-program" class="chr-code"></pre>
+          </details>
+          <details open class="chr-pane"><summary>Browser <small>(the environment: inductives, definitions, theorems closed or open)</small></summary>
+            <input id="chr-search" placeholder="filter" spellcheck="false">
+            <div id="chr-browser"></div>
+            <div id="chr-entry"></div>
+          </details>
+          <details class="chr-pane"><summary>Compiled into the services</summary>
+            <div id="chr-compiled"><div class="placeholder">Compile (▶) to see the Christine functions compiled into the services.</div></div>
+          </details>
+        </div>
+      </div>
       <div class="view" id="view-report"><pre id="report-text" class="placeholder">Compile (▶) to see the report.</pre></div>
     </div>
   </section>
@@ -152,5 +185,6 @@
 <script src="/static/app.js"></script>
 <script src="/static/views.js"></script>
 <script src="/static/runs.js"></script>
+<script src="/static/prover.js"></script>
 </body>
 </html>

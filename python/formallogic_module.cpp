@@ -43,4 +43,12 @@ NB_MODULE(formallogic, m) {
         "path"_a, "dir"_a, "buffers"_a = std::map<std::string, std::string>{}, "max_states"_a = 200000,
         "Write the deployed architecture as a C++ project on the C++ Actor Framework (JSON: dir, files, certified, errors).");
     m.def("keywords", &spec::ide::keywords, "The keywords of the language (JSON).");
+    m.def(
+        "christine_step",
+        [](const std::string& script, std::size_t upto) {
+            nb::gil_scoped_release unlocked;
+            return spec::ide::christine_step(script, upto);
+        },
+        "script"_a, "upto"_a,
+        "The Christine prover: the script executed up to a sentence -- goals, the proof as a program, the browser (JSON).");
 }

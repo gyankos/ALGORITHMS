@@ -2,6 +2,8 @@
 //   christine                 the interactive REPL (Theorem ... tactics ... Qed., Print, expressions)
 //   christine test FILE...    checks modules, printing what `mix christine.test` prints
 //   christine check FILE      the same, for one file, with the exit status
+//   christine step N FILE     executes FILE's first N sentences, as the IDE's prover does: the
+//                             sentences, the goals, the environment (à la Matita)
 //   --original                desugar recursive definitions as the original does (bugs included)
 // GNU GPL v3 or later (see COPYING).
 #include <fstream>
@@ -59,8 +61,39 @@ int main(int argc, char** argv) {
     std::erase_if(args, [&](const std::string& a) { return a == "--verbose" ? (verbose = true) : false; });
     std::erase_if(args, [&](const std::string& a) { return a == "--original" ? (christine::options().original_desugaring = true) : false; });
     if (!args.empty() && (args[0] == "test" || args[0] == "check")) return test({args.begin() + 1, args.end()}, verbose);
+    if (args.size() == 3 && args[0] == "step") {
+        std::ifstream in(args[2], std::ios::binary);
+        std::stringstream ss;
+        ss << in.rdbuf();
+        christine::ScriptState st;
+        christine::with_big_stack([&] { st = christine::execute(ss.str(), std::stoul(args[1])); });
+        static const char* kinds[] = {"module", "import", "decl", "theorem", "proof", "tactic", "qed", "admitted", "end"};
+        for (std::size_t i = 0; i < st.sentences.size(); ++i) {
+            const auto& x = st.sentences[i];
+            std::cout << (i < st.executed ? "✓ " : st.error_at == i ? "✗ " : "  ") << kinds[static_cast<int>(x.k)] << " [" << x.begin << ", "
+                      << x.end << ") " << x.text.substr(0, 70) << "\n";
+            if (i < st.output.size() && !st.output[i].empty()) std::cout << "      " << st.output[i] << "\n";
+        }
+        if (st.error_at) std::cout << "error: " << st.error << "\n";
+        if (!st.proving.empty()) {
+            std::cout << "proving " << st.proving << ": " << st.goals.size() << " goal(s)\n";
+            for (const auto& g : st.goals) {
+                for (const auto& [n, t] : g.hyps) std::cout << "  " << n << " : " << t << "\n";
+                std::cout << "  ────────────\n  " << g.conclusion << "\n";
+            }
+        }
+        if (!st.program.empty()) std::cout << st.program;
+        for (const auto& e : st.browser)
+            if (!e.program.empty()) std::cout << e.program;
+        for (const auto& e : st.browser) {
+            std::cout << "  [" << e.status << "] " << e.kind << " " << e.name << " : " << e.type << "\n";
+            if (e.kind == "theorem" && !e.body.empty()) std::cout << "      := " << e.body << "\n";
+        }
+        std::cout << st.imported.size() << " imported\n";
+        return st.error_at ? 1 : 0;
+    }
     if (!args.empty()) {
-        std::cerr << "usage: christine [test|check FILE...] [--verbose]\n";
+        std::cerr << "usage: christine [test|check FILE...|step N FILE] [--verbose]\n";
         return 2;
     }
     int status = 0;

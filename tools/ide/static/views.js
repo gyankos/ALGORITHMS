@@ -406,13 +406,11 @@ const reportView = {
 // ------------------------------------------------------------ Christine: the private functions of each service
 const christineView = {
   render(c) {
-    const box = document.getElementById("view-christine");
+    const box = document.getElementById("chr-compiled");
     box.innerHTML = "";
     const fs = c.report && c.report.christine ? c.report.christine : [];
-    // the tab exists only with Christine modules
-    const tab = document.querySelector('#tabs button[data-tab="christine"]');
-    if (tab) tab.style.display = fs.length ? "" : "none";
-    if (!fs.length && tab && tab.classList.contains("active")) ide.showTab("spec");
+    // (the tab exists only with Christine modules: prover.js)
+    if (window.prover) prover.refreshModules();
     if (!fs.length) { box.innerHTML = '<div class="placeholder">No Christine function is called from the services\' functions.</div>'; return; }
     const by = {};
     for (const f of fs) (by[f.service] = by[f.service] || []).push(f);

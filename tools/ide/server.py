@@ -84,6 +84,11 @@ class Caf(BaseModel):
     max_states: int = 200000
 
 
+class Script(BaseModel):
+    text: str
+    upto: int
+
+
 class Diagram(BaseModel):
     text: str
 
@@ -167,6 +172,12 @@ def caf(c: Caf):
         raise HTTPException(409, f"{d} is not empty and holds no generated project: choose an empty (or new) folder")
     out = fl.generate_caf(str(inside(c.path)), str(d), _buffers(c.buffers), c.max_states)
     return Response(out, media_type="application/json")
+
+
+@app.post("/api/christine")
+def christine(s: Script):
+    """The Christine prover: the script executed up to a sentence (the IDE's Christine tab)."""
+    return Response(fl.christine_step(s.text, s.upto), media_type="application/json")
 
 
 @app.post("/api/plantuml")

@@ -343,6 +343,55 @@ private:
     std::string loaded_;
 };
 
+// ================================================================ the proof assistant (à la Matita)
+
+/// A sentence of a script: a declaration, a theorem's statement, a tactic, Proof., Qed. -- the text
+/// up to a dot followed by a blank or the end (not a qualified name's, not in a comment or string)
+struct Sentence {
+    enum class K { module, import, decl, theorem, proof, tactic, qed, admitted, end };
+    K k = K::decl;
+    std::size_t begin = 0, end = 0;  ///< byte offsets in the script: [begin, end), the dot included
+    std::string text;                ///< without the final dot
+};
+std::vector<Sentence> sentences(const std::string& script);
+
+struct GoalView {
+    std::vector<std::pair<std::string, std::string>> hyps;  ///< oldest first: (name, type)
+    std::string conclusion;
+};
+/// The nCic browser: what the environment holds, as the script defined it (and the imports)
+struct BrowserEntry {
+    std::string name;
+    std::string kind;    ///< inductive, constructor, eliminator, definition, fixpoint, theorem, axiom
+    std::string type, body;
+    std::string status;  ///< defined, proved (a closed goal), open (being proved), admitted, failed
+    std::string module;  ///< "" for the script's own, else the module imported
+    std::size_t sentence = 0;  ///< the script's: where it is declared
+    std::string program;       ///< a proved theorem's proof as a While program (while_of_proof)
+};
+/// The script executed up to a sentence: the locked region, the goals, the environment
+struct ScriptState {
+    std::vector<Sentence> sentences;
+    std::size_t executed = 0;              ///< the sentences executed: [0, executed)
+    std::vector<std::string> output;       ///< per executed sentence: what it printed
+    std::optional<std::size_t> error_at;   ///< the sentence that failed (not executed)
+    std::string error;
+    std::string proving;                   ///< the theorem being proved ("" outside a proof)
+    std::vector<GoalView> goals;           ///< its open goals (the first is the current one)
+    std::string program;                   ///< the proof so far, as a While program: its open goals are …
+    std::vector<BrowserEntry> browser;     ///< the script's declarations, in order
+    std::vector<BrowserEntry> imported;    ///< the imports' (the prelude's included)
+};
+/// Curry-Howard: a proof term of `type` as a While program -- its ∀ the parameters, an induction on
+/// a Peano number the loop of its primitive recursion (the hypothesis the accumulator), any other
+/// elimination a match (the hypotheses recursive calls); an open goal (a variable ?k) is …
+std::string while_of_proof(const std::string& name, const T& type, const T& term);
+/// a term as the prover shows it: the inductives by their names, unqualified (Coq.nat.Succ: Succ)
+std::string pretty(const T& t);
+/// Executes the script's sentences [0, upto): stops at the first that fails (its error, the state
+/// before it).  Every call starts afresh (the imports cached).
+ScriptState execute(const std::string& script, std::size_t upto, const Paths& paths = Paths::standard());
+
 /// Run `f` on a thread with a large stack (the original's recursion is deep)
 void with_big_stack(const std::function<void()>& f, std::size_t bytes = std::size_t(1) << 30);
 

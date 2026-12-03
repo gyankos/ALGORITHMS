@@ -203,8 +203,42 @@ async def main(shots):
             await pg.evaluate("ide.showTab('christine')")
             await pg.wait_for_timeout(1500)
             assert await pg.locator("#view-christine .chr-function").count() == 5
-            assert "private function" in await pg.inner_text("#view-christine")
+            await pg.evaluate("document.querySelector('#chr-compiled').closest('details').open = true")
+            assert "private function" in await pg.inner_text("#chr-compiled")
             await shot("christine")
+            # the prover (à la Matita): the injected module's script, stepped
+            await pg.wait_for_function("prover.last && prover.script", timeout=20000)
+            assert (await pg.evaluate("prover.script.uri.path")).endswith("Stats.christine")
+            n = await pg.evaluate("prover.last.sentences.findIndex(s => s.text === 'reflexivity') + 1")  # after the base case
+            await pg.evaluate(f"prover.run({n})")
+            await pg.wait_for_function(f"prover.locked === {n}", timeout=20000)
+            goals = await pg.inner_text("#chr-goals")
+            assert "IHn" in goals and "Succ n" in goals, goals
+            program = (await pg.inner_text("#chr-program")).replace("\xa0", " ")
+            assert "while (k1 < n)" in program and "ih1 := …;" in program and "eq_refl" in program, program
+            assert await pg.locator("#chr-program .chr-hole").count() == 1
+            await shot("prover_goals")
+            # a tactic tried on the goal, not written: then inserted
+            await pg.fill("#chr-tactic", "simpl")
+            await pg.press("#chr-tactic", "Enter")
+            await pg.wait_for_function("document.getElementById('chr-try-result').textContent.includes('✓')", timeout=20000)
+            await pg.fill("#chr-tactic", "discriminate")
+            await pg.press("#chr-tactic", "Enter")
+            await pg.wait_for_function("document.getElementById('chr-try-result').textContent.includes('✗')", timeout=20000)
+            # to the end: the theorem closed, its proof a program with no hole
+            await pg.click("#chr-end")
+            await pg.wait_for_function("prover.last && prover.locked === prover.last.sentences.length", timeout=20000)
+            browser = await pg.inner_text("#chr-browser")
+            assert "✓plus_0_r" in browser.replace(" ", "") and "upto" in browser, browser
+            await pg.evaluate("prover.show('s', prover.last.browser.findIndex(e => e.name === 'plus_0_r'))")
+            assert "its proof, as a program" in (await pg.inner_text("#chr-entry")).lower()
+            assert await pg.locator("#chr-program .chr-hole").count() == 0
+            await shot("prover_closed")
+            # an edit inside the locked region undoes down to it (as in Matita)
+            await pg.evaluate("const m = prover.script, o = m.getValue().indexOf('Definition sum_upto'), p = m.getPositionAt(o); "
+                              "m.applyEdits([{range: new ide.monaco.Range(p.lineNumber, p.column, p.lineNumber, p.column), text: '(* edited *) '}]);")
+            await pg.wait_for_function("prover.locked < prover.last.sentences.length && prover.locked <= 3", timeout=20000)
+            await pg.evaluate("prover.script.undo()")
             await pg.evaluate("ide.openFile(ide.absolute('christine_injected/Stats.christine'))")
             await pg.wait_for_timeout(500)
             assert await pg.evaluate("ide.editor.getModel().getLanguageId()") == "christine"
