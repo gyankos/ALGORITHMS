@@ -14,7 +14,7 @@ This acronym stands for:
 
  ☑ **I**nference of Complexity / Small-Step Semantics (SOS)
 
- ☑ **T**heorem proving (`include/christine`, `christine/`): a C++ port of the whole [Christine](https://github.com/groupoid/christine) theorem prover (CoC + CIC in Coq 6.3 syntax, with tactics), its desugaring corrected as Coq's, Leibniz equality and elimination principles as in Matita, the NCic kernel's positivity and guardedness checks; its functions and proven theorems called from the microservices' While bodies, compiled into them, with a certified cost (see [Christine](#christine-a-theorem-prover-in-the-orchestration-language)).
+ ☑ **T**heorem proving (`include/christine`, `christine/`): a C++ port of the whole [Christine](https://github.com/groupoid/christine) theorem prover (CoC + CIC in [Coq 6.3](https://rocq-prover.org/doc/V8.19.0/refman/history.html) syntax, with tactics), its desugaring corrected as Coq's, Leibniz equality and elimination principles as in Matita, the NCic kernel's positivity and guardedness checks; its functions and proven theorems called from the microservices' While bodies, compiled into them, with a certified cost (see [Christine](#christine-a-theorem-prover-in-the-orchestration-language)).
 
  ☑ **H**ennessy-Milner Logic
 
@@ -312,7 +312,7 @@ an inexact result (e.g. `exp(-x) ≤ 1`) can't be proven; leave a little room.
 
 Three layers, each usable on its own. The headers explain the rules in full.
 
-**Fresh-Register Automata** (`include/fra/fra.hpp`, after Tzevelekos, POPL 2011). An FRA
+**Fresh-Register Automata** (`include/fra/fra.hpp`, after Tzevelekos, [POPL 2011](https://dl.acm.org/doi/10.1145/1925844.1926420)). An FRA
 ⟨Q, q0, σ0, δ, F⟩ reads names from an infinite set 𝔸. A transition either compares the input
 with a register (i), stores a name not currently in the registers (i•, locally fresh), or
 stores a name never seen before in the run (i⊛, globally fresh). Configurations are
@@ -326,11 +326,11 @@ The tests check the examples of the paper, and compare against brute force.
 
 **Finite-control mobile ambients with Multi-CCS** (`include/ambient/process.hpp`, `calculus.hpp`).
 
-* *Ambients.* `n[P]` with the capabilities `in n`, `out n` and `open n`, as in Charatonik,
-  Gordon & Talbot (ESOP 2002). `finite_control` checks a sufficient syntactic discipline
+* *Ambients.* `n[P]` with the capabilities `in n`, `out n` and `open n`, as in [Charatonik,
+  Gordon & Talbot (ESOP 2002)](https://link.springer.com/chapter/10.1007/3-540-45927-8_21). `finite_control` checks a sufficient syntactic discipline
   (recursion never under `|`, nor inside an ambient that is never opened) and bounds the
   active ambients. This is *not* the paper's type system.
-* *Multi-CCS.* Gorrieri & Versari's calculus, with the SOS of Moschese's thesis:
+* *Multi-CCS.* [Gorrieri & Versari](https://link.springer.com/chapter/10.1007/978-3-319-21491-7_6)'s calculus, with the SOS of [Moschese's thesis](https://amslaurea.unibo.it/id/eprint/3132/1/moschese_giovanni_tesi.pdf):
   * strong prefixes `⌊α⌋.P` make atomic transactions;
   * labels are sequences of actions, and `Sync` merges two sequences, cancelling at least one complementary pair;
   * communication is local to an ambient.
@@ -447,6 +447,8 @@ works in four steps:
    * match concept-typed fields through the concept correspondences.
 4. For every left concept, keep its cheapest right concept. The concept's cost is the name
    distance, plus the mean field cost, plus the number of unmatched fields.
+
+The first two steps are actually from the "[Kernels and Distances for Structured Data](https://link.springer.com/chapter/10.1007/978-3-540-68856-3_9)" chapter by Luc de Raedt. 
 
 Two modes (`AlignmentOptions::java_compat`):
 
