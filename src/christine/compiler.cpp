@@ -914,13 +914,17 @@ T beta(const T& t) {
 
 GoalView goal_view(const Ctx& c, const T& g) {
     GoalView v;
-    auto items = c.items();  // the newest first: a name shadowed by a newer one is not shown
-    std::set<std::string> seen;
-    std::vector<std::pair<std::string, std::string>> hs;
-    for (const auto& [n, ty] : items)
-        if (seen.insert(n).second) hs.emplace_back(n, pretty(beta(ty)));
-    std::reverse(hs.begin(), hs.end());
-    v.hyps = std::move(hs);
+    auto items = c.items();  // the newest first: a name bound twice is shown once, where first bound
+    std::reverse(items.begin(), items.end());
+    std::map<std::string, std::size_t> at;
+    for (const auto& [n, ty] : items) {
+        const std::string t = pretty(beta(ty));
+        if (auto it = at.find(n); it != at.end()) v.hyps[it->second].second = t;
+        else {
+            at.emplace(n, v.hyps.size());
+            v.hyps.emplace_back(n, t);
+        }
+    }
     v.conclusion = pretty(beta(g));
     return v;
 }

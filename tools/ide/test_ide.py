@@ -218,13 +218,20 @@ async def main(shots):
             assert "while (k1 < n)" in program and "ih1 := …;" in program and "eq_refl" in program, program
             assert await pg.locator("#chr-program .chr-hole").count() == 1
             await shot("prover_goals")
-            # a tactic tried on the goal, not written: then inserted
-            await pg.fill("#chr-tactic", "simpl")
-            await pg.press("#chr-tactic", "Enter")
-            await pg.wait_for_function("document.getElementById('chr-try-result').textContent.includes('✓')", timeout=20000)
-            await pg.fill("#chr-tactic", "discriminate")
-            await pg.press("#chr-tactic", "Enter")
-            await pg.wait_for_function("document.getElementById('chr-try-result').textContent.includes('✗')", timeout=20000)
+            # a wrong tactic, written in the script: ▶ stops there with an error marker; fixed, it goes on
+            await pg.evaluate("const m = prover.script, o = m.getValue().indexOf(' simpl. rewrite IHn'), p = m.getPositionAt(o + 1); "
+                              "m.applyEdits([{range: new ide.monaco.Range(p.lineNumber, p.column, p.lineNumber, p.column + 5), text: 'discriminate'}]);")
+            await pg.click("#chr-next")
+            await pg.wait_for_function("prover.last && prover.last.error_at !== null", timeout=20000)
+            marks = await pg.evaluate("ide.monaco.editor.getModelMarkers({owner: 'christine-prover'}).map(m => m.message)")
+            assert marks and "does not apply" in marks[0], marks
+            assert await pg.evaluate(f"prover.locked === {n}")
+            await shot("prover_error")
+            await pg.evaluate("const m = prover.script, o = m.getValue().indexOf('discriminate. rewrite'), p = m.getPositionAt(o); "
+                              "m.applyEdits([{range: new ide.monaco.Range(p.lineNumber, p.column, p.lineNumber, p.column + 12), text: 'simpl'}]);")
+            await pg.click("#chr-next")
+            await pg.wait_for_function(f"prover.locked === {n} + 1 && prover.last.error_at === null", timeout=20000)
+            assert await pg.evaluate("ide.monaco.editor.getModelMarkers({owner: 'christine-prover'}).length") == 0
             # to the end: the theorem closed, its proof a program with no hole
             await pg.click("#chr-end")
             await pg.wait_for_function("prover.last && prover.locked === prover.last.sentences.length", timeout=20000)

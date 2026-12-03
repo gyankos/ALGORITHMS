@@ -4,9 +4,11 @@
 //   * the locked region (green): the sentences executed; ▶ executes the next one, ◀ undoes the
 //     last, ↧ goes to the cursor (forward or back), ⏮ / ⏭ the start / the whole script; editing
 //     inside the locked region undoes down to the edit, as Matita does;
-//   * the goals of the proof open, with their hypotheses; a tactic can be tried on them before it
-//     is written (and inserted); the sentence being written after the locked region is checked as
-//     it is typed (dotted: green if it would execute, red if not), before Qed;
+//   * the goals of the proof open, with their hypotheses; tactics are tried where they are written:
+//     ▶ executes the next one, and one that fails is marked as a compile error is (a squiggle, in
+//     the Problems too), the locked region stopping before it -- edit it, or go back, and go on; a
+//     proof may stay unfinished (no Qed): it just does not close; the sentence being written after
+//     the locked region is also checked as it is typed (dotted: green if it would execute);
 //   * the proof so far as a program (Curry–Howard), in While syntax, its open goals …;
 //   * the browser (nCic's): the inductives with their constructors and eliminators, the definitions,
 //     the theorems closed or open, the imported ones -- each with its type, text and program.
@@ -25,7 +27,6 @@ const prover = {
   decorations: [],
   nextDecoration: [],
   selected: null,       // the browser's entry shown
-  tried: null,          // the tactic tried, and its result
 
   // ------------------------------------------------------------ modules and models
   /// the modules, from the last outline; the tab is shown only when there is one
@@ -187,32 +188,6 @@ const prover = {
       inlineClassName: ok ? "chr-ok-next" : "chr-bad-next", hoverMessage: { value: (ok ? "✓ " : "✗ ") + hover } } }]);
   },
 
-  async tryTactic() {
-    const t = document.getElementById("chr-tactic").value.trim().replace(/\.$/, "");
-    const out = document.getElementById("chr-try-result");
-    const ins = document.getElementById("chr-insert");
-    if (!t || !this.last) return;
-    const text = this.script.getValue(), ss = this.last.sentences;
-    const end = this.locked > 0 ? ss[this.locked - 1].end : 0;
-    const candidate = text.slice(0, end) + "\n" + t + "." + text.slice(end);
-    const r = await this.ask(candidate, this.locked + 1);
-    const ok = r.executed > this.locked;
-    out.className = ok ? "" : "bad";
-    out.textContent = ok ? (r.goals.length ? `✓ ${r.goals.length} goal${r.goals.length > 1 ? "s" : ""} left; the next: ${r.goals[0].conclusion}` : "✓ no goal left: Qed.") : "✗ " + r.error;
-    ins.disabled = !ok;
-    this.tried = ok ? { text: t, at: end } : null;
-  },
-  insertTried() {
-    if (!this.tried) return;
-    const pos = this.script.getPositionAt(this.tried.at);
-    this.script.pushEditOperations([], [{ range: new ide.monaco.Range(pos.lineNumber, pos.column, pos.lineNumber, pos.column), text: "\n" + this.tried.text + "." }], () => null);
-    this.tried = null;
-    document.getElementById("chr-insert").disabled = true;
-    document.getElementById("chr-tactic").value = "";
-    document.getElementById("chr-try-result").textContent = "";
-    this.forward();
-  },
-
   // ------------------------------------------------------------ rendering
   rangeOf(b, e) {
     const p = this.script.getPositionAt(b), q = this.script.getPositionAt(e);
@@ -223,11 +198,25 @@ const prover = {
     if (!r || !this.script) return;
     const ds = [];
     if (this.locked > 0) ds.push({ range: this.rangeOf(0, r.sentences[this.locked - 1].end), options: { inlineClassName: "chr-locked", isWholeLine: false } });
-    if (r.error_at !== null && r.sentences[r.error_at]) {
-      const s = r.sentences[r.error_at];
-      ds.push({ range: this.rangeOf(s.begin, s.end), options: { inlineClassName: "chr-error", hoverMessage: { value: r.error } } });
-    }
     this.decorations = this.script.deltaDecorations(this.decorations, ds);
+    // the sentence that failed: an error, as a compile error is (in the file too, for a block)
+    const marks = [], fileMarks = [];
+    if (r.error_at !== null && r.sentences[r.error_at]) {
+      const s = r.sentences[r.error_at], range = this.rangeOf(s.begin, s.end);
+      const m = { severity: ide.monaco.MarkerSeverity.Error, message: r.error, source: "Christine", startLineNumber: range.startLineNumber,
+                  startColumn: range.startColumn, endLineNumber: range.endLineNumber, endColumn: range.endColumn };
+      marks.push(m);
+      if (this.script !== this.fileModel && this.region.length) {
+        const start = this.regionModel.getDecorationRange(this.region[0]);
+        if (start) {
+          const off = this.regionModel.getOffsetAt(start.getStartPosition());
+          const p = this.regionModel.getPositionAt(off + s.begin), q = this.regionModel.getPositionAt(off + s.end);
+          fileMarks.push({ ...m, startLineNumber: p.lineNumber, startColumn: p.column, endLineNumber: q.lineNumber, endColumn: q.column });
+        }
+      }
+    }
+    ide.monaco.editor.setModelMarkers(this.script, "christine-prover", marks);
+    if (this.script !== this.fileModel) ide.monaco.editor.setModelMarkers(this.fileModel, "christine-prover", fileMarks);
   },
   render() {
     const r = this.last;
@@ -309,8 +298,6 @@ document.getElementById("chr-next").onclick = () => prover.forward();
 document.getElementById("chr-cursor").onclick = () => prover.toCursor();
 document.getElementById("chr-end").onclick = () => prover.run(1e9);
 document.getElementById("chr-search").oninput = () => prover.last && prover.renderBrowser();
-document.getElementById("chr-tactic").onkeydown = e => { if (e.key === "Enter") { e.preventDefault(); prover.tryTactic(); } };
-document.getElementById("chr-insert").onclick = () => prover.insertTried();
 // the modules: after each outline (the script may have been written, or moved)
 {
   const outline = ide.runOutline.bind(ide);
