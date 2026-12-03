@@ -76,6 +76,13 @@ class Saved(BaseModel):
     content: str
 
 
+class Caf(BaseModel):
+    path: str
+    dir: str
+    buffers: dict[str, str] = {}
+    max_states: int = 200000
+
+
 class Diagram(BaseModel):
     text: str
 
@@ -128,6 +135,36 @@ def outline(b: Buffers):
 @app.post("/api/compile")
 def compile_(b: Buffers):
     out = fl.compile(str(inside(b.path)), _buffers(b.buffers), b.max_states, b.lts)
+    return Response(out, media_type="application/json")
+
+
+@app.get("/api/dirs")
+def dirs(path: str = ""):
+    """The folders in a folder of this machine (for the IDE's folder dialog); "" is the root folder."""
+    p = Path(path).expanduser() if path else ROOT
+    p = p.resolve()
+    if not p.is_dir():
+        raise HTTPException(404, f"no folder {path}")
+    try:
+        sub = sorted(c.name for c in p.iterdir() if c.is_dir() and not c.name.startswith("."))
+    except PermissionError:
+        sub = []
+    return {"path": str(p), "parent": str(p.parent) if p.parent != p else None, "dirs": sub, "home": str(Path.home())}
+
+
+@app.post("/api/caf")
+def caf(c: Caf):
+    """Generate CAF (C++): the deployed architecture as a C++ project in the folder chosen.  A folder
+    that is not empty must hold an earlier generated project (it is overwritten), never anything else."""
+    d = Path(c.dir).expanduser()
+    if not d.is_absolute():
+        d = ROOT / d
+    d = d.resolve()
+    if d.exists() and not d.is_dir():
+        raise HTTPException(400, f"{d}: not a folder")
+    if d.is_dir() and any(d.iterdir()) and not (d / "src" / "architecture.hpp").is_file():
+        raise HTTPException(409, f"{d} is not empty and holds no generated project: choose an empty (or new) folder")
+    out = fl.generate_caf(str(inside(c.path)), str(d), _buffers(c.buffers), c.max_states)
     return Response(out, media_type="application/json")
 
 

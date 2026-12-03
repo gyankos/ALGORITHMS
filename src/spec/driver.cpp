@@ -1497,6 +1497,7 @@ std::shared_ptr<const LtsExport> export_lts(const G& g, const Graph& gr, const a
 Report run_checked(const Specification& spec, const RunOptions& opt) {
     Report rep;
     rep.architecture = spec.name;
+    rep.deployed = std::make_shared<const Specification>(spec);
     if (spec.tariff) rep.tariff = fmt(spec.tariff->to_double());
 
     // the embedding
@@ -1748,7 +1749,10 @@ Report run_checked(const Specification& spec, const RunOptions& opt) {
 
     // ---------------------------------------------------------------- certification
     for (const auto& [f, fc] : c.costs)
+    {
         rep.functions.push_back(FunctionCertificate{f, amb::cost::show(fc.formula), fc.big_o, fc.worst, fc.notes});
+        rep.function_costs[f] = fc.formula;
+    }
     const double tariff = spec.tariff ? spec.tariff->to_double() : 0;
     for (auto& ic : rep.intents) {
         const auto& cc = c.client_costs.at(ic.intent);

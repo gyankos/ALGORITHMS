@@ -1,6 +1,7 @@
 // formallogic -- the exports of the IDE and dashboard (see spec/ide.hpp).
 // GNU GPL v3 or later (see COPYING).
 #include "spec/ide.hpp"
+#include "spec/caf.hpp"
 #include "spec/tbox.hpp"
 
 #include <algorithm>
@@ -685,6 +686,28 @@ std::string deployed_source(const std::string& path, const Buffers& buffers, con
     std::string text;
     blocks(*o.spec, o.source, rep, &text);
     return text;
+}
+
+std::string generate_caf(const std::string& path, const std::string& dir, const Buffers& buffers, const CompileOptions& options) {
+    Value out = Value::object();
+    Value errors = Value::array();
+    Value files = Value::array();
+    out.set("dir", dir);
+    Outlined o = outline_of(path, buffers);
+    if (!o.spec) {
+        errors.push("the specification has syntax errors");
+        return out.set("files", files).set("certified", false).set("errors", errors).dump();
+    }
+    RunOptions ro;
+    ro.max_states = options.max_states;
+    const Report rep = run(*o.spec, ro);
+    try {
+        if (!rep.deployed) throw std::invalid_argument(rep.errors.empty() ? "the architecture does not deploy" : rep.errors.front());
+        for (const auto& f : caf::write(rep, dir)) files.push(f);
+    } catch (const std::exception& e) {
+        errors.push(e.what());
+    }
+    return out.set("files", files).set("certified", rep.certified).set("errors", errors).dump();
 }
 
 std::string keywords() {

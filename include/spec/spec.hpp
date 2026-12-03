@@ -529,6 +529,11 @@ struct PrivateFunction {
 struct Report {
     std::string architecture;
     std::vector<PrivateFunction> christine;
+    /// the specification deployed: after the Christine calls are compiled, the code generated,
+    /// the activities placed (what a code generator realises: spec/caf.hpp)
+    std::shared_ptr<const Specification> deployed;
+    /// the certified cost of each function ("S.f"), in its registers' names (S.f.p, L.x)
+    std::map<std::string, amb::cost::Cost> function_costs;
     TBoxReport tbox;
     ConcurrencyReport concurrency;
     /// the code generated for the functions without a body (the specification then verified is its spec)

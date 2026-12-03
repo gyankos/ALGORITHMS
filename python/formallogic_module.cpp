@@ -31,5 +31,15 @@ NB_MODULE(formallogic, m) {
         },
         "path"_a, "buffers"_a = std::map<std::string, std::string>{}, "max_states"_a = 200000, "lts"_a = true,
         "Compile, deploy and verify a specification file: everything the dashboard shows (JSON).");
+    m.def(
+        "generate_caf",
+        [](const std::string& path, const std::string& dir, const std::map<std::string, std::string>& buffers, std::size_t max_states) {
+            nb::gil_scoped_release unlocked;
+            spec::ide::CompileOptions o;
+            o.max_states = max_states;
+            return spec::ide::generate_caf(path, dir, buffers, o);
+        },
+        "path"_a, "dir"_a, "buffers"_a = std::map<std::string, std::string>{}, "max_states"_a = 200000,
+        "Write the deployed architecture as a C++ project on the C++ Actor Framework (JSON: dir, files, certified, errors).");
     m.def("keywords", &spec::ide::keywords, "The keywords of the language (JSON).");
 }

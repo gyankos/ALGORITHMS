@@ -11,6 +11,8 @@ import asyncio
 import os
 import subprocess
 import sys
+import shutil
+import tempfile
 import time
 import urllib.request
 from pathlib import Path
@@ -101,6 +103,33 @@ async def main(shots):
             await pg.wait_for_timeout(2000)
             assert "derived from the TBox" in await pg.inner_text("#view-onto")
             await shot("onto_tbox")
+            # Generate CAF (C++): the folder dialog, the project written
+            out = Path(tempfile.mkdtemp(prefix="caf-ide-"))
+            await pg.goto(f"http://127.0.0.1:{PORT}/?file=shop.orch")
+            await pg.wait_for_function(ready, timeout=60000)
+            await pg.click("#btn-caf")
+            await pg.wait_for_function("document.getElementById('caf-list').options.length > 0", timeout=10000)
+            await pg.fill("#caf-dir", str(out))
+            await pg.press("#caf-dir", "Enter")
+            await pg.wait_for_timeout(500)
+            assert await pg.input_value("#caf-new") == "shop_caf"
+            await pg.click("#caf-ok")
+            await pg.wait_for_function("document.getElementById('caf-result').textContent.includes('files written')", timeout=600000)
+            await shot("caf")
+            for f in ("CMakeLists.txt", "Makefile", "cluster.ini", "src/main.cpp", "src/architecture.cpp", "runtime/orch_runtime.cpp"):
+                assert (out / "shop_caf" / f).is_file(), f
+            assert "Till__checkout" in (out / "shop_caf" / "src" / "architecture.cpp").read_text()
+            # a folder that holds something else is refused
+            (out / "other").mkdir()
+            (out / "other" / "notes.txt").write_text("mine")
+            await pg.fill("#caf-dir", str(out / "other"))
+            await pg.press("#caf-dir", "Enter")
+            await pg.fill("#caf-new", "")
+            await pg.click("#caf-ok")
+            await pg.wait_for_function("document.getElementById('caf-result').classList.contains('error')", timeout=60000)
+            assert "not empty" in await pg.inner_text("#caf-result")
+            await pg.keyboard.press("Escape")
+            shutil.rmtree(out)
             # Christine: a module injected, compiled into the service; its tab; a module that does not check
             await pg.goto(f"http://127.0.0.1:{PORT}/?file=christine_injected/stats.orch&compile=1")
             await pg.wait_for_function("typeof ide !== 'undefined' && ide.compiled", timeout=600000)

@@ -1217,6 +1217,48 @@ seven files.
 
 `tools/ide/test_ide.py` drives Chromium through all of this with playwright.
 
+### Generate CAF (C++)
+
+The toolbar's **Generate CAF (C++)** button (or `orchestrate SPEC --caf DIR`) writes the
+deployed architecture as a C++ project on the [C++ Actor Framework](https://www.actor-framework.org)
+into a folder chosen in a dialog: an empty or new folder, or one holding an earlier generated
+project (which is overwritten). Nothing else is ever overwritten. The project contains:
+
+* `CMakeLists.txt`. It uses an installed CAF (`find_package`, e.g. `-DCMAKE_PREFIX_PATH=…`) or
+  fetches CAF 1.2.0 from GitHub (FetchContent). A `Makefile` wraps it: `make`, `make run`,
+  `make check`.
+* `cluster.ini`:
+  * `[cluster] num_workers` sets the scheduler's threads.
+  * `nodes = ["host:port", …]` lists the nodes. Empty means every location runs in this process
+    as local actors.
+  * `[placement] Location = i` puts a location on a node (round robin by default).
+  * Each location is published (middleman) at its node's port plus its index. Run `NAME
+    --node=i` on each node, then `NAME`, the terminal, which reaches them with `remote_actor`.
+* `src/architecture.cpp` holds one class per location. Each class holds the location's
+  variables and the state of its services. The While bodies are translated statement by
+  statement, with:
+  * the same safe mathematics (`runtime/mdf`, copied from this library);
+  * the contracts and the location invariants checked at run time;
+  * the probes resolved as at deployment, and records mapped by the alignment.
+* `src/main.cpp` runs one blocking actor per location. A call to another location is a request
+  to its actor; a call within the location is direct.
+* `NAME_local` runs the same code without actors, so it needs no CAF.
+* The control terminal is an interpreter of calls:
+  * `S.f(1, 2)` calls a microservice function.
+  * `alice` runs a client with its data. Clients are parametric: `alice(10, 3)` runs it on other
+    arguments.
+  * `list` shows the functions and clients; `check` runs every client against the simulation.
+  * Each call prints its result, the predicted cost (the certified CerCo bound) against the
+    actual steps, the services involved, and the runtime errors (each listed once, with a
+    count). A call outside its contract is flagged, since the bound does not hold there.
+
+The actual steps are counted with the certification's cost model (`ambient/architecture.cpp`), so
+the two can be compared. In the examples they agree exactly, except where the bound is not tight
+(loops with early exits, Christine). The test `tests/test_caf.sh` (ctest `caf_projects`, labelled
+`slow`) covers every specification in `examples/specs`: it generates and builds the project,
+checks that each client answers as `orchestrate`'s simulation does, and that it stays within its
+bound. With `CAF_ROOT=prefix` it also builds and runs the actors.
+
 ## Christine: a theorem prover in the orchestration language
 
 `include/christine`, `src/christine`, `christine/` (the library and the tests),

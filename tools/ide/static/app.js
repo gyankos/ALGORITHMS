@@ -368,6 +368,59 @@ window.addEventListener("load", async () => {
     const v = document.getElementById("saveas-path").value.trim();
     if (saveDlg.returnValue === "ok" && v) ide.save(ide.absolute(v)).catch(e => ide.status("save failed: " + e.message));
   });
+  // Generate CAF (C++): a folder of this machine, the project written there by the server
+  const cafDlg = document.getElementById("caf-dialog");
+  const cafDir = document.getElementById("caf-dir"), cafList = document.getElementById("caf-list"), cafResult = document.getElementById("caf-result");
+  let cafParent = null, cafHome = null;
+  const cafBrowse = async path => {
+    try {
+      const d = await ide.api("GET", "/api/dirs?path=" + encodeURIComponent(path || ""));
+      cafDir.value = d.path;
+      cafParent = d.parent;
+      cafHome = d.home;
+      cafList.innerHTML = "";
+      for (const n of d.dirs) cafList.add(new Option(n + "/", n));
+    } catch (e) {
+      cafResult.className = "error";
+      cafResult.textContent = e.message;
+    }
+  };
+  document.getElementById("btn-caf").onclick = () => {
+    if (!ide.rootFile) { ide.status("no specification open"); return; }
+    cafResult.textContent = "";
+    cafResult.className = "";
+    document.getElementById("caf-new").value = (ide.rootFile.split("/").pop() || "arch").replace(/\.orch$/, "") + "_caf";
+    cafBrowse(cafDir.value || "");
+    cafDlg.showModal();
+  };
+  cafList.ondblclick = () => { if (cafList.value) cafBrowse(cafDir.value.replace(/\/$/, "") + "/" + cafList.value); };
+  cafDir.onkeydown = e => { if (e.key === "Enter") { e.preventDefault(); cafBrowse(cafDir.value); } };
+  document.getElementById("caf-up").onclick = () => { if (cafParent) cafBrowse(cafParent); };
+  document.getElementById("caf-home").onclick = () => cafBrowse(cafHome || "~");
+  document.getElementById("caf-ok").onclick = async () => {
+    const sub = document.getElementById("caf-new").value.trim();
+    const base = cafDir.value.replace(/\/$/, "") + (cafList.value && !sub ? "/" + cafList.value : "");
+    const dir = sub ? base + "/" + sub : base;
+    cafResult.className = "";
+    cafResult.textContent = "deploying and generating…";
+    ide.status("generating the CAF project…", true);
+    try {
+      const r = await ide.api("POST", "/api/caf", { path: ide.rootFile, dir, buffers: ide.buffers() });
+      if (r.errors.length) {
+        cafResult.className = "error";
+        cafResult.textContent = r.errors.join("\n");
+        ide.status("CAF project not generated");
+      } else {
+        cafResult.textContent = `${r.files.length} files written to ${r.dir}` + (r.certified ? "" : "\n(the architecture is not certified: the project runs it as deployed)") +
+          `\n\ncd ${r.dir} && make && make run`;
+        ide.status("CAF project written to " + r.dir);
+      }
+    } catch (e) {
+      cafResult.className = "error";
+      cafResult.textContent = e.message;
+      ide.status("");
+    }
+  };
   window.addEventListener("keydown", e => {
     if (e.key === "F5") { e.preventDefault(); ide.compileNow(); }
     if ((e.ctrlKey || e.metaKey) && e.key === "s") { e.preventDefault(); ide.save(); }

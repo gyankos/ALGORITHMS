@@ -123,3 +123,12 @@ dialog menu { display: flex; justify-content: flex-end; gap: 6px; padding: 0; ma
 .chr-meta { font-size: 12px; color: #444; margin-bottom: 6px; }
 .chr-meta ul { margin: 2px 0 0 18px; padding: 0; }
 .chr-code, .chr-ir { background: #fbfbfb; border: 1px solid var(--line); padding: 8px; font-size: 12px; max-height: 420px; overflow: auto; }
+
+/* Generate CAF (C++) */
+#caf-dialog .hint { max-width: 520px; font-size: 12px; color: var(--muted, #666); }
+#caf-dialog .caf-path { display: flex; gap: 4px; margin-bottom: 6px; }
+#caf-dialog .caf-path input { flex: 1; font-family: ui-monospace, monospace; }
+#caf-dialog select { width: 100%; }
+#caf-dialog label { display: block; margin-top: 6px; }
+#caf-result { max-width: 520px; max-height: 160px; overflow: auto; font-family: ui-monospace, monospace; font-size: 12px; white-space: pre-wrap; margin-top: 6px; }
+#caf-result.error { color: #b00020; }

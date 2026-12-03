@@ -44,6 +44,10 @@ std::string compile(const std::string& path, const Buffers& buffers = {}, const 
 /// specification generated from it (the blocks of compile(), one after the other).  It parses,
 /// deploys and verifies as it is.
 std::string deployed_source(const std::string& path, const Buffers& buffers = {}, const CompileOptions& options = {});
+/// "Generate CAF (C++)": the deployed architecture written to `dir` as a C++ project on the C++
+/// Actor Framework (spec/caf.hpp).  JSON: {dir, files, certified, errors}; with errors (a
+/// specification that does not deploy) nothing is written.
+std::string generate_caf(const std::string& path, const std::string& dir, const Buffers& buffers = {}, const CompileOptions& options = {});
 /// The keywords of the language (JSON array).
 std::string keywords();
 

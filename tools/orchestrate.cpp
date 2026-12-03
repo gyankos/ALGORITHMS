@@ -6,20 +6,23 @@
 // every user's computation, with the fee.
 // GNU GPL v3 or later (see COPYING).
 //
-// usage: orchestrate SPEC [--numberbatch FILE] [--max-states N] [--parse-only] [--expand] [--json] [--deployed]
+// usage: orchestrate SPEC [--numberbatch FILE] [--max-states N] [--parse-only] [--expand] [--json] [--deployed] [--caf DIR]
 //   --expand  print the specification with its @inject "file" directives expanded
 //   --json    print what the IDE's dashboard shows (spec/ide.hpp), as JSON
 //   --deployed  print the specification as deployed: for a declarative one, the one generated
+//   --caf DIR  write the deployed architecture as a C++ project on the C++ Actor Framework (spec/caf.hpp)
 // exit: 0 certified, 1 not correct, 2 a syntax or usage error.
 #include <cstdlib>
 #include <iostream>
 
+#include "spec/caf.hpp"
 #include "spec/ide.hpp"
 #include "spec/spec.hpp"
 
 int main(int argc, char** argv) {
     std::string file;
     spec::RunOptions opt;
+    std::string caf_dir;
     bool parse_only = false, expand_only = false, json = false, deployed = false;
     for (int i = 1; i < argc; ++i) {
         const std::string a = argv[i];
@@ -29,14 +32,15 @@ int main(int argc, char** argv) {
         else if (a == "--expand") expand_only = true;
         else if (a == "--json") json = true;
         else if (a == "--deployed") deployed = true;
+        else if (a == "--caf" && i + 1 < argc) caf_dir = argv[++i];
         else if (file.empty() && a[0] != '-') file = a;
         else {
-            std::cerr << "usage: orchestrate SPEC [--numberbatch FILE] [--max-states N] [--parse-only] [--expand] [--json] [--deployed]\n";
+            std::cerr << "usage: orchestrate SPEC [--numberbatch FILE] [--max-states N] [--parse-only] [--expand] [--json] [--deployed] [--caf DIR]\n";
             return 2;
         }
     }
     if (file.empty()) {
-        std::cerr << "usage: orchestrate SPEC [--numberbatch FILE] [--max-states N] [--parse-only] [--expand] [--json] [--deployed]\n";
+        std::cerr << "usage: orchestrate SPEC [--numberbatch FILE] [--max-states N] [--parse-only] [--expand] [--json] [--deployed] [--caf DIR]\n";
         return 2;
     }
     if (deployed) {
@@ -77,6 +81,10 @@ int main(int argc, char** argv) {
     try {
         const spec::Report r = spec::run(s, opt);
         std::cout << r.to_string();
+        if (!caf_dir.empty()) {
+            const auto files = spec::caf::write(r, caf_dir);
+            std::cout << "== CAF project: " << files.size() << " files written to " << caf_dir << "\n";
+        }
         return r.certified ? 0 : 1;
     } catch (const std::exception& e) {
         std::cerr << "error: " << e.what() << "\n";

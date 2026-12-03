@@ -21,6 +21,7 @@
   <button id="btn-save" title="Save (Ctrl+S)">Save</button>
   <button id="btn-saveas" title="Save as…">Save as…</button>
   <button id="btn-compile" class="primary" title="Compile, deploy and verify, then draw the views (F5)">▶ Compile</button>
+  <button id="btn-caf" title="Write the deployed architecture as a C++ project on the C++ Actor Framework (CAF), in a folder">Generate CAF (C++)</button>
   <span id="file-name"></span>
   <span id="status"></span>
 </header>
@@ -120,6 +121,19 @@
     <h3>Save as</h3>
     <label>Path (relative to the root folder) <input id="saveas-path" size="40"></label>
     <menu><button value="cancel">Cancel</button><button id="saveas-ok" value="ok" class="primary">Save</button></menu>
+  </form>
+</dialog>
+<dialog id="caf-dialog">
+  <form method="dialog">
+    <h3>Generate CAF (C++)</h3>
+    <p class="hint">The deployed architecture as a C++ project: CMake (CAF fetched when not installed) and a Makefile,
+      <code>cluster.ini</code>, one actor per location, and a control terminal.  Choose an empty folder (or a new one).</p>
+    <div class="caf-path"><button id="caf-up" type="button" title="The parent folder">↑</button><button id="caf-home" type="button" title="Home">~</button>
+      <input id="caf-dir" size="48" spellcheck="false"></div>
+    <select id="caf-list" size="10"></select>
+    <label>New folder <input id="caf-new" size="24" placeholder="(optional) created inside"></label>
+    <div id="caf-result"></div>
+    <menu><button value="cancel">Close</button><button id="caf-ok" type="button" class="primary">Generate</button></menu>
   </form>
 </dialog>
 <script src="/vendor/monaco-editor/min/vs/loader.js"></script>

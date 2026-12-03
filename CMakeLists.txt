@@ -120,7 +120,7 @@ if(NOT MSVC)
   target_compile_options(services_lib PRIVATE -Wall -Wextra -Wpedantic)
 endif()
 # The orchestration language (grammar/Orchestration.g4): parser, driver, CLI.
-add_library(spec_lib src/spec/parser.cpp src/spec/driver.cpp src/spec/declare.cpp src/spec/tbox.cpp src/spec/polyhedra.cpp src/spec/generate.cpp src/spec/place.cpp src/spec/ide.cpp src/spec/christine.cpp)
+add_library(spec_lib src/spec/parser.cpp src/spec/driver.cpp src/spec/declare.cpp src/spec/tbox.cpp src/spec/polyhedra.cpp src/spec/generate.cpp src/spec/place.cpp src/spec/ide.cpp src/spec/christine.cpp src/spec/caf.cpp)
 # Gather all .cpp and .c files in the 'src' directory
 file(GLOB CADICAL_SOURCES CONFIGURE_DEPENDS
     "${CMAKE_CURRENT_SOURCE_DIR}/submodules/cadical/src/*.cpp"
@@ -129,6 +129,7 @@ file(GLOB CADICAL_SOURCES CONFIGURE_DEPENDS
 include_directories(submodules/cadical/src)
 add_library(cadical ${CADICAL_SOURCES})
 target_include_directories(spec_lib PRIVATE)
+target_compile_definitions(spec_lib PRIVATE FORMALLOGIC_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
 target_link_libraries(spec_lib PUBLIC services_lib hmllib christine_lib PRIVATE cadical)
 if(NOT MSVC)
   target_compile_options(spec_lib PRIVATE -Wall -Wextra -Wpedantic)
@@ -231,6 +232,11 @@ if(MDF_BUILD_TESTS)
   add_executable(christine_spec_tests tests/test_christine_spec.cpp)
   target_link_libraries(christine_spec_tests PRIVATE spec_lib)
   add_test(NAME christine_spec_tests COMMAND christine_spec_tests ${CMAKE_CURRENT_SOURCE_DIR}/examples/specs)
+  # "Generate CAF (C++)": each example's project built and run, its clients answering as simulated
+  # (slow: a C++ build per example; CAF_ROOT=prefix in the environment also builds the actors)
+  add_test(NAME caf_projects COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_caf.sh $<TARGET_FILE:orchestrate>
+           ${CMAKE_CURRENT_SOURCE_DIR}/examples/specs ${CMAKE_CURRENT_BINARY_DIR}/caf_projects)
+  set_tests_properties(caf_projects PROPERTIES TIMEOUT 7200 LABELS slow)
   add_executable(spec_tests tests/test_spec.cpp)
   target_link_libraries(spec_tests PRIVATE spec_lib)
   target_compile_definitions(spec_tests PRIVATE SPEC_DIR="${CMAKE_CURRENT_SOURCE_DIR}/examples/specs")
