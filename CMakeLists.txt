@@ -85,7 +85,7 @@ target_compile_features(fra_lib PUBLIC cxx_std_20)
 # --------------------------------------------------------------------------
 # Finite-control mobile ambients + Multi-CCS, registers, components
 # --------------------------------------------------------------------------
-add_library(ambient_lib src/ambient/process.cpp src/ambient/calculus.cpp src/ambient/data.cpp src/ambient/architecture.cpp src/ambient/cost.cpp)
+add_library(ambient_lib src/ambient/process.cpp src/ambient/calculus.cpp src/ambient/data.cpp src/ambient/architecture.cpp src/ambient/deadcode.cpp src/ambient/cost.cpp)
 target_link_libraries(ambient_lib PUBLIC matita_dataflow hmllib operational_semantics_lib fra_lib)
 if(NOT MSVC)
   target_compile_options(fra_lib PRIVATE -Wall -Wextra -Wpedantic)
@@ -120,7 +120,8 @@ if(NOT MSVC)
   target_compile_options(services_lib PRIVATE -Wall -Wextra -Wpedantic)
 endif()
 # The orchestration language (grammar/Orchestration.g4): parser, driver, CLI.
-add_library(spec_lib src/spec/parser.cpp src/spec/driver.cpp src/spec/declare.cpp src/spec/tbox.cpp src/spec/polyhedra.cpp src/spec/generate.cpp src/spec/place.cpp src/spec/ide.cpp src/spec/christine.cpp src/spec/caf.cpp src/spec/parametric.cpp src/spec/latex.cpp)
+add_library(spec_lib src/spec/parser.cpp src/spec/driver.cpp src/spec/declare.cpp src/spec/tbox.cpp src/spec/polyhedra.cpp src/spec/generate.cpp src/spec/place.cpp src/spec/ide.cpp src/spec/christine.cpp src/spec/caf.cpp src/spec/parametric.cpp src/spec/latex.cpp src/spec/symbolic.cpp
+    src/spec/bisim.cpp)
 # Gather all .cpp and .c files in the 'src' directory
 file(GLOB CADICAL_SOURCES CONFIGURE_DEPENDS
     "${CMAKE_CURRENT_SOURCE_DIR}/submodules/cadical/src/*.cpp"

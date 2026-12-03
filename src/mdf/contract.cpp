@@ -266,6 +266,12 @@ AbsVal abstract_eval(const Expr& e, const AbsStore& s, const MathConfig& cfg, st
     return v;
 }
 
+AbsStore assume(const BExpr& b, bool truth, const AbsStore& s, const MathConfig& cfg) {
+    Contract none;
+    Analyzer a{none, cfg};
+    return a.filter(b, truth, s);
+}
+
 VerificationReport verify(const Program& p, const Contract& c, const MathConfig& cfg) {
     Analyzer a{c, cfg};
     collect_variables(p.labelled(), a.variables);

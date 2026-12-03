@@ -402,6 +402,12 @@ Rational decimal(const std::string& digits);
 
 struct RunOptions {
     std::size_t max_states = 3000000;  ///< of the LTS of all the intents together
+    /// of the parametric runs (every value of the clients' parameters): past it, verified for the data
+    /// written only (0: no parametric runs)
+    std::size_t parametric_max_states = 200000;
+    double parametric_seconds = 20;  ///< and at most this long (0: no limit)
+    /// remove the code no client reaches from the deployed specification (amb::arch::dead_code)
+    bool eliminate_dead = true;
     std::string numberbatch_override;  ///< a Numberbatch file to use instead of the one in the spec
     bool export_lts = false;           ///< keep the LTS of the intents in the report (Report::lts)
     /// the partial-order reduction (amb::Options::private_registers): off, every interleaving
@@ -593,6 +599,9 @@ struct Report {
     /// the specification deployed: after the Christine calls are compiled, the code generated,
     /// the activities placed (what a code generator realises: spec/caf.hpp)
     std::shared_ptr<const Specification> deployed;
+    /// what the dead code elimination removed from it (relative to the clients' API: functions,
+    /// services, branches, loops, variables), one line each
+    std::vector<std::string> dead_code;
     /// the certified cost of each function ("S.f"), in its registers' names (S.f.p, L.x)
     std::map<std::string, amb::cost::Cost> function_costs;
     TBoxReport tbox;
@@ -608,6 +617,12 @@ struct Report {
     /// One makes the orchestration refused: nothing is deployed or generated.
     std::vector<std::string> races;
     std::shared_ptr<const LatexView> latex;  ///< the compiled system in LaTeX (with export_lts)
+    /// Parametric verification: the clients' arguments as parameters, every value in their contracts
+    /// at once (spec/symbolic.hpp).  An error there refuses the orchestration before any data.
+    bool parametric_verified = false, parametric_complete = false;
+    std::size_t parametric_states = 0, parametric_transitions = 0;
+    std::size_t parametric_quotient = 0;  ///< its classes modulo branching bisimilarity (0: not reduced)
+    std::vector<std::string> parametric_errors, parametric_notes;
     /// The runs as the IDE draws them: `lts` (verified, reduced) with its chains of plain steps merged
     std::shared_ptr<const LtsExport> compact;
     std::size_t compact_states = 0, compact_transitions = 0;

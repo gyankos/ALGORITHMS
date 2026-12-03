@@ -21,6 +21,7 @@
 //    and the pathways holding.  The fee is the tariff times the certified
 //    bound of the intent's own computation on its data; the bound is checked
 //    against the steps measured in the run of that intent alone.
+#include <chrono>
 #include <algorithm>
 #include <cmath>
 #include <deque>
@@ -40,6 +41,9 @@
 #include "onto/similarity.hpp"
 #include "spec/spec.hpp"
 #include "spec/latex.hpp"
+#include "ambient/deadcode.hpp"
+#include "spec/bisim.hpp"
+#include "spec/symbolic.hpp"
 #include "spec/christine.hpp"
 #include "spec/declare.hpp"
 #include "spec/tbox.hpp"
@@ -1141,6 +1145,17 @@ amb::Options reduction_of(const Specification& spec, const amb::RegisterTable& r
         if (formulas.find(r.name) != std::string::npos || formulas.find(last) != std::string::npos) continue;
         o.private_registers[x] = true;
     }
+    // the location variables: each access is made holding its lock (the compiler's), so a held lock
+    // makes its variable private to the holder -- unless a formula reads it
+    for (std::size_t x = 0; x < regs.size(); ++x) {
+        const amb::Register& r = regs[x];
+        if (!r.private_to.empty() || r.travels || o.private_registers[x]) continue;
+        bool location = false;
+        for (const auto& l : spec.locations) location = location || r.owner == l.name;
+        const std::string last = r.name.substr(r.name.rfind('.') == std::string::npos ? 0 : r.name.rfind('.') + 1);
+        if (!location || formulas.find(r.name) != std::string::npos || formulas.find(last) != std::string::npos) continue;
+        o.lock_of["unlock:" + r.name] = x;
+    }
     return o;
 }
 
@@ -1194,6 +1209,10 @@ std::string Report::to_string() const {
             o << "\n      certified: at most " << f.cost << " blocks   " << f.big_o << "\n";
             for (const auto& n : f.notes) o << "      note: " << n << "\n";
         }
+    }
+    if (!dead_code.empty()) {
+        o << "\n== dead code, relative to the clients' API (removed from the deployed specification)\n";
+        for (const auto& d : dead_code) o << "  " << d << "\n";
     }
     if (placement) o << "\n== placement of the activities (the hub ontology of the rules, aligned with the services)\n"
                       << placement->to_string(placement->spec);
@@ -1261,6 +1280,11 @@ std::string Report::to_string() const {
         o << "\n";
     }
     for (const auto& r : races) o << "  RACE -- " << r << "\n";
+    if (parametric_states)
+        o << "  for every value of the clients' parameters (parametric runs): " << parametric_states << " states, " << parametric_transitions
+          << " transitions" << (parametric_quotient ? ", " + std::to_string(parametric_quotient) + " modulo branching bisimilarity" : std::string())
+          << ": " << (parametric_verified ? "verified" : parametric_complete ? "FAILS" : "not complete") << "\n";
+    for (const auto& n : parametric_notes) o << "    note: " << n << "\n";
     if (!parametric.empty()) {
         std::size_t n = 0, e = 0;
         for (const auto& l : parametric) {
@@ -1632,6 +1656,125 @@ std::shared_ptr<const LtsExport> export_lts(const G& g, const Graph& gr, const a
     return export_lts_impl(g, gr, regs, spec);
 }
 
+/// Dead code elimination, relative to the clients' API (amb::arch::dead_code): the functions no
+/// client reaches, the services left with none (and called by nobody), the branches no instance takes
+/// (a test the abstract interpretation decides: the other branch replaces it), the loops never
+/// entered, the location variables no reached code uses (unless a formula reads them) -- removed
+/// from the deployed specification, and so from all that is generated from it
+Specification eliminate_dead(Specification s, const amb::arch::DeadCode& dc, const amb::RegisterTable& regs,
+                             std::vector<std::string>& notes) {
+    std::string formulas;
+    for (const auto& p : s.properties) formulas += " " + p.to_string();
+    for (const auto& w : s.pathways) formulas += " " + w.to_string();
+    std::function<std::vector<Statement>(const std::vector<Statement>&, const std::string&)> prune =
+        [&](const std::vector<Statement>& ss, const std::string& fn) {
+            std::vector<Statement> out;
+            for (const Statement& st : ss) {
+                const auto at = std::make_pair(fn, st.line);
+                if (st.kind == Statement::Kind::ite && st.line > 0) {
+                    const bool no_then = dc.dead_then.contains(at), no_else = dc.dead_else.contains(at);
+                    if (no_then != no_else) {
+                        notes.push_back(fn + ", line " + std::to_string(st.line) + ": the test is " + (no_then ? "false" : "true") +
+                                        " for every instance -- its " + (no_then ? "then" : "else") + "-branch removed");
+                        for (auto& k : prune(no_then ? st.otherwise : st.body, fn)) out.push_back(std::move(k));
+                        continue;
+                    }
+                }
+                if (st.kind == Statement::Kind::loop && st.line > 0 && dc.dead_loop.contains(at)) {
+                    notes.push_back(fn + ", line " + std::to_string(st.line) + ": the loop never runs -- removed");
+                    continue;
+                }
+                Statement k = st;
+                k.body = prune(st.body, fn);
+                k.otherwise = prune(st.otherwise, fn);
+                out.push_back(std::move(k));
+            }
+            return out;
+        };
+    std::vector<Service> kept;
+    for (auto& sv : s.services) {
+        std::vector<FunctionDecl> fs;
+        for (auto& f : sv.functions) {
+            const std::string fn = sv.name + "." + f.name;
+            if (dc.dead(fn)) {
+                notes.push_back(fn + ": no client reaches it -- removed");
+                continue;
+            }
+            f.body = prune(f.body, fn);
+            fs.push_back(std::move(f));
+        }
+        if (fs.empty() && !sv.functions.empty()) {
+            notes.push_back("service " + sv.name + ": none of its functions is reached -- removed");
+            continue;
+        }
+        sv.functions = std::move(fs);
+        kept.push_back(std::move(sv));
+    }
+    s.services = std::move(kept);
+    for (auto& l : s.locations) {
+        std::vector<Variable> vs;
+        for (auto& v : l.variables) {
+            const std::string name = l.name + "." + v.name;
+            const auto x = regs.find(name);
+            if (x && !dc.used.contains(*x) && formulas.find(v.name) == std::string::npos) {
+                notes.push_back("variable " + name + ": no reached code uses it -- removed");
+                continue;
+            }
+            vs.push_back(std::move(v));
+        }
+        l.variables = std::move(vs);
+    }
+    return s;
+}
+
+/// The probes, by the alignment that resolved them: x := probe "p"(a = e, …) becomes x := call T.g(…),
+/// its arguments in T.g's order (each parameter given the probe argument the mapping assigns it)
+Specification resolve_probes(Specification s, const std::vector<ProbeDiscovery>& found) {
+    // (the callees' parameters first: the services are rewritten below)
+    std::map<std::string, std::vector<std::string>> params;
+    for (const auto& x : s.services)
+        for (const auto& f : x.functions) {
+            auto& ps = params[x.name + "." + f.name];
+            for (const auto& p : f.params) ps.push_back(p.name);
+        }
+    std::function<void(std::vector<Statement>&, const std::string&)> walk = [&](std::vector<Statement>& ss, const std::string& where) {
+        for (auto& st : ss) {
+            walk(st.body, where);
+            walk(st.otherwise, where);
+            if (st.kind != Statement::Kind::invoke || !st.invocation || !st.invocation->probe) continue;
+            Invocation& v = *st.invocation;
+            const ProbeDiscovery* d = nullptr;
+            for (const auto& x : found)
+                if (x.where == where && x.probe == v.function && !x.chosen.empty()) d = &x;
+            if (!d) continue;  // (not resolved: the deployment failed, and says why)
+            const auto dot = d->chosen.find('.');
+            const auto& ps = params[d->chosen];
+            std::vector<Expr> args(ps.size());
+            bool complete = true;
+            for (std::size_t i = 0; i < ps.size(); ++i) {
+                bool given = false;
+                for (const auto& [arg, param] : d->mapping)
+                    if (param == ps[i])
+                        for (const auto& [n, e] : v.named)
+                            if (n == arg) {
+                                args[i] = e;
+                                given = true;
+                            }
+                complete = complete && given;
+            }
+            if (!complete) continue;
+            v.probe = false;
+            v.service = d->chosen.substr(0, dot);
+            v.function = d->chosen.substr(dot + 1);
+            v.args = std::move(args);
+            v.named.clear();
+        }
+    };
+    for (auto& x : s.services)
+        for (auto& f : x.functions) walk(f.body, x.name + "." + f.name);
+    return s;
+}
+
 Report run_checked(const Specification& spec, const RunOptions& opt) {
     Report rep;
     rep.architecture = spec.name;
@@ -1731,7 +1874,28 @@ Report run_checked(const Specification& spec, const RunOptions& opt) {
         rep.discoveries.push_back(d.to_string());
         rep.probe_discoveries.push_back(ProbeDiscovery{d.where, d.probe, d.chosen, d.exact, d.cost, d.mapping, d.candidates});
     }
+    // after the semantic resolution, a probe is the call it was resolved to: the deployed
+    // specification (and everything generated from it) has classical calls only
+    rep.deployed = std::make_shared<const Specification>(resolve_probes(spec, rep.probe_discoveries));
     if (!rep.composed) return rep;
+    // dead code, relative to the clients' API: eliminated from the deployed specification, which is
+    // then what is compiled, run, verified and generated
+    if (opt.eliminate_dead && !spec.intents.empty()) {
+        try {
+            const A::DeadCode dc = A::dead_code(arch);
+            Specification live = eliminate_dead(*rep.deployed, dc, arch.registers(), rep.dead_code);
+            if (!rep.dead_code.empty()) {
+                S::ServiceArchitecture s2(*emb);
+                if (live.threshold) s2.max_cost(*live.threshold);
+                Builder b2{live, &s2, {}, {}};
+                b2.build(all);
+                arch = s2.lower();
+                rep.deployed = std::make_shared<const Specification>(std::move(live));
+            }
+        } catch (const std::exception& e) {
+            rep.dead_code.push_back(std::string("(not eliminated: ") + e.what() + ")");
+        }
+    }
     for (const auto& ca : s.call_alignments()) {
         std::string calls;
         for (const auto& c : ca.calls) calls += (calls.empty() ? "" : ", ") + c;
@@ -1913,8 +2077,8 @@ Report run_checked(const Specification& spec, const RunOptions& opt) {
         add_polyadic(gr, rep.concurrency);
     }
     // the data conditions {c} of the properties: on the whole orchestration's registers
-    gr.atom = [&](const Cond& cond) {
-        auto used = std::make_shared<std::set<nat>>();
+    // a data condition {c} of the logic, on the registers (the registers it reads, in `used`)
+    auto bexpr_of = [&](const Cond& cond, std::shared_ptr<std::set<nat>> used) -> mdf::BExpr {
         Builder b{spec, nullptr, {}, [&, used](const Target& t) -> std::optional<nat> {
                       std::optional<nat> x;
                       std::string joined;
@@ -1948,7 +2112,11 @@ Report run_checked(const Specification& spec, const RunOptions& opt) {
                       if (x) used->insert(*x);
                       return x;
                   }};
-        const mdf::BExpr be = b.cond(Scope{nullptr, {}}, cond);
+        return b.cond(Scope{nullptr, {}}, cond);
+    };
+    gr.atom = [&](const Cond& cond) {
+        auto used = std::make_shared<std::set<nat>>();
+        const mdf::BExpr be = bexpr_of(cond, used);
         const auto* stores = &gr.stores;
         return Condition{to_string(cond), [be, used, stores](size_t q) {
                              const mdf::Store& st = *(*stores)[q];
@@ -2007,6 +2175,304 @@ Report run_checked(const Specification& spec, const RunOptions& opt) {
         rep.properties.push_back(r);
     }
 
+    // ---------------------------------------------------------------- for every value of the parameters
+    // The clients are parametric use cases: the orchestration is verified for every value of their
+    // arguments in their contracts at once (spec/symbolic.hpp), not only for the data written.
+    if (opt.parametric_max_states > 0) {
+        std::vector<Cond> conds;
+        std::function<void(const Hml&)> collect = [&](const Hml& h) {
+            if (h.kind == Hml::Kind::data) conds.push_back(h.data);
+            for (const auto& d : h.args)  // a Declare clause's conditions on its activities
+                if (d.where) conds.push_back(*d.where);
+            for (const auto& k : h.kids) collect(k);
+        };
+        for (const auto& p : spec.properties)
+            if (!p.deadlockfree) collect(p.formula);
+        for (const auto& w : spec.pathways) collect(w.formula());
+        std::vector<mdf::BExpr> atoms;
+        for (const auto& cd : conds) {
+            try {
+                atoms.push_back(bexpr_of(cd, std::make_shared<std::set<nat>>()));
+            } catch (const std::exception&) {
+            }
+        }
+        // the instances: the clients' arguments within their contracts (data outside is refused by the
+        // form, not a run); the real ones are not tightened to integers
+        std::vector<poly::Constraint> assume;
+        std::set<nat> reals;
+        for (const auto& in : spec.intents)
+            for (const auto& sv : spec.services)
+                for (const auto& f : sv.functions) {
+                    if (sv.name != in.service || f.name != in.function) continue;
+                    for (std::size_t k = 0; k < f.params.size(); ++k) {
+                        const std::string reg = "client_" + in.name + ".arg" + std::to_string(k + 1);
+                        const auto x = c.regs.find(reg);
+                        if (x && f.params[k].type != onto::NativeType::INTEGER) reals.insert(*x);
+                        for (const auto& ci : f.contract) {
+                            if (ci.kind != ContractItem::Kind::requires_ || ci.name != f.params[k].name) continue;
+                            const std::string v = "$" + reg;
+                            if (ci.range.lo().finite())
+                                assume.push_back(poly::Constraint{poly::Linear{{{v, poly::Q(-1)}}, ci.range.lo().value}, ci.range.lo().open});
+                            if (ci.range.hi().finite())
+                                assume.push_back(poly::Constraint{poly::Linear{{{v, poly::Q(1)}}, poly::Q(0) - ci.range.hi().value}, ci.range.hi().open});
+                        }
+                    }
+                }
+        const auto t0 = std::chrono::steady_clock::now();
+        const sym::Lts sl = sym::explore(c.system, c.defs, c.regs, red, atoms, opt.parametric_max_states, reals, assume, opt.parametric_seconds);
+        if (std::getenv("ORCH_TIMING"))
+            std::cerr << "parametric exploration: " << std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count() << " s, "
+                      << sl.states.size() << " states\n";
+        rep.parametric_states = sl.states.size();
+        rep.parametric_transitions = sl.edges.size();
+        rep.parametric_complete = sl.complete;
+        for (const auto& a : sl.approximations) rep.parametric_notes.push_back("over-approximated (not linear): " + a);
+        Graph sg;
+        sg.initial = sl.initial;
+        sg.succ.resize(sl.states.size());
+        sg.aborted.resize(sl.states.size());
+        sg.equations = gr.equations;
+        sg.polyadic = gr.polyadic;
+        std::unordered_set<Rel> rels;
+        for (const auto& e : sl.edges) {
+            sg.succ[e.src].emplace_back(e.label, e.dst);
+            rels.insert(Rel(e.src, e.label, e.dst));
+        }
+        for (auto& v : sg.succ) std::sort(v.begin(), v.end());
+        for (std::size_t q = 0; q < sl.states.size(); ++q) sg.aborted[q] = sl.states[q].aborted;
+        sg.lts = std::make_shared<LTS>(rels);
+        for (std::size_t q = 0; q < sl.states.size(); ++q) sg.lts->Q.insert(q);
+        sg.atom = [&](const Cond& cond) {
+            const mdf::BExpr be = bexpr_of(cond, std::make_shared<std::set<nat>>());
+            const auto* L = &sl;
+            return Condition{to_string(cond), [be, L](size_t q) { return sym::holds(L->states[q], be).value_or(false); }};
+        };
+        // a run to a state (its steps, breadth first: the shortest), through the states allowed; its
+        // instance: the conjunction of its steps' conditions (the ones the fold forgot included)
+        std::vector<std::vector<std::size_t>> out_e(sl.states.size());
+        for (std::size_t i = 0; i < sl.edges.size(); ++i) out_e[sl.edges[i].src].push_back(i);
+        auto run_to = [&](const std::function<bool(std::size_t)>& stop,
+                          const std::function<bool(std::size_t)>& through) -> std::optional<std::vector<std::size_t>> {
+            std::vector<long> by(sl.states.size(), -2);
+            std::deque<std::size_t> todo{sl.initial};
+            by[sl.initial] = -1;
+            while (!todo.empty()) {
+                const std::size_t q = todo.front();
+                todo.pop_front();
+                if (stop(q)) {
+                    std::vector<std::size_t> steps;
+                    for (long k = static_cast<long>(q); by[k] >= 0; k = static_cast<long>(sl.edges[by[k]].src)) steps.push_back(by[k]);
+                    std::reverse(steps.begin(), steps.end());
+                    return steps;
+                }
+                if (!through(q)) continue;
+                for (std::size_t i : out_e[q])
+                    if (by[sl.edges[i].dst] == -2) {
+                        by[sl.edges[i].dst] = static_cast<long>(i);
+                        todo.push_back(sl.edges[i].dst);
+                    }
+            }
+            return std::nullopt;
+        };
+        auto fail = [&](const std::string& what, std::size_t q) {
+            const auto r = run_to([q](std::size_t k) { return k == q; }, [](std::size_t) { return true; });
+            const std::string w = r ? sym::witness(sl, *r) : sym::witness(sl.states[q]);
+            rep.parametric_errors.push_back(what + (w.empty() ? "" : " -- for instance with " + w));
+        };
+        // aborts: an error of the orchestration for the instances reaching them
+        for (std::size_t q = 0; q < sl.states.size() && rep.parametric_errors.size() < 3; ++q)
+            if (sl.states[q].aborted) {
+                const auto t = trace_to(sg, sg.initial, [&](std::size_t k) { return k == q; }, [](std::size_t) { return true; });
+                fail("a run aborts" + (t ? ", after " + show_trace(*t) : std::string()), q);
+                break;
+            }
+        // deadlocks (on an incomplete exploration, a state whose successors were cut off is no
+        // deadlock, nor the end of a run: only the aborts reached are certain errors there)
+        for (std::size_t q = 0; sl.complete && q < sl.states.size(); ++q) {
+            if (!sg.succ[q].empty() || sg.aborted[q]) continue;
+            const std::string key = amb::show(*sl.states[q].term);
+            bool stuck = false;
+            for (const auto& n : c.clients) stuck = stuck || key.find("@" + n + ".done") != std::string::npos;
+            if (stuck) {
+                fail("a deadlock", q);
+                break;
+            }
+        }
+        // the properties and pathways, on the same parametric runs -- modulo divergence-preserving
+        // branching bisimilarity: a step is τ unless a formula names it (or it aborts), a state's
+        // label is the valuation of the formulas' atoms (and whether it aborted); the formulas
+        // (always, eventually, possibly, boxes and diamonds on the steps they name) do not tell
+        // branching bisimilar states apart.  A Declare clause or an equations block: on the runs.
+        bool stutter_free = spec.equations.empty();
+        std::vector<ActionSpec> named;
+        std::function<void(const Hml&)> names_of = [&](const Hml& h) {
+            if (h.kind == Hml::Kind::declare || h.kind == Hml::Kind::var) stutter_free = false;
+            for (const auto& a : h.actions) named.push_back(a);
+            for (const auto& k : h.kids) names_of(k);
+        };
+        for (const auto& p : spec.properties)
+            if (!p.deadlockfree) names_of(p.formula);
+        for (const auto& w : spec.pathways) names_of(w.formula());
+        Graph qg;
+        std::vector<std::vector<std::size_t>> members;  // of each class
+        std::vector<std::size_t> qcls;                  // the class of each state
+        const Graph* G = &sg;
+        if (stutter_free && sl.complete && !std::getenv("ORCH_NO_QUOTIENT")) {
+            std::vector<std::string> labels;
+            std::unordered_map<std::string, std::size_t> lid;
+            std::vector<bisim::Edge> es;
+            for (const auto& e : sl.edges) {
+                auto [it, fresh] = lid.emplace(e.label, labels.size());
+                if (fresh) labels.push_back(e.label);
+                bool vis = e.label.find("@abort") != std::string::npos;
+                for (const auto& a : named) vis = vis || a.matches(e.label);
+                es.push_back(bisim::Edge{e.src, e.dst, it->second, !vis});
+            }
+            std::vector<std::uint64_t> lab(sl.states.size());
+            std::map<std::vector<int>, std::uint64_t> vals;
+            for (std::size_t q = 0; q < sl.states.size(); ++q) {
+                std::vector<int> v{sl.states[q].aborted ? 1 : 0};
+                for (const auto& b : atoms) {
+                    const auto h = sym::holds(sl.states[q], b);
+                    v.push_back(h ? (*h ? 1 : 0) : 2);
+                }
+                lab[q] = vals.emplace(v, vals.size()).first->second;
+            }
+            const bisim::Quotient Q = bisim::branching(sl.states.size(), es, lab, sl.initial);
+            qcls = Q.cls;
+            members.assign(Q.classes, {});
+            for (std::size_t q = 0; q < sl.states.size(); ++q) members[Q.cls[q]].push_back(q);
+            qg.initial = Q.initial;
+            qg.succ.resize(Q.classes);
+            qg.aborted.resize(Q.classes);
+            qg.equations = gr.equations;
+            qg.polyadic = gr.polyadic;
+            std::unordered_set<Rel> qrels;
+            for (const auto& e : Q.edges) {
+                const std::string l = e.tau ? std::string("τ") : labels[e.label];
+                qg.succ[e.src].emplace_back(l, e.dst);
+                qrels.insert(Rel(e.src, l, e.dst));
+            }
+            for (std::size_t k = 0; k < Q.classes; ++k) {
+                if (Q.divergent[k]) {  // an infinite run of inert steps: a τ-loop
+                    qg.succ[k].emplace_back("τ", k);
+                    qrels.insert(Rel(k, "τ", k));
+                }
+                qg.aborted[k] = sl.states[members[k][0]].aborted;
+            }
+            for (auto& v : qg.succ) {
+                std::sort(v.begin(), v.end());
+                v.erase(std::unique(v.begin(), v.end()), v.end());
+            }
+            qg.lts = std::make_shared<LTS>(qrels);
+            for (std::size_t k = 0; k < Q.classes; ++k) qg.lts->Q.insert(k);
+            qg.atom = [&](const Cond& cond) {
+                const mdf::BExpr be = bexpr_of(cond, std::make_shared<std::set<nat>>());
+                const auto* L = &sl;
+                const auto* M = &members;
+                return Condition{to_string(cond), [be, L, M](size_t k) { return sym::holds(L->states[(*M)[k][0]], be).value_or(false); }};
+            };
+            G = &qg;
+            rep.parametric_quotient = Q.classes;
+            if (std::getenv("ORCH_TIMING"))
+                std::cerr << "branching quotient: " << sl.states.size() << " -> " << Q.classes << " states, " << Q.edges.size()
+                          << " steps, " << std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count() << " s\n";
+        }
+        // an instance where a formula fails: the failing state with the most specific path condition
+        std::string last_run;
+        auto instance = [&](const Hml& f) -> std::string {
+            // where it fails: an `always`, at a state where its condition is false; otherwise at the end
+            // of a run that never satisfied it -- a run of the states where the formula is false
+            const Graph& g = *G;
+            const std::vector<bool> v = sat(g, f);
+            const std::vector<bool> inner = f.kind == Hml::Kind::always && !f.kids.empty() ? sat(g, f.kids[0]) : std::vector<bool>{};
+            auto cl = [&](std::size_t q) { return G == &qg ? qcls[q] : q; };
+            last_run.clear();
+            if (v.empty() || v[cl(sl.initial)]) return "";
+            const auto r = run_to(
+                [&](std::size_t q) { return !v[cl(q)] && (inner.empty() ? out_e[q].empty() : !inner[cl(q)]); },
+                [&](std::size_t q) { return !v[cl(q)]; });
+            if (!r) return "";
+            const std::string w = sym::witness(sl, *r);
+            last_run.clear();
+            const std::size_t from = r->size() > 12 ? r->size() - 12 : 0;
+            if (from) last_run = "… (" + std::to_string(from) + " steps) ";
+            for (std::size_t k = from; k < r->size(); ++k) last_run += (k > from ? " · " : "") + sl.edges[(*r)[k]].label;
+            return w.empty() ? "" : " -- for instance with " + w;
+        };
+        // the detail of a failure: its explanation, with the run on the parametric runs (not the classes')
+        auto detail = [&](const std::string& d) {
+            if (last_run.empty()) return d;
+            const auto k = d.find(": ");
+            return (k == std::string::npos ? d : d.substr(0, k)) + ": " + last_run;
+        };
+        // a formula on the polyadic steps (together): those are found on the runs of the data written
+        // (their concurrency analysis), not on the parametric runs -- checked there only
+        std::function<bool(const Hml&)> polyadic_formula = [&](const Hml& h) {
+            for (const auto& a : h.actions)
+                if (a.kind == ActionSpec::Kind::together) return true;
+            for (const auto& d : h.args)
+                if (d.action.kind == ActionSpec::Kind::together) return true;
+            for (const auto& k : h.kids)
+                if (polyadic_formula(k)) return true;
+            return false;
+        };
+        for (const auto& p : spec.properties) {
+            if (p.deadlockfree) continue;
+            if (polyadic_formula(p.formula)) {
+                rep.parametric_notes.push_back("property " + p.name + ": on polyadic steps -- checked on the runs of the data written");
+                continue;
+            }
+            if (!sl.complete) {
+                // an invariant on the data: a reachable state breaking it is a counterexample whatever
+                // the states not explored
+                if (p.formula.kind != Hml::Kind::always || p.formula.kids.size() != 1 || p.formula.kids[0].kind != Hml::Kind::data) continue;
+                std::optional<mdf::BExpr> be;
+                try {
+                    be = bexpr_of(p.formula.kids[0].data, std::make_shared<std::set<nat>>());
+                } catch (const std::exception&) {
+                    continue;
+                }
+                const auto r = run_to([&](std::size_t q) { return sym::holds(sl.states[q], *be) == std::optional<bool>(false); },
+                                      [](std::size_t) { return true; });
+                if (r) {
+                    const std::string w = sym::witness(sl, *r);
+                    rep.parametric_errors.push_back("property " + p.name + " fails for some data in the contracts" +
+                                                    (w.empty() ? "" : " -- for instance with " + w) + ": a reachable state breaks it");
+                }
+                continue;
+            }
+            const PropertyResult r = checked(*G, p.name, p.formula);
+            if (!r.holds) {
+                std::string i;
+                try {
+                    i = instance(p.formula);
+                } catch (const std::exception&) {  // (its explanation is the check's)
+                }
+                rep.parametric_errors.push_back("property " + p.name + " fails for some data in the contracts" + i + ": " + detail(r.detail));
+            }
+        }
+        for (const auto& w : spec.pathways) {
+            if (!sl.complete) continue;
+            const PropertyResult r = checked(*G, w.to_string(), w.formula());
+            if (!r.holds) {
+                std::string i;
+                try {
+                    i = instance(w.formula());
+                } catch (const std::exception&) {
+                }
+                rep.parametric_errors.push_back("pathway " + w.to_string() + " fails for some data in the contracts" + i + ": " + detail(r.detail));
+            }
+        }
+        if (std::getenv("ORCH_TIMING"))
+            std::cerr << "parametric checks done: " << std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count() << " s\n";
+        rep.parametric_verified = sl.complete && rep.parametric_errors.empty();
+        for (const auto& e : rep.parametric_errors) rep.errors.push_back("for every value of the parameters: " + e);
+        if (!sl.complete)
+            rep.parametric_notes.push_back("the parametric runs exceed " + std::to_string(opt.parametric_max_states) + " states or " +
+                                           fmt(opt.parametric_seconds) + " s: verified for the data given only (and every invariant on the states reached)");
+    }
+
     bool pathways_hold = true;
     for (const auto& w : rep.pathways) pathways_hold = pathways_hold && w.holds;
     if (rep.tbox.present) {
@@ -2022,7 +2488,7 @@ Report run_checked(const Specification& spec, const RunOptions& opt) {
         rep.errors.push_back("some runs of the intents abort (" + std::to_string(rep.aborted) +
                              " final configurations): an intent's data is outside a contract");
     rep.certified = tbox_ok && rep.aborted == 0 && rep.composed && rep.verified && rep.deadlock_free && rep.properties_hold && pathways_hold && g.complete &&
-                    rep.races.empty();
+                    rep.races.empty() && rep.parametric_errors.empty();
     if (opt.export_lts) rep.lts = export_lts(g, gr, c.regs, spec);
     // the functions and the clients as parametric automata (registers, transactions): from the code
     rep.parametric = parametric_lts(spec, rep);
@@ -2074,9 +2540,11 @@ Report run_checked(const Specification& spec, const RunOptions& opt) {
                 for (auto at = text->find(from); at != std::string::npos; at = text->find(from, at + to.size()))
                     text->replace(at, from.size(), to);
         // measured: the run of this intent alone
+        // (the deployed specification: its probes resolved, its dead code eliminated -- what the bound is of)
+        const Specification& dep = rep.deployed ? *rep.deployed : spec;
         S::ServiceArchitecture s1(*emb);
-        if (spec.threshold) s1.max_cost(*spec.threshold);
-        Builder b1{spec, &s1, {}, {}};
+        if (dep.threshold) s1.max_cost(*dep.threshold);
+        Builder b1{dep, &s1, {}, {}};
         b1.build({ic.intent});
         const A::Compiled c1 = s1.lower().compile(copt);
         auto g1 = amb::concrete_lts(c1.system, c1.defs, c1.regs, inputs_of(spec, {ic.intent}), opt.max_states, {}, [&] {

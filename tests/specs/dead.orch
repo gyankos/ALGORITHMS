@@ -1,0 +1,49 @@
+// Dead code, relative to the clients' API: the only client calls Desk.order, which calls
+// Stock.reserve with 1 to 5 items.  Stock.reserve's bulk branch (more than 10 items) is never
+// taken, for any instance; Stock.restock is called by nobody, Audit by no reached code, and the
+// variable `audits` is used only by Audit: all of them are removed from the deployed specification.
+architecture Dead;
+location Shop {
+  var stock : INTEGER = 50 in [0, 100] exact;
+  var audits : INTEGER = 0 in [0, inf) exact;
+}
+service Stock at Shop {
+  function reserve(n : INTEGER) -> INTEGER
+    requires n in [0, 20] exact;
+    ensures result in [0, 100];
+  {
+    if (n > 10) {
+      n := 10;   // bulk orders capped
+    }
+    atomic {
+      stock := max(stock - n, 0);   // (what is left: never below 0)
+    }
+    return stock;
+  }
+  function restock(n : INTEGER) -> INTEGER
+    requires n in [1, 50] exact;
+    ensures result in [0, 100];
+  {
+    atomic {
+      stock := min(stock + n, 100);
+    }
+    return stock;
+  }
+}
+service Audit at Shop {
+  function count() -> INTEGER {
+    audits := audits + 1;
+    return audits;
+  }
+}
+service Desk at Shop {
+  local left : INTEGER;
+  function order(items : INTEGER) -> INTEGER
+    requires items in [1, 5] exact;
+  {
+    left := call Stock.reserve(items);
+    return left;
+  }
+}
+intent alice : Desk.order(3);
+property served : eventually <event "alice.done"> tt;

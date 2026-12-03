@@ -109,6 +109,13 @@ struct Options {
     /// one caller waiting for it) involve one fixed pair of processes: with private effects only,
     /// such a step commutes with everything else and is the only one taken
     std::vector<std::string> confluent_channels{"go#"};
+    /// Exclusive registers: lock_of["unlock:x"] = x, for a register every access to which is made
+    /// holding its lock (the compiler locks a location variable around each statement using it).  In
+    /// a state where a lock process waits on its unlock channel the lock is held, and only its holder
+    /// can access the register until it releases it: the register is private there, to its holder
+    /// (a step on it commutes with every step of the others, which cannot touch it before the unlock).
+    /// Its unobserved registers only (as private_registers); with private_registers non-empty.
+    std::map<std::string, nat> lock_of;
 };
 
 /// The reductions of a term.

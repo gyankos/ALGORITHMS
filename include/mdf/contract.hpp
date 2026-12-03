@@ -133,6 +133,10 @@ VerificationReport verify(const Program& p, const Contract& c, const MathConfig&
 AbsVal abstract_eval(const Expr& e, const AbsStore& s, const MathConfig& cfg = {},
                      std::vector<std::string>* warnings = nullptr);
 
+/// The stores of s in which b evaluates to `truth` (the abstract test: a sound filter, unreachable
+/// when no concrete store of s makes b so).
+AbsStore assume(const BExpr& b, bool truth, const AbsStore& s, const MathConfig& cfg = {});
+
 enum class OnUnproven { refuse, monitor };
 
 struct GuardedRun {

@@ -6,7 +6,7 @@
 // every user's computation, with the fee.
 // GNU GPL v3 or later (see COPYING).
 //
-// usage: orchestrate SPEC [--numberbatch FILE] [--max-states N] [--parse-only] [--expand] [--json] [--deployed] [--caf DIR] [--parametric]
+// usage: orchestrate SPEC [--numberbatch FILE] [--max-states N] [--parametric-states N (0: none)] [--parametric-seconds S] [--keep-dead] [--parse-only] [--expand] [--json] [--deployed] [--caf DIR] [--parametric]
 //   --expand  print the specification with its @inject "file" directives expanded
 //   --json    print what the IDE's dashboard shows (spec/ide.hpp), as JSON
 //   --deployed  print the specification as deployed: for a declarative one, the one generated
@@ -29,6 +29,9 @@ int main(int argc, char** argv) {
         const std::string a = argv[i];
         if (a == "--numberbatch" && i + 1 < argc) opt.numberbatch_override = argv[++i];
         else if (a == "--max-states" && i + 1 < argc) opt.max_states = std::strtoull(argv[++i], nullptr, 10);
+        else if (a == "--parametric-states" && i + 1 < argc) opt.parametric_max_states = std::strtoull(argv[++i], nullptr, 10);
+        else if (a == "--keep-dead") opt.eliminate_dead = false;
+        else if (a == "--parametric-seconds" && i + 1 < argc) opt.parametric_seconds = std::strtod(argv[++i], nullptr);
         else if (a == "--parse-only") parse_only = true;
         else if (a == "--expand") expand_only = true;
         else if (a == "--json") json = true;
@@ -37,12 +40,12 @@ int main(int argc, char** argv) {
         else if (a == "--caf" && i + 1 < argc) caf_dir = argv[++i];
         else if (file.empty() && a[0] != '-') file = a;
         else {
-            std::cerr << "usage: orchestrate SPEC [--numberbatch FILE] [--max-states N] [--parse-only] [--expand] [--json] [--deployed] [--caf DIR] [--parametric]\n";
+            std::cerr << "usage: orchestrate SPEC [--numberbatch FILE] [--max-states N] [--parametric-states N (0: none)] [--parametric-seconds S] [--keep-dead] [--parse-only] [--expand] [--json] [--deployed] [--caf DIR] [--parametric]\n";
             return 2;
         }
     }
     if (file.empty()) {
-        std::cerr << "usage: orchestrate SPEC [--numberbatch FILE] [--max-states N] [--parse-only] [--expand] [--json] [--deployed] [--caf DIR] [--parametric]\n";
+        std::cerr << "usage: orchestrate SPEC [--numberbatch FILE] [--max-states N] [--parametric-states N (0: none)] [--parametric-seconds S] [--keep-dead] [--parse-only] [--expand] [--json] [--deployed] [--caf DIR] [--parametric]\n";
         return 2;
     }
     if (deployed) {

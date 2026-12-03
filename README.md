@@ -1381,6 +1381,75 @@ RACE -- race on Shelf.count: after the schedule
     Shelf: τ {Shelf.count:=2}
 ```
 
+### For every value of the clients' parameters (parametric verification)
+
+The clients are parametric use cases: an orchestration that is incorrect for some data in the
+contracts is refused *before* any data is given, not only when the data written happen to show it
+(`spec/symbolic.hpp`, `Report::parametric_*`):
+
+* a client reads its arguments as parameters (`$client_alice.arg1`), with its contract as their
+  constraints; every register holds a linear expression over the parameters, and a state carries a
+  path condition (a conjunction, decided by Fourier–Motzkin on the rationals, tightened to the
+  integers); a test splits a state only when the path condition does not decide it, `min`, `max`,
+  `abs` by cases, a non-linear function (a Christine function included) by the values the
+  contracts leave it (at most 64), else a fresh symbol (an over-approximation, noted);
+* **the fold** (the registry kept compact): the live variables -- the backward, may instance of the
+  monotone framework (`mdf::fixed`, the Matita dataflow library) on the flow graph of the compiled
+  processes -- decide which registers some process may still read before overwriting them; the
+  others leave the registry, and the constraints on the parameters no register holds any more are
+  projected away (each edge keeps what was forgotten, so a counterexample's instance is the
+  conjunction along its run);
+* every state is split on the formulas' data conditions (Declare's `where` included), so each is
+  decided in every state;
+* **the quotient**: the properties and pathways are checked on the parametric runs modulo
+  divergence-preserving branching bisimilarity (`spec/bisim.hpp`: τ-loops collapsed by Tarjan,
+  then signature refinement bottom-up in the τ-topological order, as in Blom–Orzan and Boulgakov,
+  Gibson-Robinson & Roscoe); a step is τ unless a formula names it, a state's label is the
+  valuation of the atoms -- shop's 10663 parametric states are 119 classes;
+* a failure gives an instance: shop with `requires items in [0, 10]` is refused with
+  `client_alice.arg1 = 0, …` -- the till never reaches the warehouse for 0 items -- although the
+  data written (4 and 2 items) pass;
+* the exploration is bounded (`RunOptions::parametric_max_states`, `parametric_seconds`,
+  `orchestrate --parametric-states N --parametric-seconds S`); past the bound an invariant broken on
+  a state reached is still a counterexample, and the rest is verified for the data written only.
+
+**Atomic blocks are transactions.** An `atomic` block with no call and no loop is one Multi-CCS
+transaction (strong prefixes from its locks through its body): its intermediate states are nobody's.
+The parametric runs found why it matters: `house_scene`'s `Walls.move` moved the wall, then the
+door, and `door_on_wall` saw the state in between for any delta from 6 to 10 (the delta written, 5,
+kept the door exactly on the wall's edge).
+
+### Dead code, relative to the clients' API
+
+The clients are the only entry points, so the code no client's chain of calls can run is removed
+from the deployed specification -- and so from all that is generated from it: the code compiled,
+run and verified, the CAF project, the component diagram, the LaTeX of the processes
+(`amb::arch::dead_code`, `Report::dead_code`, `RunOptions::eliminate_dead`).  It is an abstract
+interpretation on the intervals (the Galois connection of `mdf/interval.hpp`, the abstract stores
+and tests of `mdf/contract.hpp`), forward and interprocedural:
+
+* each function starts from its contract; a client's function from the client's contract;
+* a call passes its abstract arguments, met with the callee's `requires`, to the callee's entry
+  (a worklist to the least fixpoint, widened);
+* a location variable is read as its invariant (other processes may change it), a call's result as
+  the callee's `ensures`;
+* a test whose abstract filter is empty on one side has a dead branch, for every instance; a loop
+  false at its entry never runs; the functions, services and location variables no reached code
+  uses are dead too.
+
+`tests/specs/dead.orch`: `Stock.reserve` caps bulk orders (`n > 10`) -- live for its own contract
+`[0, 20]`, dead for its only client, which orders 1 to 5 items; `Stock.restock`, the service
+`Audit` and the variable `audits` are reached by nobody:
+
+```
+== dead code, relative to the clients' API (removed from the deployed specification)
+  Stock.reserve, line 15: the test is false for every instance -- its then-branch removed
+  Stock.restock: no client reaches it -- removed
+  Audit.count: no client reaches it -- removed
+  service Audit: none of its functions is reached -- removed
+  variable Shop.audits: no reached code uses it -- removed
+```
+
 ## Christine: a theorem prover in the orchestration language
 
 `include/christine`, `src/christine`, `christine/` (the library and the tests),

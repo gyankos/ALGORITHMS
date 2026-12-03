@@ -389,8 +389,23 @@ std::string mover(const Step& s) {
 
 }  // namespace
 
+namespace {
+/// the locks held in a level (and in its ambients): their registers, private to their holders here
+void held_locks(const std::vector<P>& level, Options& opt) {
+    for (const P& e : level) {
+        if (e->kind() == Proc::Kind::amb) {
+            held_locks(body_elements(e), opt);
+        } else if (e->kind() == Proc::Kind::prefix && e->action().kind == Action::Kind::recv) {
+            auto it = opt.lock_of.find(e->action().name);
+            if (it != opt.lock_of.end() && it->second < opt.private_registers.size()) opt.private_registers[it->second] = true;
+        }
+    }
+}
+}  // namespace
+
 std::vector<std::pair<Step, Term>> reductions(const Term& t, const Defs& defs, Options opt) {
     std::vector<std::pair<Step, Term>> out;
+    if (!opt.lock_of.empty() && !opt.private_registers.empty()) held_locks(t.level, opt);
     const std::set<std::string> restricted(t.nus.begin(), t.nus.end());
     auto raw = reduce(t.level, "", defs, !opt.closed, restricted, &opt);
     if (!opt.confluent_prefixes.empty())

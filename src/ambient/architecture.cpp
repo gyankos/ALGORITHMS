@@ -674,6 +674,41 @@ struct Compiler {
 
     std::string fresh(const std::string& base) { return base + "#" + std::to_string(++counter); }
 
+    static bool calls_or_loops(const Stm& s) {
+        if (s.kind == Stm::Kind::call || s.kind == Stm::Kind::loop) return true;
+        for (const auto& k : s.kids)
+            if (calls_or_loops(k)) return true;
+        return false;
+    }
+    /// p is the release (or names it)
+    bool ends(const P& p, const P& release) const {
+        if (p.get() == release.get()) return true;
+        if (p->kind() != Proc::Kind::constant) return false;
+        auto it = out.defs.find(p->name());
+        return it != out.defs.end() && it->second.get() == release.get();
+    }
+    /// the code from p to the release, as one transaction: every prefix strong but the last of each
+    /// branch (the joins after a test, constants of this body, inlined)
+    P transaction(const P& p, const P& release) {
+        if (ends(p, release)) return p;
+        switch (p->kind()) {
+            case Proc::Kind::constant: {
+                auto it = out.defs.find(p->name());
+                return it == out.defs.end() ? p : transaction(it->second, release);
+            }
+            case Proc::Kind::prefix: {
+                P b = transaction(p->body(), release);
+                return ends(b, release) || b->kind() == Proc::Kind::nil ? pre(p->action(), b) : strong(p->action(), b);
+            }
+            case Proc::Kind::sum: {
+                std::vector<P> ks;
+                for (const auto& k : p->kids()) ks.push_back(transaction(k, release));
+                return sum(std::move(ks));
+            }
+            default: return p;
+        }
+    }
+
     P name(P cont, const std::string& base) {
         if (cont->kind() == Proc::Kind::nil || cont->kind() == Proc::Kind::constant) return cont;
         const std::string k = fresh(base);
@@ -746,9 +781,15 @@ struct Compiler {
                 P release = cont;
                 for (auto it = vars.rbegin(); it != vars.rend(); ++it) release = pre(send("unlock:" + out.regs[*it].name), release);
                 P body = compile(s.kids[0], release, c);
+                // a body with no call and no loop: one transaction with the locks -- its intermediate
+                // states are nobody's (no other process could see them anyway, holding no lock; the
+                // properties do not either): ⌊lock_v1!⌋ . … . ⌊lock_vn!⌋ . ⌊α1⌋ . … . αk . unlocks
+                const bool local = !calls_or_loops(s.kids[0]);
+                if (local) body = transaction(body, release);
                 // ⌊lock_v1!⌋ . … . ⌊lock_vn-1!⌋ . lock_vn! . body: one transaction
                 auto it = vars.rbegin();
-                P acquire = pre(send("lock:" + out.regs[*it].name), body);
+                P acquire = local && !ends(body, release) ? strong(send("lock:" + out.regs[*it].name), body)
+                                                          : pre(send("lock:" + out.regs[*it].name), body);
                 for (++it; it != vars.rend(); ++it) acquire = strong(send("lock:" + out.regs[*it].name), acquire);
                 locks[c.location].insert(vars.begin(), vars.end());
                 return acquire;
@@ -1025,6 +1066,8 @@ struct Compiler {
             case Stm::Kind::atomic: {
                 const std::size_t n = lock_count(s, c);
                 const cost::Cost body = cost_of(s.kids[0], c, st);
+                // with no call and no loop, the locks and the body are one transaction: one step
+                if (n > 0 && !calls_or_loops(s.kids[0])) return cost::add(cost::num(1), cost::num(static_cast<double>(n)));
                 return n == 0 ? body : cost::add(cost::add(cost::num(1), body), cost::num(static_cast<double>(n)));
             }
             case Stm::Kind::call: return call_cost(s, c, st);

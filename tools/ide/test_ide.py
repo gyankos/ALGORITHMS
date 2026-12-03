@@ -99,7 +99,7 @@ async def main(shots):
             taken = await pg.evaluate("runsView.replay.history.length")
             assert 0 < taken and "the run is over" in await pg.inner_text("#replay-next"), taken
             steps = await pg.evaluate("runsView.replay.steps")
-            assert steps == {"player": 115, "enemy": 46}, steps
+            assert steps == {"player": 83, "enemy": 33}, steps  # (the atomic blocks: one transaction each)
             await shot("replay")
             # every step: the LTS where the properties are checked
             await pg.click("#runs-mode")

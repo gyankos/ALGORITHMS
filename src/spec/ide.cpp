@@ -270,7 +270,8 @@ Outlined outline_of(const std::string& path, const Buffers& buffers) {
 /// lists where it comes from: its own declaration, and for what was generated the declarations
 /// (properties, the TBox) it was generated from.
 Value blocks(const Specification& s, const Source& src, const Report& rep, std::string* text = nullptr) {
-    const Specification& d = rep.synthesis ? rep.synthesis->spec : s;
+    // as deployed: generated, placed, its probes resolved to the calls of their alignments
+    const Specification& d = rep.deployed ? *rep.deployed : rep.synthesis ? rep.synthesis->spec : s;
     Value out = Value::array();
     auto origin = [&](const Declaration& x) {
         const auto p = src.at(x.begin);
@@ -345,6 +346,9 @@ Value blocks(const Specification& s, const Source& src, const Report& rep, std::
                 generated = true;
                 from_rules(sv.name + "." + f.name, o);
             }
+        // (a probe resolved at deployment: the service's code is the deployment's)
+        for (const auto& w : s.services)
+            if (w.name == sv.name && gen::print(w) != gen::print(sv)) generated = true;
         block("service", sv.name, gen::print(sv), generated, o);
     }
     for (const auto& i : d.intents) {
@@ -464,7 +468,8 @@ std::string pid(const std::string& n) {
 
 /// The component diagram: users as actors, services in their locations, calls, forbidden connections.
 std::string plantuml(const Specification& s, const Report& rep) {
-    const Specification& d = rep.synthesis ? rep.synthesis->spec : s;
+    // as deployed: generated, placed, its probes resolved to the calls of their alignments
+    const Specification& d = rep.deployed ? *rep.deployed : rep.synthesis ? rep.synthesis->spec : s;
     std::ostringstream o;
     o << "@startuml\n!pragma layout smetana\nskinparam componentStyle uml2\nskinparam shadowing false\nleft to right direction\n";
     for (const auto& i : d.intents) o << "actor \"" << i.name << "\" as U_" << pid(i.name) << " [[#intent:" << i.name << "]]\n";
@@ -480,14 +485,22 @@ std::string plantuml(const Specification& s, const Report& rep) {
     for (const auto& p : rep.probe_discoveries)
         if (!p.chosen.empty()) cost[p.where + " -> " + p.chosen] = p.cost;
     for (const auto& i : d.intents) o << "U_" << pid(i.name) << " --> S_" << pid(i.service) << " : " << i.function << "\n";
+    // (the links of the code eliminated as dead: not drawn)
+    std::set<std::string> live;
+    for (const auto& sv : d.services)
+        for (const auto& f : sv.functions) live.insert(sv.name + "." + f.name);
     for (const auto& l : rep.links) {
         std::string label;
         std::optional<double> c;
+        bool any = false;
         for (const auto& call : l.calls) {
             const auto arrow = call.find(" -> ");
+            if (arrow != std::string::npos && (!live.contains(call.substr(0, arrow)) || !live.contains(call.substr(arrow + 4)))) continue;
+            any = true;
             label += (label.empty() ? "" : "\\n") + (arrow == std::string::npos ? call : call.substr(arrow + 4));
             if (cost.contains(call)) c = cost.at(call);
         }
+        if (!any) continue;
         std::string colour;
         if (c) {
             const double t = std::clamp(*c / 2.0, 0.0, 1.0);
@@ -625,6 +638,7 @@ Value report(const Report& r) {
         .set("states", r.states)
         .set("transitions", r.transitions)
         .set("pruned", strings(r.pruned))
+        .set("dead_code", strings(r.dead_code))
         .set("generation", gen_)
         .set("placement", r.placement ? Value(r.placement->to_string(r.placement->spec)) : Value())
         .set("christine", [&] {

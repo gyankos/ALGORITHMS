@@ -353,6 +353,7 @@ void test_compact(const std::string& dir) {
                           "christine_injected/stats.orch"}) {
         RunOptions o;
         o.export_lts = true;
+        o.parametric_max_states = 0;  // (the runs drawn: the data written)
         const Report r = run(parse_file(dir + "/" + f), o);
         check(r.compact != nullptr, std::string(f) + ": compact runs");
         if (!r.compact) continue;
@@ -381,7 +382,8 @@ void test_reduction(const std::string& dir) {
     for (const char* f : {"shop.orch", "records.orch", "data_mesh.orch", "christine_injected/stats.orch"}) {
         RunOptions full;
         full.reduce = false;
-        const Report a = run(parse_file(dir + "/" + f)), b = run(parse_file(dir + "/" + f), full);
+        full.parametric_max_states = 0;
+        const Report a = run(parse_file(dir + "/" + f), [] { RunOptions r; r.parametric_max_states = 0; return r; }()), b = run(parse_file(dir + "/" + f), full);
         check(a.states < b.states || a.states == b.states, std::string(f) + ": reduced");
         check(a.certified == b.certified, std::string(f) + ": the same certification");
         check(a.intents.size() == b.intents.size(), std::string(f) + ": the same intents");
@@ -446,6 +448,52 @@ void test_injection(const std::string& dir) {
 
 }  // namespace
 
+/// Parametric verification: the clients as use cases, every value of their contracts at once.  Shop
+/// with 0 items allowed: the data written (4 and 2 items) pass, yet the orchestration is refused --
+/// the till never reaches the warehouse for 0 items -- with that instance; with [1, 10] it is verified
+void test_for_every_value(const std::string& dir) {
+    const std::string text = [&] {
+        std::ifstream in(dir + "/shop.orch");
+        std::stringstream b;
+        b << in.rdbuf();
+        return b.str();
+    }();
+    const Report ok = run(parse(text));
+    check(ok.parametric_verified && ok.parametric_complete, "shop: verified for every value of its clients' parameters");
+    check(ok.parametric_quotient > 0 && ok.parametric_quotient < ok.parametric_states, "shop: checked modulo branching bisimilarity");
+    std::string bad = text;
+    bad.replace(bad.find("requires items in [1, 10]"), 25, "requires items in [0, 10]");
+    const Report r = run(parse(bad));
+    bool zero = false;
+    for (const auto& e : r.parametric_errors) zero = zero || (e.find("Till -> Warehouse") != std::string::npos && e.find(".arg1 = 0") != std::string::npos);
+    check(!r.parametric_errors.empty() && !r.certified, "shop with 0 items: refused for every value, not only the data written");
+    check(zero, "shop with 0 items: the instance given has 0 items");
+    for (const auto& ic : r.intents) check(ic.outputs.size() == 1, "shop with 0 items: the data written still run (" + ic.intent + ")");
+}
+
+/// Dead code, relative to the clients' API: Stock.reserve's bulk branch (more than 10 items) is dead
+/// for the only client (1 to 5 items), not for Stock.reserve's own contract (0 to 20); restock, Audit
+/// and the variable audits are reached by nobody -- all gone from the deployed specification, which
+/// is what runs: the answers are the same
+void test_dead_code(const std::string& dir) {
+    const std::string path = dir + "/../../tests/specs/dead.orch";
+    const Report r = run(parse_file(path));
+    RunOptions keep;
+    keep.eliminate_dead = false;
+    const Report k = run(parse_file(path), keep);
+    auto has = [&](const std::string& t) {
+        for (const auto& d : r.dead_code)
+            if (d.find(t) != std::string::npos) return true;
+        return false;
+    };
+    check(has("Stock.reserve, line 15") && has("then-branch removed"), "the bulk branch is dead for the client");
+    check(has("Stock.restock: no client") && has("service Audit") && has("variable Shop.audits"), "restock, Audit, audits are dead");
+    check(r.deployed && r.deployed->services.size() == 2, "two services deployed");
+    check(r.certified && k.certified, "certified, with and without the elimination");
+    check(r.intents.size() == 1 && k.intents.size() == 1 && r.intents[0].outputs == k.intents[0].outputs, "the same answer");
+    check(r.states <= k.states, "no more states (" + std::to_string(r.states) + " vs " + std::to_string(k.states) + ")");
+}
+
 int main(int argc, char** argv) {
     const std::string dir = argc > 1 ? argv[1] : "examples/specs";
     christine::with_big_stack([&] {
@@ -459,6 +507,8 @@ int main(int argc, char** argv) {
         if (!getenv("ONLY") || std::string(getenv("ONLY")) == "compact") test_compact(dir);
         if (!getenv("ONLY") || std::string(getenv("ONLY")) == "reduction") test_reduction(dir);
         if (!getenv("ONLY") || std::string(getenv("ONLY")) == "races") test_races(dir);
+        if (!getenv("ONLY") || std::string(getenv("ONLY")) == "every") test_for_every_value(dir);
+        if (!getenv("ONLY") || std::string(getenv("ONLY")) == "dead") test_dead_code(dir);
     });
     if (failures) {
         std::cerr << failures << " failure(s)\n";
