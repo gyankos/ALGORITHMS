@@ -81,7 +81,7 @@ Python ≥ 3.9 with its headers, Node.js with npm, and Java for PlantUML
 ## Program graphs: dataflow meets HML
 
 A While program is turned into an LTS of the HML library. This is its *program graph*
-(Nielson & Nielson, *Formal Methods: An Appetizer*):
+(Nielson & Nielson, *[Formal Methods: An Appetizer](https://link.springer.com/book/10.1007/978-3-030-05156-3)*):
 
 * **States:** one per label (the program point before that block), plus an end state with no
   control transitions.
