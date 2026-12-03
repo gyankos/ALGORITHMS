@@ -1,0 +1,95 @@
+(* Examples of the Matita tutorial (A. Asperti, W. Ricciotti, C. Sacerdoti Coen, "Matita
+   Tutorial", Journal of Formalized Reasoning 7(2), 2014), in Christine's Coq 6.3 syntax:
+   the tactic # is intros, elim is elim, normalize is simpl, change with is change.
+   With the corrected desugaring only (not in the original). *)
+
+Module Matita.Tutorial.
+
+(* 1.1, 1.2: an inductive type and a function by cases *)
+Inductive bank : Set :=
+| east : bank
+| west : bank.
+
+Definition opposite (s : bank) : bank :=
+  match s with
+  | east => west
+  | west => east
+  end.
+
+(* 1.3, 1.4 *)
+Lemma east_to_west : eq bank (opposite east) west.
+Proof. simpl. reflexivity. Qed.
+
+Lemma west_to_east : eq bank (opposite west) east.
+Proof. reflexivity. Qed.
+
+Lemma idempotent_opposite : forall (x : bank), eq bank (opposite (opposite x)) x.
+Proof. intros b. elim b. reflexivity. reflexivity. Qed.
+
+(* 2, 2.1: recursion and induction *)
+Fixpoint add (n : nat) (m : nat) : nat :=
+  match n with
+  | Zero => m
+  | Succ a => Succ (add a m)
+  end.
+
+Lemma add_0 : forall (a : nat), eq nat (add a Zero) a.
+Proof. intros a. elim a. reflexivity. simpl. rewrite IHa. reflexivity. Qed.
+
+Lemma add_S : forall (a b : nat), eq nat (add a (Succ b)) (Succ (add a b)).
+Proof. intros a b. elim a. reflexivity. simpl. rewrite IHa. reflexivity. Qed.
+
+Theorem add_comm : forall (a b : nat), eq nat (add a b) (add b a).
+Proof.
+intros a. elim a.
+ intros b. simpl. rewrite add_0. reflexivity.
+ intros b. simpl. rewrite IHa. rewrite add_S. reflexivity.
+Qed.
+
+(* 3.4: Leibniz equality.  The prelude's eq is Matita's:
+     inductive eq (A:Type[0]) (x:A) : A → Prop := refl: eq A x x.
+   (Inductive eq (A : Set) (x : A) : A -> Prop := | eq_refl : eq A x x.), x a parameter and
+   the second argument an index; its elimination principle, generated, is Leibniz's
+     eq_ind : ∀A x. ∀P : A → Prop. P x → ∀y. x = y → P y *)
+Check eq_ind.
+
+Definition sym_eq (A : Type) (x : A) (y : A) (h : eq A x y) : eq A y x :=
+  eq_ind A x (fun (z : A) => eq A z x) (eq_refl A x) y h.
+
+Definition trans_eq (A : Type) (x : A) (y : A) (z : A) (h1 : eq A x y) (h2 : eq A y z) : eq A x z :=
+  eq_ind A y (fun (w : A) => eq A x w) h1 z h2.
+
+Definition eq_f (A : Type) (B : Type) (f : A -> B) (x : A) (y : A) (h : eq A x y) : eq B (f x) (f y) :=
+  eq_ind A x (fun (z : A) => eq B (f x) (f z)) (eq_refl B (f x)) y h.
+
+(* Leibniz's definition: x and y are equal when no property tells them apart; it is
+   equivalent to the inductive one *)
+Definition leibniz (A : Type) (x : A) (y : A) : Prop := forall (P : A -> Prop), P x -> P y.
+
+Theorem eq_to_leibniz : forall (A : Type) (x : A) (y : A), eq A x y -> leibniz A x y.
+Proof. intros A x y H P Hx. rewrite <- H. exact Hx. Qed.
+
+Theorem leibniz_to_eq : forall (A : Type) (x : A) (y : A), leibniz A x y -> eq A x y.
+Proof. intros A x y H. apply H. reflexivity. Qed.
+
+(* 3.5: equality is convertibility; and 0 <> S n by strong elimination *)
+Lemma one_plus_one : eq nat (add (Succ Zero) (Succ Zero)) (Succ (Succ Zero)).
+Proof. reflexivity. Qed.
+
+Definition not_zero (n : nat) : Prop :=
+  match n with
+  | Zero => False
+  | Succ p => True
+  end.
+
+Theorem not_eq_O_S : forall (n : nat), eq nat Zero (Succ n) -> False.
+Proof. intros n H. change (not_zero Zero). rewrite H. simpl. exact I. Qed.
+
+(* the proofs compute: closed instances reduce to eq_refl *)
+Eval add_comm 2 3.
+Eval sym_eq nat 2 2 (eq_refl nat 2).
+Eval trans_eq nat 1 1 1 (eq_refl nat 1) (eq_refl nat 1).
+Eval eq_f nat nat (fun (n : nat) => Succ n) 1 1 (eq_refl nat 1).
+Eval leibniz_to_eq nat 3 3 (eq_to_leibniz nat 3 3 (eq_refl nat 3)).
+
+

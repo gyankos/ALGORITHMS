@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cstdlib>
 #include <filesystem>
+#include <functional>
 #include <fstream>
 #include <regex>
 #include <set>
@@ -60,6 +61,279 @@ T make_constr_term(int idx, const IndP& ind, const T& ty, std::vector<std::strin
     return constr(idx, ind, args);
 }
 
+
+/// The elimination principle of an inductive type, as Matita and Coq generate it (I_ind, I_rect):
+///   I_ind : ∀ params. ∀ P : (∀ indices. [I params indices ->] Prop). C_1 -> … -> C_n ->
+///           ∀ indices. ∀ t : I params indices. P indices [t]
+/// where C_k is the type of the k-th constructor with P idx [a] after each recursive argument a,
+/// and the conclusion P idx_k [c_k params args]; the motive depends on the term unless the type
+/// is a proposition (eq_ind : ∀ A x. ∀ P : A -> Prop. P x -> ∀ y. eq A x y -> P y: Leibniz's
+/// principle).  Its term is the eliminator (Ind) on t, each case passing its arguments and
+/// induction hypotheses to the corresponding C_k.
+std::pair<T, T> elimination(const IndP& ind, const std::string& short_name) {
+    std::vector<std::pair<std::string, T>> indices;
+    bool prop = false;
+    {
+        T a = ind->arity;
+        int j = 0;
+        while (is(a, Node::K::Pi)) {
+            indices.emplace_back(a->name == "_" || a->name.empty() ? (j == 0 ? std::string("y") : "y" + std::to_string(j)) : a->name, a->a);
+            a = a->b;
+            ++j;
+        }
+        prop = is(a, Node::K::Universe) && a->value < 0;
+        if (!ind->arity) prop = false;
+    }
+    const bool dependent = !prop;
+    auto apply_all = [](T f, const std::vector<T>& xs) {
+        for (const auto& x : xs) f = app(f, x);
+        return f;
+    };
+    std::vector<T> param_vars, index_vars;
+    for (const auto& [n, t] : ind->params) param_vars.push_back(var(n));
+    for (const auto& [n, t] : indices) index_vars.push_back(var(n));
+    const T I = var(short_name);
+    // P idx [t]
+    auto motive_at = [&](const std::vector<T>& idx, const T& term) {
+        T m = apply_all(var("P"), idx);
+        return dependent ? app(m, term) : m;
+    };
+    // the motive's type: ∀ indices. [I params indices ->] Prop
+    T motive_ty = universe(-1);
+    if (dependent) motive_ty = pi("t", apply_all(apply_all(I, param_vars), index_vars), motive_ty);
+    for (auto it = indices.rbegin(); it != indices.rend(); ++it) motive_ty = pi(it->first, it->second, motive_ty);
+    std::vector<T> case_tys, cases;
+    for (const auto& c : ind->constrs) {
+        T t = c.type;
+        for (std::size_t i = 0; i < ind->params.size() && is(t, Node::K::Pi); ++i) t = t->b;
+        struct Arg {
+            std::string name;
+            T type;
+            bool rec;
+        };
+        std::vector<Arg> args;
+        int k = 0;
+        while (is(t, Node::K::Pi)) {
+            const std::string n = t->name == "_" || t->name.empty() ? "a" + std::to_string(k) : t->name;
+            const T h = [&] {
+                T x = t->a;
+                while (is(x, Node::K::App)) x = x->a;
+                return x;
+            }();
+            const bool rec = (is(h, Node::K::Var) && names_match(h->name, ind->name)) || (is(h, Node::K::Inductive) && names_match(h->ind->name, ind->name));
+            args.push_back({n, t->a, rec});
+            t = t->b;
+            ++k;
+        }
+        // the indices of an occurrence of the type: its arguments after the parameters
+        auto idx_of = [&](const T& ty) {
+            auto [h, as] = collect_app_args(ty);
+            (void)h;
+            std::vector<T> out;
+            for (std::size_t i = ind->params.size(); i < as.size(); ++i) out.push_back(as[i]);
+            return out;
+        };
+        std::vector<T> cargs = param_vars;
+        for (const auto& a : args) cargs.push_back(var(a.name));
+        T cty = motive_at(idx_of(t), apply_all(var(c.name), cargs));
+        T body = var("f_" + c.name);
+        std::vector<std::pair<std::string, T>> binders;
+        for (const auto& a : args) {
+            binders.emplace_back(a.name, a.type);
+            if (a.rec) binders.emplace_back("IH" + a.name, motive_at(idx_of(a.type), var(a.name)));
+        }
+        for (const auto& [n, ty] : binders) body = app(body, var(n));
+        for (auto it = binders.rbegin(); it != binders.rend(); ++it) {
+            cty = pi(it->first, it->second, cty);
+            body = lam(it->first, it->second, body);
+        }
+        case_tys.push_back(cty);
+        cases.push_back(body);
+    }
+    const T scrut_ty = apply_all(apply_all(I, param_vars), index_vars);
+    // the type
+    T ty = pi("t", scrut_ty, motive_at(index_vars, var("t")));
+    for (auto it = indices.rbegin(); it != indices.rend(); ++it) ty = pi(it->first, it->second, ty);
+    for (std::size_t k = ind->constrs.size(); k-- > 0;) ty = pi("f_" + ind->constrs[k].name, case_tys[k], ty);
+    ty = pi("P", motive_ty, ty);
+    for (auto it = ind->params.rbegin(); it != ind->params.rend(); ++it) ty = pi(it->first, it->second, ty);
+    // the term
+    T term = ind_elim(ind, lam("t", scrut_ty, motive_at(index_vars, var("t"))), cases, var("t"));
+    term = lam("t", scrut_ty, term);
+    for (auto it = indices.rbegin(); it != indices.rend(); ++it) term = lam(it->first, it->second, term);
+    for (std::size_t k = ind->constrs.size(); k-- > 0;) term = lam("f_" + ind->constrs[k].name, case_tys[k], term);
+    term = lam("P", motive_ty, term);
+    for (auto it = ind->params.rbegin(); it != ind->params.rend(); ++it) term = lam(it->first, it->second, term);
+    return {term, ty};
+}
+
+
+// ---------------------------------------------------------------- the kernel's checks
+// (Asperti, Ricciotti, Sacerdoti Coen, Tassi, "A compact kernel for the calculus of inductive
+// constructions", Sadhana 34(1), 2009: §6.2 positivity, §6.3 guarded by destructors)
+
+bool occurs(const T& t, const std::string& name) {
+    if (!t) return false;
+    if (is(t, Node::K::Var)) return names_match(t->name, name);
+    if (is(t, Node::K::Inductive)) return names_match(t->ind->name, name);
+    if (occurs(t->a, name) || occurs(t->b, name)) return true;
+    for (const auto& a : t->args)
+        if (occurs(a, name)) return true;
+    for (const auto& [n, d] : t->decls)
+        if (occurs(d, name)) return true;
+    return false;
+}
+T head_name_of(T t) {
+    while (is(t, Node::K::App)) t = t->a;
+    return t;
+}
+bool is_type_named(const T& h, const std::string& name) {
+    return (is(h, Node::K::Var) && names_match(h->name, name)) || (is(h, Node::K::Inductive) && names_match(h->ind->name, name));
+}
+
+/// I occurs only strictly positively in V: not at all, or V = Π xs : Vs. I ts (or J ts, J another
+/// inductive type taking I among its parameters only) with I in none of the Vs, nor in the ts
+/// after I's parameters
+bool strictly_positive(const T& v, const std::string& I, std::size_t params) {
+    if (!occurs(v, I)) return true;
+    T t = v;
+    while (is(t, Node::K::Pi)) {
+        if (occurs(t->a, I)) return false;
+        t = t->b;
+    }
+    auto [h, args] = collect_app_args(t);
+    if (is_type_named(h, I)) {
+        for (std::size_t i = params; i < args.size(); ++i)
+            if (occurs(args[i], I)) return false;
+        return true;
+    }
+    // nested (list I): allowed in the parameters of another inductive type
+    if (is(h, Node::K::Var) || is(h, Node::K::Inductive)) return true;
+    return false;
+}
+
+std::optional<std::string> positivity(const IndP& ind) {
+    for (const auto& c : ind->constrs) {
+        T t = c.type;
+        for (std::size_t i = 0; i < ind->params.size() && is(t, Node::K::Pi); ++i) t = t->b;
+        while (is(t, Node::K::Pi)) {
+            const bool dependent = t->name != "_" && occurs(t->b, t->name);
+            if (dependent ? occurs(t->a, ind->name) : !strictly_positive(t->a, ind->name, ind->params.size()))
+                return "non-positive occurrence of " + ind->name + " in the type of its constructor " + c.name + ": " + to_string(t->a);
+            t = t->b;
+        }
+        auto [h, args] = collect_app_args(t);
+        if (is_type_named(h, ind->name))
+            for (std::size_t i = ind->params.size(); i < args.size(); ++i)
+                if (occurs(args[i], ind->name)) return "the constructor " + c.name + " of " + ind->name + " has " + ind->name + " in its indices";
+    }
+    return std::nullopt;
+}
+
+/// The recursive calls of a fixpoint are on a structurally smaller argument (one position k for
+/// all): a variable bound by a match on the k-th parameter, or on such a variable (possibly
+/// applied: a function returning the type), recursively; the fixpoint not passed around
+std::optional<std::string> guarded(const Env& env, const T& fix) {
+    const std::string f = fix->name;
+    std::vector<std::string> params;
+    T body = fix->b;
+    while (is(body, Node::K::Lam)) {
+        params.push_back(body->name);
+        body = body->b;
+    }
+    if (!occurs(body, f)) return std::nullopt;
+    std::string why;
+    auto lookup_ind = [&](const IndP& i) -> IndP {
+        if (!i->constrs.empty()) return i;
+        if (const IndP* x = env.env.get(i->name)) return *x;
+        for (const auto& [n, d] : env.env.map())
+            if (names_match(n, i->name)) return d;
+        return i;
+    };
+    for (std::size_t k = 0; k < params.size(); ++k) {
+        bool ok = true;
+        std::function<void(const T&, std::set<std::string>, bool)> walk = [&](const T& t, std::set<std::string> small, bool shadowed) {
+            if (!t || !ok) return;
+            auto small_var = [&](const T& a) {
+                const T h = head_name_of(a);
+                return is(h, Node::K::Var) && small.contains(h->name);
+            };
+            switch (t->k) {
+                case Node::K::Var:
+                    if (!shadowed && t->name == f) {
+                        ok = false;
+                        why = f + " used without its arguments";
+                    }
+                    return;
+                case Node::K::App: {
+                    auto [h, args] = collect_app_args(t);
+                    if (!shadowed && is_var(h, f)) {
+                        if (args.size() <= k || !small_var(args[k])) {
+                            ok = false;
+                            why = "the recursive call " + to_string(t) + " is not on a part of " + params[k];
+                            return;
+                        }
+                        for (const auto& a : args) walk(a, small, shadowed);
+                        return;
+                    }
+                    walk(h, small, shadowed);
+                    for (const auto& a : args) walk(a, small, shadowed);
+                    return;
+                }
+                case Node::K::Lam:
+                case Node::K::Pi:
+                    walk(t->a, small, shadowed);
+                    small.erase(t->name);
+                    walk(t->b, small, shadowed || t->name == f);
+                    return;
+                case Node::K::Ind: {
+                    walk(t->b, small, shadowed);
+                    const bool on_seed = is(head_name_of(t->b), Node::K::Var) &&
+                                         (head_name_of(t->b)->name == params[k] || small.contains(head_name_of(t->b)->name));
+                    const IndP ind = lookup_ind(t->ind);
+                    for (std::size_t c = 0; c < t->args.size(); ++c) {
+                        T cs = t->args[c];
+                        std::set<std::string> s2 = small;
+                        bool sh = shadowed;
+                        if (on_seed && c < ind->constrs.size()) {
+                            // the pattern's variables of the type's recursive arguments are smaller
+                            T ct = ind->constrs[c].type;
+                            for (std::size_t i = 0; i < ind->params.size() && is(ct, Node::K::Pi); ++i) ct = ct->b;
+                            while (is(ct, Node::K::Pi) && is(cs, Node::K::Lam)) {
+                                T d = ct->a;
+                                while (is(d, Node::K::Pi)) d = d->b;
+                                const bool rec = is_type_named(head_name_of(d), ind->name);
+                                s2.erase(cs->name);
+                                if (rec) s2.insert(cs->name);
+                                sh = sh || cs->name == f;
+                                cs = cs->b;
+                                // (its induction hypothesis, if bound)
+                                if (rec && is(cs, Node::K::Lam) && (cs->name.rfind("ih", 0) == 0 || cs->name.rfind("IH", 0) == 0)) cs = cs->b;
+                                ct = ct->b;
+                            }
+                        }
+                        walk(cs, s2, sh);
+                    }
+                    return;
+                }
+                case Node::K::Let:
+                    for (const auto& [n, d] : t->decls) walk(d, small, shadowed);
+                    walk(t->b, small, shadowed);
+                    return;
+                case Node::K::Fixpoint: walk(t->b, small, shadowed || t->name == f); return;
+                default:
+                    walk(t->a, small, shadowed);
+                    walk(t->b, small, shadowed);
+                    for (const auto& a : t->args) walk(a, small, shadowed);
+                    return;
+            }
+        };
+        walk(body, {}, false);
+        if (ok) return std::nullopt;
+    }
+    return f + " is not guarded by destructors: " + why;
+}
+
 using Loaded = std::set<std::string>;
 
 struct Failure {
@@ -96,9 +370,13 @@ Env collect_local_names(const Module& m, Env env, const std::string& prefix = "l
         if (d.k == Decl::K::Value) env.name_to_mod.put(d.name, prefix);
         else if (d.k == Decl::K::Data) {
             env.name_to_mod.put(d.name, prefix);
+            if (!options().original_desugaring)
+                for (const char* suffix : {"_ind", "_rect"}) env.name_to_mod.put(d.name + suffix, prefix);
             for (const auto& c : d.constructors) env.name_to_mod.put(c.name, prefix);
         } else if (d.k == Decl::K::InductiveDecl && d.inductive) {
             env.name_to_mod.put(d.inductive->name, prefix);
+            if (!options().original_desugaring)
+                for (const char* suffix : {"_ind", "_rect"}) env.name_to_mod.put(d.inductive->name + suffix, prefix);
             for (const auto& c : d.inductive->constrs) env.name_to_mod.put(c.name, prefix);
         }
     }
@@ -119,6 +397,8 @@ std::variant<Env, std::string> populate_local_env(const Module& m, Env acc, std:
                     acc.global_ctx.put(n_full, d.type);
                     acc.defs.put(n_full, s.term);
                 } else if (d.expr) {
+                    if (!options().original_desugaring && is(d.expr, Node::K::Fixpoint))
+                        if (auto g = guarded(acc, d.expr)) return "{:not_guarded, \"" + n_full + "\", \"" + *g + "\"}";
                     const T ty = infer(acc, d.expr);
                     acc.defs.put(n_full, d.expr);
                     acc.global_ctx.put(n_full, ty);
@@ -135,6 +415,8 @@ std::variant<Env, std::string> populate_local_env(const Module& m, Env acc, std:
                 auto named = std::make_shared<Inductive>(*d.inductive);
                 named->name = n_full;
                 const IndP ind = named;
+                if (!options().original_desugaring)
+                    if (auto p = positivity(ind)) return "{:not_positive, \"" + n_full + "\", \"" + *p + "\"}";
                 const T ind_ty = infer(acc, inductive(ind));
                 acc.env.put(n_full, ind);
                 for (const auto& c : ind->constrs) {
@@ -145,6 +427,14 @@ std::variant<Env, std::string> populate_local_env(const Module& m, Env acc, std:
                     acc.global_ctx.put(c.name, c.type);
                 }
                 acc.global_ctx.put(n_full, ind_ty);
+                if (!options().original_desugaring) {
+                    // its elimination principles (not in the original): I_ind, I_rect
+                    const auto [term, ty] = elimination(ind, d.inductive->name);
+                    for (const char* suffix : {"_ind", "_rect"}) {
+                        acc.defs.put(n_full + suffix, term);
+                        acc.global_ctx.put(n_full + suffix, ty);
+                    }
+                }
                 acc.last_decl = n_full;
                 break;
             }

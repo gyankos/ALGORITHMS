@@ -120,7 +120,7 @@ if(NOT MSVC)
   target_compile_options(services_lib PRIVATE -Wall -Wextra -Wpedantic)
 endif()
 # The orchestration language (grammar/Orchestration.g4): parser, driver, CLI.
-add_library(spec_lib src/spec/parser.cpp src/spec/driver.cpp src/spec/declare.cpp src/spec/tbox.cpp src/spec/polyhedra.cpp src/spec/generate.cpp src/spec/place.cpp src/spec/ide.cpp)
+add_library(spec_lib src/spec/parser.cpp src/spec/driver.cpp src/spec/declare.cpp src/spec/tbox.cpp src/spec/polyhedra.cpp src/spec/generate.cpp src/spec/place.cpp src/spec/ide.cpp src/spec/christine.cpp)
 # Gather all .cpp and .c files in the 'src' directory
 file(GLOB CADICAL_SOURCES CONFIGURE_DEPENDS
     "${CMAKE_CURRENT_SOURCE_DIR}/submodules/cadical/src/*.cpp"
@@ -129,7 +129,7 @@ file(GLOB CADICAL_SOURCES CONFIGURE_DEPENDS
 include_directories(submodules/cadical/src)
 add_library(cadical ${CADICAL_SOURCES})
 target_include_directories(spec_lib PRIVATE)
-target_link_libraries(spec_lib PUBLIC services_lib hmllib PRIVATE cadical)
+target_link_libraries(spec_lib PUBLIC services_lib hmllib christine_lib PRIVATE cadical)
 if(NOT MSVC)
   target_compile_options(spec_lib PRIVATE -Wall -Wextra -Wpedantic)
 endif()

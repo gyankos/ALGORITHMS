@@ -39,6 +39,7 @@
 #include "onto/services.hpp"
 #include "onto/similarity.hpp"
 #include "spec/spec.hpp"
+#include "spec/christine.hpp"
 #include "spec/declare.hpp"
 #include "spec/tbox.hpp"
 #include "spec/generate.hpp"
@@ -451,7 +452,13 @@ struct Builder {
             }
             case Statement::Kind::ite:
                 return S::ite(cond(sc, st.cond), statements(sc, st.body), statements(sc, st.otherwise));
-            case Statement::Kind::loop: return S::loop(cond(sc, st.cond), statements(sc, st.body));
+            case Statement::Kind::loop: {
+                S::SStm l = S::loop(cond(sc, st.cond), statements(sc, st.body));
+                l.bound = st.bound;
+                for (const auto& a : st.bound_args) l.bound_args.push_back(expr(sc, a));
+                l.bound_reason = st.bound_reason;
+                return l;
+            }
             case Statement::Kind::atomic: return S::atomic(statements(sc, st.body));
             case Statement::Kind::ret: error(st.line, "return must be the last statement of a function's body");
         }
@@ -1164,6 +1171,22 @@ Report run_checked(const Specification& spec, const RunOptions& opt);
 }
 
 Report run(const Specification& spec, const RunOptions& opt) {
+    if (chr::uses_christine(spec)) {
+        // the Christine calls compiled into the services (private code), then the rest as usual
+        Specification lowered = spec;
+        std::vector<PrivateFunction> fns;
+        try {
+            fns = chr::lower(lowered);
+        } catch (const std::exception& e) {
+            Report r;
+            r.architecture = spec.name;
+            r.errors.push_back(e.what());
+            return r;
+        }
+        Report r = run(lowered, opt);
+        r.christine = std::move(fns);
+        return r;
+    }
     if (place::needs_placement(spec)) {
         // the activities of the rules placed in the services: the placements in order, the first certified
         auto pl = std::make_shared<place::Placement>(place::rank(spec));

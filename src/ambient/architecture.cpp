@@ -984,7 +984,17 @@ struct Compiler {
                 return cost::add(cost::num(1), cost::max(t, f));
             }
             case Stm::Kind::loop: {
-                const auto it = iterations(s, st);
+                auto it = iterations(s, st);
+                if (!it && s.bound) {
+                    // a bound certified elsewhere, in the values of bound_args at the loop's entry
+                    std::map<std::string, cost::Cost> by;
+                    bool known = true;
+                    for (std::size_t i = 0; i < s.bound_args.size() && known; ++i) {
+                        if (auto v = sym(s.bound_args[i], st)) by["@" + std::to_string(i)] = *v;
+                        else known = false;
+                    }
+                    if (known) it = cost::subst(*s.bound, by);
+                }
                 Sym inside = st;
                 clobber_writes(inside, s.kids[0]);
                 const cost::Cost body = cost_of(s.kids[0], c, inside);

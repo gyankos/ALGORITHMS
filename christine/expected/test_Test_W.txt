@@ -1,0 +1,17 @@
+Running Christine tests...
+⊢ Check: test_W
+TYPE: W Bool B_nat
+⊢ Print: test_W
+TYPE: W Bool B_nat
+EVAL: wplus wTwo wOne
+⊢ Eval: test_W
+TYPE: W Bool B_nat
+EVAL: (Data.W.W.Sup Bool ((λ b : Bool -> Empty)) (inductive Coq.True ) ((λ u : Unit -> (Data.W.W.Sup Bool ((λ b : Bool -> Empty)) (inductive Coq.False ) ((λ e : Empty -> match e in (λ _ : (inductive Empty ) -> Any) with ))))))
+✓ OK (Test.W)
+
+────────────────────────────────────────
+Test Summary:
+  Total:     1
+  Success:   1
+  Failures:  0
+────────────────────────────────────────

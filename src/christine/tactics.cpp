@@ -208,6 +208,22 @@ Tac parse_tactic(const std::string& str0) {
         return t;
     }
     if (starts(str, "unfold ")) { t.kind = "unfold"; t.arg = rest(7); return t; }
+    if (!options().original_desugaring) {
+        // (not in the original) change T: the goal, convertible, written as T (Matita: change with);
+        // elim x: induction on x (Coq 6.3's Elim, Matita's elim)
+        if (starts(str, "change ")) {
+            std::string b = rest(7);
+            if (starts(b, "with ")) b = trim(b.substr(5));
+            t.kind = "change";
+            t.arg = b;
+            return t;
+        }
+        if (starts(str, "elim ")) {
+            t.kind = "induction";
+            t.arg = rest(5);
+            return t;
+        }
+    }
     if (str == "reflexivity" || str == "reflexivity.") { t.kind = "reflexivity"; return t; }
     if (str == "split" || str == "split.") { t.kind = "split"; return t; }
     if (str == "intuition" || str == "intuition.") { t.kind = "intuition"; return t; }
@@ -367,7 +383,11 @@ std::optional<Bindings> try_match(const Env& env, const T& target, const T& patt
 T replace_expression(const T& target, const T& old, const T& neu, const Env& env, const std::vector<std::string>& params) {
     const T old_norm = old ? normalize(env, old) : old;
     std::optional<Bindings> m;
-    if (is(old_norm, Node::K::Var)) {
+    if (!options().original_desugaring && params.empty()) {
+        // (the rewriting of an instance: its occurrences, up to their normal forms -- not any
+        // subterm the lenient conversion relates to it, such as a function's head)
+        if (target && deep_equal(normalize(env, target), old_norm)) m = Bindings{};
+    } else if (is(old_norm, Node::K::Var)) {
         if (std::find(params.begin(), params.end(), old_norm->name) != params.end()) m = try_match(env, target, old_norm, params);
         else if (equal(env, target, old_norm)) m = Bindings{};
     } else {
@@ -798,7 +818,10 @@ TacticResult apply_parsed(const ProofState& ps, const Tac& tac) {
         if (!is(r, Node::K::Pi)) return fail(ps, ":not_a_pi");
         const std::string x = tac.arg;
         const T a = r->a;
-        std::vector<Goal> gs{{ctx.push(x, a), r->b}};
+        // (the original keeps the binder's name in the goal: intro y on ∀ x, P x left P x with y
+        // in the context)
+        const T body = options().original_desugaring || r->name == x ? r->b : subst(r->name, var(x), r->b);
+        std::vector<Goal> gs{{ctx.push(x, a), body}};
         gs.insert(gs.end(), rest.begin(), rest.end());
         return good(with_goals(gs, [old, x, a](std::vector<T> h) {
             if (h.empty()) throw Crash("no function clause matching in the intro reconstructor");
@@ -957,7 +980,13 @@ TacticResult apply_parsed(const ProofState& ps, const Tac& tac) {
             std::vector<std::pair<std::string, T>> items = renamed;
             const auto old_items = ctx.items();
             items.insert(items.end(), old_items.begin(), old_items.end());
-            for (auto& [n, ty] : items) ty = subst(x, cterm, ty);
+            if (options().original_desugaring) {
+                for (auto& [n, ty] : items) ty = subst(x, cterm, ty);
+            } else {
+                // (the original also substitutes in the new binders: when one is named as x, its
+                // induction hypothesis P x becomes P (C … x), the goal itself -- unsound)
+                for (std::size_t i = renamed.size(); i < items.size(); ++i) items[i].second = subst(x, cterm, items[i].second);
+            }
             news.emplace_back(Ctx::from(items), subst(x, cterm, current));
         }
         const std::size_t n_constrs = ind->constrs.size();
@@ -1014,6 +1043,97 @@ TacticResult apply_parsed(const ProofState& ps, const Tac& tac) {
         std::vector<std::string> pi_names;
         for (const auto& [n, d] : pi_args) pi_names.push_back(n);
         const T n_current = normalize(env, current);
+        if (!options().original_desugaring) {
+            // as Matita and Coq: the first instance of the side rewritten, all its occurrences
+            // replaced, and the proof by Leibniz's principle eq_ind (no placeholder).  The
+            // bindings of `with (x := e, …)` are simultaneous.
+            Bindings given;
+            for (const auto& [kk, v] : tac.with) {
+                auto pe = parse_and_eval(v, with_goal_ctx(env, ctx));
+                if (auto* t = std::get_if<T>(&pe)) given[kk] = *t;
+            }
+            // the lemma's other variables renamed apart (the values given may mention the goal's
+            // variables of the same names)
+            const std::vector<std::string> all_names = pi_names;
+            Bindings ren = given;
+            std::map<std::string, std::string> fresh_of;
+            for (const auto& n : all_names)
+                if (!given.contains(n)) {
+                    fresh_of[n] = n + "'?";
+                    ren[n] = var(fresh_of[n]);
+                }
+            l = subst_simultaneous(ren, tac.backward ? r_raw : l_raw);
+            r = subst_simultaneous(ren, tac.backward ? l_raw : r_raw);
+            pi_names.clear();
+            for (const auto& n : all_names)
+                if (fresh_of.contains(n)) pi_names.push_back(fresh_of[n]);
+            // the goal as it is (Matita, Coq: no reduction first), else its normal form
+            auto attempt = [&](const T& goal) -> std::optional<TacticResult> {
+                // the goal's leading binders (∀ m, …): the rewriting happens under them
+                std::vector<std::pair<std::string, T>> binders;
+                T body = goal;
+                Env benv = env;
+                while (is(body, Node::K::Pi)) {
+                    binders.emplace_back(body->name, body->a);
+                    benv = benv.with_ctx(body->name, body->a);
+                    body = body->b;
+                }
+                std::optional<Bindings> inst;
+                if (pi_names.empty()) inst = Bindings{};
+                else {
+                    std::function<void(const T&)> search = [&](const T& t) {
+                        if (inst || !t) return;
+                        if (auto b = try_match(env, t, normalize(env, l), pi_names)) {
+                            bool all = true;
+                            for (const auto& n : pi_names) all = all && b->contains(n) && b->at(n);
+                            if (all) {
+                                inst = b;
+                                return;
+                            }
+                        }
+                        search(t->a);
+                        search(t->b);
+                        for (const auto& a : t->args) search(a);
+                    };
+                    search(body);
+                }
+                if (!inst) return std::nullopt;
+                const T from = subst_simultaneous(*inst, l), to = subst_simultaneous(*inst, r);
+                const T body2 = replace_expression(body, from, to, benv, {});
+                T goal2 = body2;
+                for (auto it = binders.rbegin(); it != binders.rend(); ++it) goal2 = pi(it->first, it->second, goal2);
+                if (structural_equal(env, goal, goal2)) return std::nullopt;
+                const std::string z = "z'";
+                const T motive = lam(z, var("Any"), replace_expression(body, from, var(z), benv, {}));
+                // the hypothesis, instantiated: h : l = r (forward: from = l, to = r)
+                T h = fv->first;
+                for (const auto& n : all_names) h = app(h, given.contains(n) ? given.at(n) : inst->at(fresh_of.at(n)));
+                const bool forward = !tac.backward;
+                std::vector<Goal> gs{{ctx, goal2}};
+                gs.insert(gs.end(), rest.begin(), rest.end());
+                return std::optional<TacticResult>(good(with_goals(gs, [old, motive, from, to, h, forward, binders](std::vector<T> holes) {
+                    if (holes.empty()) throw Crash("no function clause matching in the rewrite reconstructor");
+                    auto eq_ind = [](const T& x, const T& P, const T& px, const T& y, const T& e) {
+                        return app(app(app(app(app(app(var("eq_ind"), var("Any")), x), P), px), y), e);
+                    };
+                    // a proof of to = from: h itself (backward), or its symmetric (forward)
+                    const T e = forward ? eq_ind(from, lam("z'", var("Any"), app(app(app(var("eq"), var("Any")), var("z'")), from)),
+                                                 app(app(var("eq_refl"), var("Any")), from), to, h)
+                                        : h;
+                    // under the goal's leading binders: λ xs. eq_ind … (p xs) … (rewriting under ∀)
+                    T p = holes[0];
+                    for (const auto& [x, d] : binders) p = app(p, var(x));
+                    T proof = eq_ind(to, motive, p, from, e);
+                    for (auto it = binders.rbegin(); it != binders.rend(); ++it) proof = lam(it->first, it->second, proof);
+                    holes[0] = proof;
+                    return old(holes);
+                })));
+        
+            };
+            if (auto r1 = attempt(current)) return *r1;
+            if (auto r2 = attempt(n_current)) return *r2;
+            return fail(ps, ":nothing_to_rewrite");
+        }
         const T new_goal = replace_expression(n_current, l, r, env, pi_names);
         if (structural_equal(env, n_current, new_goal)) return fail(ps, ":nothing_to_rewrite");
         std::vector<Goal> gs{{ctx, new_goal}};
@@ -1067,6 +1187,46 @@ TacticResult apply_parsed(const ProofState& ps, const Tac& tac) {
     if (k == "assumption") {
         if (const auto* c = ctx.find_if([&](const std::string&, const T& ty) { return equal(env, ty, current); })) return solve_goal(ps, var(c->name));
         return fail(ps, ":no_assumption_found");
+    }
+    if (k == "change" || (k == "unfold" && !options().original_desugaring)) {
+        T target;
+        if (k == "change") {
+            auto pe = parse_and_eval(tac.arg, with_goal_ctx(env, ctx));
+            if (auto* e = std::get_if<std::string>(&pe)) return fail(ps, *e);
+            target = std::get<T>(pe);
+            if (!equal(with_goal_ctx(env, ctx), target, current)) return fail(ps, "{:not_convertible, " + to_string(target) + ", " + to_string(current) + "}");
+        } else {
+            // unfold c: c replaced by its definition, the redexes it makes reduced
+            auto fv = find_variable(ps, tac.arg);
+            if (!fv || is_var(fv->first, tac.arg)) return fail(ps, "{:not_a_definition, " + q(tac.arg) + "}");
+            std::function<T(const T&)> beta = [&](const T& t) -> T {
+                if (!t) return t;
+                switch (t->k) {
+                    case Node::K::App: {
+                        const T f = beta(t->a), a = beta(t->b);
+                        if (is(f, Node::K::Lam)) return beta(subst(f->name, a, f->b));
+                        return app(f, a);
+                    }
+                    case Node::K::Pi: return pi(t->name, beta(t->a), beta(t->b));
+                    case Node::K::Lam: return lam(t->name, beta(t->a), beta(t->b));
+                    default: return t;
+                }
+            };
+            std::function<T(const T&)> unfold = [&](const T& t) -> T {
+                if (!t) return t;
+                switch (t->k) {
+                    case Node::K::Var: return names_match(t->name, tac.arg) ? fv->first : t;
+                    case Node::K::App: return app(unfold(t->a), unfold(t->b));
+                    case Node::K::Pi: return pi(t->name, unfold(t->a), t->name == tac.arg ? t->b : unfold(t->b));
+                    case Node::K::Lam: return lam(t->name, unfold(t->a), t->name == tac.arg ? t->b : unfold(t->b));
+                    default: return t;
+                }
+            };
+            target = beta(unfold(current));
+        }
+        std::vector<Goal> gs{{ctx, target}};
+        gs.insert(gs.end(), rest.begin(), rest.end());
+        return good(with_goals(gs, old));
     }
     if (k == "left") return choose_constructor(ps, 0, ":not_a_disjunction");
     if (k == "right") return choose_constructor(ps, 1, ":not_a_disjunction");

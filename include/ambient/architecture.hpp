@@ -89,6 +89,12 @@ struct Stm {
     std::string component, function;
     std::vector<Expr> args;
     std::set<nat> locks;          ///< atomic: the variables to lock (empty: every location variable it accesses)
+    /// loop: a bound on its iterations certified elsewhere (e.g. by the structural recursion of the
+    /// Christine function the loop was compiled from), in the variables @0, @1, … standing for the
+    /// values of bound_args at the loop's entry; used when no counter is found.
+    std::optional<cost::Cost> bound;
+    std::vector<Expr> bound_args;
+    std::string bound_reason;     ///< where the bound comes from (a note of the certificate)
 };
 
 Stm skip();

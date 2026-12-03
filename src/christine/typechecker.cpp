@@ -422,9 +422,30 @@ T reduce(const Env& e, const T& t, long fuel) {
 
 namespace {
 
+/// A constructor not yet given its inductive's parameters (λ A -> nil A: `nil` written for
+/// `nil A`) is the constructor, its parameters unknown (Any) -- unless desugaring as the
+/// original, where such a scrutinee is stuck.
+T parameters_only(const T& t) {
+    if (options().original_desugaring || !is(t, Node::K::Lam)) return t;
+    std::vector<std::string> names;
+    T b = t;
+    while (is(b, Node::K::Lam)) {
+        names.push_back(b->name);
+        b = b->b;
+    }
+    if (!is(b, Node::K::Constr) || b->args.size() != names.size() || names.size() > b->ind->params.size()) return t;
+    for (std::size_t i = 0; i < names.size(); ++i)
+        if (!is_var(b->args[i], names[i])) return t;
+    std::vector<T> any(names.size(), var("Any"));
+    return constr(b->index, b->ind, any);
+}
+
 T do_reduce(const Env& e, const T& t, long fuel) {
     if (!t) return t;
-    if (is(t, Node::K::App) && is(t->a, Node::K::Ind)) return reduce(e, t->a, fuel - 1);
+    // (the original drops the argument of an eliminator: its induction hypotheses are not
+    // functions; with the corrected desugaring, an eliminator whose motive is a function type --
+    // an induction hypothesis ∀ m, … -- takes its arguments)
+    if (is(t, Node::K::App) && is(t->a, Node::K::Ind) && options().original_desugaring) return reduce(e, t->a, fuel - 1);
     if (is(t, Node::K::Let)) {
         Env x = e;
         for (const auto& [n, d] : t->decls) x.defs.put(n, d);
@@ -446,11 +467,11 @@ T do_reduce(const Env& e, const T& t, long fuel) {
             as.push_back(reduce(e, t->b, fuel - 1));
             return constr(f->index, f->ind, as);
         }
-        if (is(f, Node::K::Ind)) return reduce(e, f, fuel - 1);
+        if (is(f, Node::K::Ind) && options().original_desugaring) return reduce(e, f, fuel - 1);
         return app(f, t->b);
     }
     if (is(t, Node::K::Ind)) {
-        T target = reduce(e, t->b, fuel - 1);
+        T target = parameters_only(reduce(e, t->b, fuel - 1));
         if (is(target, Node::K::Number)) target = reduce(e, unfold_number(target->value), fuel - 1);
         if (is(target, Node::K::Constr)) {
             IndP full = t->ind;
@@ -480,6 +501,12 @@ T do_reduce(const Env& e, const T& t, long fuel) {
             return with_term(t, target);
         }
         return with_term(t, target);
+    }
+    if (is(t, Node::K::Fixpoint) && !t->args.empty() && !options().original_desugaring) {
+        // a fixpoint applied, stuck when it was built: unfolded once its argument is a
+        // constructor (after a substitution)
+        if (auto u = try_unfold_fixpoint(e, t, t->args, fuel - 1)) return reduce(e, *u, fuel - 1);
+        return t;
     }
     if (is(t, Node::K::Var)) {
         const std::string& name = t->name;
@@ -527,7 +554,7 @@ std::optional<T> try_unfold_fixpoint(const Env& e, const T& fix, const std::vect
     for (std::size_t i = params.size(); i < args.size(); ++i) unfolded = app(unfolded, args[i]);
     const std::vector<T> taken(args.begin(), args.begin() + static_cast<long>(params.size()));
     if (is(base, Node::K::Ind)) {
-        const T r = reduce(e, base->b, fuel - 1);
+        const T r = parameters_only(reduce(e, base->b, fuel - 1));
         if (is(r, Node::K::Constr) || is(r, Node::K::Number)) return tag_ind_with_fix(unfolded, fix->name, taken);
         return std::nullopt;
     }

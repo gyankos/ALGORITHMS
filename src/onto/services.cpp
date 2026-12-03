@@ -495,7 +495,13 @@ amb::arch::Stm ServiceArchitecture::lower(const SStm& s, const Svc& caller, cons
             return A::seq(std::move(ks));
         }
         case SStm::Kind::ite: return A::ite(*s.cond, lower(s.kids[0], caller, f), lower(s.kids[1], caller, f));
-        case SStm::Kind::loop: return A::loop(*s.cond, lower(s.kids[0], caller, f));
+        case SStm::Kind::loop: {
+            A::Stm l = A::loop(*s.cond, lower(s.kids[0], caller, f));
+            l.bound = s.bound;
+            l.bound_args = s.bound_args;
+            l.bound_reason = s.bound_reason;
+            return l;
+        }
         case SStm::Kind::atomic: return A::atomic(lower(s.kids[0], caller, f));
         case SStm::Kind::call: {
             const Svc& callee = svc(s.service);

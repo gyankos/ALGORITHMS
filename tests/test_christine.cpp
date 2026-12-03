@@ -1,6 +1,8 @@
 // formallogic -- tests of the Christine port:
 //  * golden: every module of the library and of the tests prints what the original prints
-//    (`mix christine.test FILE`, christine/golden/);
+//    (`mix christine.test FILE`, christine/golden/) when desugaring as the original does, and
+//    what is expected (christine/expected/) with the corrected desugaring;
+//  * the prelude's recursive functions compute what Coq computes (beq_nat 3 3 = true);
 //  * the original's ExUnit tests of the type checker (universes, η, evaluation);
 //  * tactics: a REPL session, a proof that fails, an unknown tactic;
 //  * the COtt head reduction: its normal forms are convertible to `reduce`'s.
@@ -55,27 +57,103 @@ std::string golden_body(const fs::path& g) {
     return body;
 }
 
-void test_golden() {
-    int n = 0;
+/// mode original: what the original prints (christine/golden); corrected: christine/expected
+void test_golden(bool original) {
+    options().original_desugaring = original;
+    // the original's files; with the corrected desugaring, christine/corrected/ replaces some
+    // (proofs the original's unsound induction accepted) and adds others (the Matita tutorial)
+    std::map<std::string, fs::path> files;
     for (const char* sub : {"lib", "test"})
-        for (const auto& e : fs::recursive_directory_iterator(fs::path(dir) / sub)) {
-            if (e.path().extension() != ".christine") continue;
-            fs::path rel = fs::relative(e.path(), dir);
-            rel.replace_extension();
-            std::string name;
-            for (const auto& p : rel) name += (name.empty() ? "" : "_") + p.string();
-            const fs::path g = fs::path(dir) / "golden" / (name + ".txt");
-            check(fs::exists(g), "golden file for " + name);
-            bool ok = false;
-            std::string mod;
-            const std::string got = run_file(e.path(), ok, mod);
-            check(ok, name + " compiles");
-            const std::string want = golden_body(g);
-            check(got == want, name + " prints what the original prints");
-            check(read(g).find("✓ OK (" + mod + ")") != std::string::npos, name + ": module name " + mod);
-            ++n;
-        }
-    check(n == 19, "19 modules (" + std::to_string(n) + ")");
+        for (const auto& e : fs::recursive_directory_iterator(fs::path(dir) / sub))
+            if (e.path().extension() == ".christine") files[fs::relative(e.path(), dir).string()] = e.path();
+    if (!original && fs::exists(fs::path(dir) / "corrected"))
+        for (const auto& e : fs::recursive_directory_iterator(fs::path(dir) / "corrected"))
+            if (e.path().extension() == ".christine") files[fs::relative(e.path(), fs::path(dir) / "corrected").string()] = e.path();
+    int n = 0;
+    for (const auto& [r, path] : files) {
+        fs::path rel = r;
+        rel.replace_extension();
+        std::string name;
+        for (const auto& p : rel) name += (name.empty() ? "" : "_") + p.string();
+        const fs::path g = fs::path(dir) / (original ? "golden" : "expected") / (name + ".txt");
+        check(fs::exists(g), "golden file for " + name);
+        bool ok = false;
+        std::string mod;
+        const std::string got = run_file(path, ok, mod);
+        check(ok, name + " compiles");
+        const std::string want = golden_body(g);
+        check(got == want, name + (original ? " prints what the original prints" : " prints what is expected"));
+        check(read(g).find("✓ OK (" + mod + ")") != std::string::npos, name + ": module name " + mod);
+        ++n;
+    }
+    check(n == (original ? 19 : 20), "the modules (" + std::to_string(n) + ")");
+    options().original_desugaring = false;
+}
+
+/// Unsound proofs are refused: the original's proof of mult_S_r (its induction hypothesis was the
+/// goal itself), a false statement
+void test_soundness() {
+    auto fails = [](const std::string& src, const std::string& what) {
+        std::string out;
+        const auto c = compile_module(src, out);
+        check(!c.ok, what + " is refused");
+    };
+    fails("Module S1.\nTheorem mult_S_r : forall (n m : nat), eq nat (mult n (Succ m)) (plus n (mult n m)).\n"
+          "Proof.\ninduction n.\n reflexivity.\n simpl. rewrite IHn. reflexivity.\nQed.\n",
+          "the original's proof of mult_S_r");
+    fails("Module S2.\nTheorem f : forall (n : nat), eq nat (plus n Zero) (Succ n).\n"
+          "Proof.\ninduction n.\n reflexivity.\n simpl. rewrite IHn. reflexivity.\nQed.\n",
+          "a proof of n + 0 = S n");
+    fails("Module S3.\nTheorem g : forall (n : nat), eq nat n (Succ n).\nProof.\nintros n. induction n. reflexivity. simpl. rewrite IHn. reflexivity.\nQed.\n",
+          "a proof of n = S n");
+    // the kernel's checks (Asperti et al., Sadhana 2009): positivity, guarded by destructors
+    fails("Module S4.\nInductive bad : Set :=\n| c : (bad -> nat) -> bad.\n", "a non-positive inductive type");
+    fails("Module S5.\nFixpoint loop (n : nat) : nat := loop n.\n", "a fixpoint calling itself on its argument");
+    fails("Module S6.\nFixpoint f (n : nat) : nat := match n with | Zero => Zero | Succ k => f (Succ k) end.\n",
+          "a fixpoint calling itself on a larger argument");
+    std::string out;
+    check(compile_module("Module S7.\nInductive tree : Set :=\n| leaf : tree\n| node : list tree -> tree.\n"
+                         "Fixpoint half (n : nat) : nat := match n with | Zero => Zero | Succ Zero => Zero | Succ (Succ k) => Succ (half k) end.\n",
+                         out).ok,
+          "a nested inductive type, a fixpoint on a part of a part: accepted");
+}
+
+/// The recursive definitions of the prelude compute what Coq computes (not so in the original)
+void test_corrected() {
+    Repl r(Paths::standard(), false);
+    std::string out;
+    Env env;
+    std::string printed;
+    Compiled c = compile_module("Module C.\n", printed);
+    check(c.ok, "the prelude loads");
+    auto value = [&](const std::string& src) {
+        auto lexed = lex(src);
+        auto p = parse_expression(layout(std::get<std::vector<Token>>(lexed)));
+        return to_string(normalize(c.env, desugar_expression(p.expr, c.env)));
+    };
+    auto nat = [](int n) {
+        std::string s = "Coq.nat.Zero";
+        for (int i = 0; i < n; ++i) s = "(Coq.nat.Succ " + (i ? "(" + s + ")" : s) + ")";
+        return s;
+    };
+    const std::string T = "Coq.bool.true", F = "Coq.bool.false";
+    const std::vector<std::pair<std::string, std::string>> cases = {
+        {"beq_nat 3 3", T}, {"beq_nat 2 3", F}, {"beq_nat 3 2", F}, {"leb 2 3", T}, {"leb 4 3", F}, {"leb 3 3", T},
+        {"evenb 4", T}, {"evenb 5", F}, {"evenb 0", T}, {"minus 5 2", nat(3)}, {"minus 2 5", nat(0)},
+        {"max 3 7", nat(7)}, {"max 7 3", nat(7)}, {"plus 2 3", nat(5)}, {"mult 3 2", nat(6)}};
+    for (const auto& [e, want] : cases) {
+        const std::string got = value(e);
+        check(got == want, e + " = " + want + " (got " + got + ")");
+    }
+    // and the original's desugaring, as the original computes them
+    options().original_desugaring = true;
+    Compiled o = compile_module("Module O.\n", printed);
+    {
+        auto lexed = lex("beq_nat 3 3");
+        auto p = parse_expression(layout(std::get<std::vector<Token>>(lexed)));
+        check(to_string(normalize(o.env, desugar_expression(p.expr, o.env))) == F, "the original: beq_nat 3 3 = false");
+    }
+    options().original_desugaring = false;
 }
 
 // ---------------------------------------------------------------- the original's ExUnit tests
@@ -192,7 +270,10 @@ void test_head_reduction() {
 int main(int argc, char** argv) {
     dir = argc > 1 ? argv[1] : "christine";
     with_big_stack([] {
-        test_golden();
+        test_golden(true);
+        test_golden(false);
+        test_corrected();
+        test_soundness();
         test_typechecker();
         test_repl();
         test_failing_proof();

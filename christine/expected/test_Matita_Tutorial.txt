@@ -1,0 +1,26 @@
+Running Christine tests...
+⊢ Check: eq_ind
+TYPE: (A : U0) -> (x : A) -> (P : ((y : A) -> U-1)) -> (f_eq_refl : (P x)) -> (y : A) -> (t : (eq A x y)) -> P y
+⊢ Eval: add_comm (Succ (Succ Zero)) (Succ (Succ (Succ Zero)))
+TYPE: eq nat (add (Succ (Succ Zero)) (Succ (Succ (Succ Zero)))) (add (Succ (Succ (Succ Zero))) (Succ (Succ Zero)))
+EVAL: (Coq.eq.eq_refl Any ((Coq.nat.Succ ((Coq.nat.Succ ((Coq.nat.Succ ((Coq.nat.Succ ((Coq.nat.Succ Coq.nat.Zero)))))))))))
+⊢ Eval: sym_eq nat (Succ (Succ Zero)) (Succ (Succ Zero)) (eq_refl nat (Succ (Succ Zero)))
+TYPE: ((λ z : nat -> eq nat z (Succ (Succ Zero)))) (Succ (Succ Zero))
+EVAL: (Coq.eq.eq_refl (inductive Coq.nat ) ((Coq.nat.Succ ((Coq.nat.Succ Coq.nat.Zero)))))
+⊢ Eval: trans_eq nat (Succ Zero) (Succ Zero) (Succ Zero) (eq_refl nat (Succ Zero)) (eq_refl nat (Succ Zero))
+TYPE: ((λ w : nat -> eq nat (Succ Zero) w)) (Succ Zero)
+EVAL: (Coq.eq.eq_refl (inductive Coq.nat ) ((Coq.nat.Succ Coq.nat.Zero)))
+⊢ Eval: eq_f nat nat ((λ n : nat -> Succ n)) (Succ Zero) (Succ Zero) (eq_refl nat (Succ Zero))
+TYPE: ((λ z : nat -> eq nat (((λ n : nat -> Succ n)) (Succ Zero)) (((λ n : nat -> Succ n)) z))) (Succ Zero)
+EVAL: (Coq.eq.eq_refl (inductive Coq.nat ) ((Coq.nat.Succ ((Coq.nat.Succ Coq.nat.Zero)))))
+⊢ Eval: leibniz_to_eq nat (Succ (Succ (Succ Zero))) (Succ (Succ (Succ Zero))) (eq_to_leibniz nat (Succ (Succ (Succ Zero))) (Succ (Succ (Succ Zero))) (eq_refl nat (Succ (Succ (Succ Zero)))))
+TYPE: eq nat (Succ (Succ (Succ Zero))) (Succ (Succ (Succ Zero)))
+EVAL: (Coq.eq.eq_refl Any ((Coq.nat.Succ ((Coq.nat.Succ ((Coq.nat.Succ Coq.nat.Zero)))))))
+✓ OK (Matita.Tutorial)
+
+────────────────────────────────────────
+Test Summary:
+  Total:     1
+  Success:   1
+  Failures:  0
+────────────────────────────────────────

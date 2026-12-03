@@ -90,6 +90,25 @@ Cost pos(Cost a) {
     return make(Node::Kind::pos, {std::move(a)});
 }
 
+Cost log2(Cost a) {
+    if (a->kind == Node::Kind::inf) return infinite();
+    if (is_num(a)) {
+        double v = std::max(0.0, std::floor(a->value)), bits = 0;
+        while (v >= 1) {
+            v = std::floor(v / 2);
+            ++bits;
+        }
+        return num(bits);
+    }
+    return make(Node::Kind::log2, {std::move(a)});
+}
+
+double bitlen(double a) {
+    if (std::isinf(a)) return a;
+    if (std::isnan(a)) return a;
+    return a < 1 ? 0 : std::floor(std::log2(std::floor(a))) + 1;
+}
+
 Cost subst(const Cost& c, const std::map<std::string, Cost>& by) {
     switch (c->kind) {
         case Node::Kind::num:
@@ -105,6 +124,7 @@ Cost subst(const Cost& c, const std::map<std::string, Cost>& by) {
         case Node::Kind::ceil_div: return ceil_div(subst(c->kids[0], by), c->value);
         case Node::Kind::floor_div: return floor_div(subst(c->kids[0], by), c->value);
         case Node::Kind::pos: return pos(subst(c->kids[0], by));
+        case Node::Kind::log2: return log2(subst(c->kids[0], by));
     }
     return c;
 }
@@ -148,6 +168,7 @@ std::string show(const Cost& c) {
         case Node::Kind::ceil_div: return "⌈(" + show(c->kids[0]) + ")/" + num_text(c->value) + "⌉";
         case Node::Kind::floor_div: return "⌊(" + show(c->kids[0]) + ")/" + num_text(c->value) + "⌋";
         case Node::Kind::pos: return "max(0, " + show(c->kids[0]) + ")";
+        case Node::Kind::log2: return "log₂(" + show(c->kids[0]) + ")";
     }
     return "?";
 }
@@ -167,6 +188,7 @@ double eval(const Cost& c, const std::map<std::string, double>& env) {
         case Node::Kind::ceil_div: return std::ceil(eval(c->kids[0], env) / c->value);
         case Node::Kind::floor_div: return std::floor(eval(c->kids[0], env) / c->value);
         case Node::Kind::pos: return std::max(0.0, eval(c->kids[0], env));
+        case Node::Kind::log2: return bitlen(eval(c->kids[0], env));
     }
     return 0;
 }
@@ -209,21 +231,32 @@ Range bound(const Cost& c, const std::map<std::string, Range>& ranges) {
             const Range a = bound(c->kids[0], ranges);
             return {std::max(0.0, a.lo), std::max(0.0, a.hi)};
         }
+        case Node::Kind::log2: {
+            const Range a = bound(c->kids[0], ranges);
+            return {bitlen(a.lo), bitlen(a.hi)};
+        }
     }
     return {-INF, INF};
 }
 
 namespace {
 
-/// Degree in the variables (∞ for an unbounded cost).
-int degree(const Cost& c) {
+/// Degree in the variables, and the power of the logarithms (∞ for an unbounded cost).
+std::pair<int, int> degree(const Cost& c) {
     switch (c->kind) {
-        case Node::Kind::num: return 0;
-        case Node::Kind::var: return 1;
-        case Node::Kind::inf: return 1 << 20;
-        case Node::Kind::mul: return degree(c->kids[0]) + degree(c->kids[1]);
+        case Node::Kind::num: return {0, 0};
+        case Node::Kind::var: return {1, 0};
+        case Node::Kind::inf: return {1 << 20, 0};
+        case Node::Kind::log2: {
+            const auto d = degree(c->kids[0]);
+            return {0, d.first > 0 || d.second > 0 ? 1 : 0};
+        }
+        case Node::Kind::mul: {
+            const auto a = degree(c->kids[0]), b = degree(c->kids[1]);
+            return {a.first + b.first, a.second + b.second};
+        }
         default: {
-            int d = 0;
+            std::pair<int, int> d{0, 0};
             for (const Cost& k : c->kids) d = std::max(d, degree(k));
             return d;
         }
@@ -234,15 +267,18 @@ int degree(const Cost& c) {
 
 std::string big_o(const Cost& c) {
     if (!finite(c)) return "unbounded";
-    const int d = degree(c);
-    if (d == 0) return "O(1)";
+    const auto [d, l] = degree(c);
+    if (d == 0 && l == 0) return "O(1)";
     const auto vs = vars(c);
     std::string base;
     for (const auto& v : vs) base += (base.empty() ? "" : "+") + v;
     if (vs.size() > 1) base = "(" + base + ")";
-    if (d == 1) return "O(" + base + ")";
     static const char* sup[] = {"", "", "²", "³", "⁴", "⁵", "⁶", "⁷", "⁸", "⁹"};
-    return "O(" + base + (d < 10 ? sup[d] : "^" + std::to_string(d)) + ")";
+    auto power = [&](const std::string& b, int k) { return k == 1 ? b : b + (k < 10 ? sup[k] : "^" + std::to_string(k)); };
+    std::string out;
+    if (d > 0) out = power(base, d);
+    if (l > 0) out += (out.empty() ? "" : "·") + power("log " + base, l);
+    return "O(" + out + ")";
 }
 
 }  // namespace amb::cost
