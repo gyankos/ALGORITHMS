@@ -37,6 +37,7 @@
 
 #include <map>
 #include <memory>
+#include <tuple>
 #include <optional>
 #include <set>
 #include <string>
@@ -135,6 +136,8 @@ struct Block {
     int callee = 0;           ///< call: the function; next: the continuation
     std::vector<std::string> args;  ///< call: the arguments (registers)
     std::string value;        ///< ret: the register returned
+    std::vector<std::string> saved;  ///< call: the caller's registers live after it, pushed (and, on
+                                     ///< the continuation, restored in reverse)
 };
 
 struct Machine {
@@ -174,6 +177,8 @@ public:
     std::optional<Config> step(const Config& c) const;
     /// Run to the end: the result and the number of steps (blocks run)
     std::pair<BigInt, std::size_t> run(const std::vector<BigInt>& args, std::size_t max_steps = 50000000) const;
+    /// The same, with the largest bit length of the values it handled
+    std::tuple<BigInt, std::size_t, std::size_t> run_measured(const std::vector<BigInt>& args, std::size_t max_steps = 50000000) const;
 
 private:
     const Machine& m_;
@@ -188,6 +193,11 @@ struct Certificate {
     std::vector<std::string> notes;
 };
 Certificate certify(const Program& p, const Machine& m);
+/// When the bound is not polynomial (fact), but the arguments range over a finite box (the
+/// contract): the worst case over every input of the box, by running the machine (COtt) on each
+/// -- exact, hence certified.  nullopt if the box is too large (more than `limit` inputs).
+std::optional<Certificate> certify_by_enumeration(const Program& p, const Machine& m,
+                                                  const std::vector<std::pair<long long, long long>>& box, std::size_t limit = 20000);
 
 // ---------------------------------------------------------------- While
 

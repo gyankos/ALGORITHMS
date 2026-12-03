@@ -1062,6 +1062,16 @@ std::pair<std::size_t, std::size_t> run_lengths(const Graph& g) {
 std::string Report::to_string() const {
     std::ostringstream o;
     o << "architecture " << architecture << "\n";
+    if (!christine.empty()) {
+        o << "\n== Christine, compiled into the services (private functions)\n";
+        for (const auto& f : christine) {
+            o << "  " << f.service << ": " << f.name << " : " << f.type << (f.theorem ? "   (a theorem: returns 1)" : "") << "\n";
+            o << "      called from";
+            for (const auto& c : f.called_from) o << " " << c;
+            o << "\n      certified: at most " << f.cost << " blocks   " << f.big_o << "\n";
+            for (const auto& n : f.notes) o << "      note: " << n << "\n";
+        }
+    }
     if (placement) o << "\n== placement of the activities (the hub ontology of the rules, aligned with the services)\n"
                       << placement->to_string(placement->spec);
     if (synthesis) {

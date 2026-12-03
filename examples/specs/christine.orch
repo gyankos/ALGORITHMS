@@ -1,0 +1,60 @@
+// Christine in a microservice: functions and a proven theorem of a Christine module, called
+// from the While body of a service's function, compiled into the service (private: not in
+// its API, not aligned, not callable by clients), with a certified cost.
+//   - Coq.minus, beq_nat: the prelude's (recursion on Peano numbers, the result in a register)
+//   - Stats.sum_upto: a list built and folded (the general encoding: pairs)
+//   - Stats.fact: no polynomial bound (fact k · k), certified by running the machine on the
+//     inputs of the contract (requires b in [0, 5] exact)
+//   - Stats.plus_0_r: a theorem (its proof erased): returns 1
+architecture ChristineStats;
+
+christine {
+Module Stats.
+
+Fixpoint upto (n : nat) : list nat :=
+  match n with
+  | Zero => nil nat
+  | Succ k => cons nat k (upto k)
+  end.
+
+Fixpoint sum (l : list nat) : nat :=
+  match l with
+  | nil => Zero
+  | cons x xs => plus x (sum xs)
+  end.
+
+Definition sum_upto (n : nat) : nat := sum (upto n).
+
+Fixpoint fact (n : nat) : nat :=
+  match n with
+  | Zero => Succ Zero
+  | Succ k => mult (Succ k) (fact k)
+  end.
+
+Theorem plus_0_r : forall (n : nat), eq nat (plus n Zero) n.
+Proof.
+induction n.
+ reflexivity.
+ simpl. rewrite IHn. reflexivity.
+Qed.
+}
+
+location L;
+
+service Calc at L {
+  local r : INTEGER;
+  local ok : INTEGER;
+  function compute(a : INTEGER, b : INTEGER) -> INTEGER
+    requires a in [0, 5] exact;
+    requires b in [0, 5] exact;
+  {
+    r := Coq.minus(a, b) + Stats.fact(b) + Stats.sum_upto(a);
+    ok := Stats.plus_0_r(a);
+    if (Coq.beq_nat(a, b) == 1) { r := r + 100; }
+    return r + ok;
+  }
+}
+
+intent user : Calc.compute(4, 3);
+
+property answered : eventually <event "user.done"> tt;

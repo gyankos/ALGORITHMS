@@ -92,6 +92,37 @@ async def main(shots):
             steps = await pg.evaluate("runsView.replay.steps")
             assert steps["player"] > 0 and sum(steps.values()) == 40, steps
             await shot("replay")
+            # a fully declarative specification: the ontology its TBox describes
+            await pg.goto(f"http://127.0.0.1:{PORT}/?file=ecs_declarative.orch&compile=1")
+            await pg.wait_for_function("typeof ide !== 'undefined' && ide.compiled", timeout=600000)
+            os_ = await pg.evaluate("ide.compiled.deployed.ontologies.map(o => [o.name, o.derived, o.concepts.map(c => c.name)])")
+            assert os_ and os_[0][0] == "TBox" and os_[0][1] and "Entity" in os_[0][2] and "Position" in os_[0][2], os_
+            await pg.evaluate("ide.showTab('onto')")
+            await pg.wait_for_timeout(2000)
+            assert "derived from the TBox" in await pg.inner_text("#view-onto")
+            await shot("onto_tbox")
+            # Christine: a module injected, compiled into the service; its tab; a module that does not check
+            await pg.goto(f"http://127.0.0.1:{PORT}/?file=christine_injected/stats.orch&compile=1")
+            await pg.wait_for_function("typeof ide !== 'undefined' && ide.compiled", timeout=600000)
+            names = await pg.evaluate("ide.compiled.report.christine.map(f => f.name)")
+            assert sorted(names) == ["Coq.beq_nat", "Coq.minus", "Stats.fact", "Stats.plus_0_r", "Stats.sum_upto"], names
+            await pg.evaluate("ide.showTab('christine')")
+            await pg.wait_for_timeout(1500)
+            assert await pg.locator("#view-christine .chr-function").count() == 5
+            assert "private function" in await pg.inner_text("#view-christine")
+            await shot("christine")
+            await pg.evaluate("ide.openFile(ide.absolute('christine_injected/Stats.christine'))")
+            await pg.wait_for_timeout(500)
+            assert await pg.evaluate("ide.editor.getModel().getLanguageId()") == "christine"
+            await pg.evaluate("const m = ide.editor.getModel(); const l = m.getLinesContent().findIndex(x => x.includes('eq nat (plus n Zero) n.')) + 1; "
+                              "const c = m.getLineContent(l).indexOf('n.') + 1; m.applyEdits([{range: new ide.monaco.Range(l, c, l, c + 1), text: '(Succ n)'}]);")
+            await pg.evaluate("ide.compiled = null; ide.compileNow()")
+            await pg.wait_for_function("ide.compiled", timeout=600000)
+            assert any("does not check" in e for e in await pg.evaluate("ide.compiled.report.errors"))
+            markers = await pg.evaluate("ide.monaco.editor.getModelMarkers({}).map(m => [m.resource.path.split('/').pop(), m.startLineNumber])")
+            assert any(m[0] == "Stats.christine" for m in markers), markers
+            await shot("christine_error")
+            await pg.evaluate("ide.editor.getModel().undo()")
             assert not errors, errors
             await b.close()
     finally:

@@ -14,6 +14,8 @@ This acronym stands for:
 
  ☑ **I**nference of Complexity / Small-Step Semantics (SOS)
 
+ ☑ **T**heorem proving (`include/christine`, `christine/`): a C++ port of the whole [Christine](https://github.com/groupoid/christine) theorem prover (CoC + CIC in Coq 6.3 syntax, with tactics), its desugaring corrected as Coq's, Leibniz equality and elimination principles as in Matita, the NCic kernel's positivity and guardedness checks; its functions and proven theorems called from the microservices' While bodies, compiled into them, with a certified cost (see [Christine](#christine-a-theorem-prover-in-the-orchestration-language)).
+
  ☑ **H**ennessy-Milner Logic
 
  ☑ **M**onotone Frameworks: (`include/mdf`) the monotone dataflow frameworks (AE, RD, VB, LV) for the While language, both as a faithful port of the Matita original and as corrected textbook analyses.
@@ -1171,7 +1173,10 @@ seven files.
    * The right pane lists every correspondence with its cost, the probes resolved by
      alignment, and the connections between services with the alignments they rest on.
    * Ctrl+click on a concept or field goes to its declaration in the Specification view.
-3. **Ontologies.** An accordion with one entity-relationship diagram per ontology:
+3. **Ontologies.** An accordion with one entity-relationship diagram per ontology (for a fully
+   declarative specification, which declares none, the ontology its TBox describes: its
+   concepts, a field per role restriction, inverse roles on their fillers, `C ⊑ D` drawn as an
+   "is a" arrow):
    * concepts are entities;
    * native fields are attributes, with a double border for lists;
    * fields typed by another concept are relationships, 1:1 or 1:N for lists.
@@ -1206,9 +1211,121 @@ seven files.
    * During the replay, a service expands when it is called and collapses when its calls have
      returned. The pane shows each user's open calls, the registers (changed ones highlighted),
      and the cost so far for each user (steps, fee) next to the certified bound.
-6. **Report.** The report of `orchestrate`.
+6. **Christine.** The Christine functions called by each service, compiled into it (see
+   [Christine](#christine-a-theorem-prover-in-the-orchestration-language)).
+7. **Report.** The report of `orchestrate`.
 
 `tools/ide/test_ide.py` drives Chromium through all of this with playwright.
+
+## Christine: a theorem prover in the orchestration language
+
+`include/christine`, `src/christine`, `christine/` (the library and the tests),
+`tools/christine.cpp`.  A C++ port of the whole of
+[Christine](https://github.com/groupoid/christine) 0.3.11 (Groupoid Infinity, DHARMA License):
+the lexer and layout, the parser of its Coq 6.3 syntax, the desugaring, the type checker of
+its calculus of inductive constructions (CoC + CIC), the tactics, the module loader, and the
+REPL.
+
+```
+christine                          the REPL: Theorem … tactics … Qed., Print, expressions, :trace e
+christine test FILE…               checks modules, printing what `mix christine.test` prints
+christine --original test FILE…    the same, desugaring as the original does
+```
+
+**Faithful, then corrected.** With `--original` (`christine::options().original_desugaring`) the
+port prints, byte for byte, what the original prints on its library and tests (`christine/golden`,
+captured from `mix christine.test`).  The original has bugs, which the default mode corrects
+(`christine/expected` holds its outputs; `christine/corrected` the original's test proofs that
+were only accepted because of them):
+
+| the original | corrected |
+|---|---|
+| a recursive call `f … k …` becomes the induction hypothesis `ih_k`, computed with the outer call's other arguments: `beq_nat 3 3 = false`, `minus 5 2 = 5`, `max 3 7 = 10` | a recursive definition is a fixpoint whose recursive calls stay calls, unfolded when the decreasing argument is a constructor (Coq's guarded reduction) |
+| for each constructor, the first branch naming it (`Succ Zero` hides `Succ (Succ k)`); no variable or `_` patterns | nested, numeric, variable and wildcard patterns compiled row by row into eliminators |
+| `induction` substitutes the case into its own binders: the hypothesis `IHn` *is* the goal, so any step closes with `rewrite IHn` (three test proofs relied on it) | sound induction hypotheses |
+| `rewrite` proves with a placeholder (`rewrite_H …`) | the first instance rewritten, all its occurrences replaced, proved by `eq_ind` (under the goal's ∀ binders) |
+| no elimination principles | `I_ind`, `I_rect` generated from each inductive type's arity, as Matita and Coq do: `eq_ind : ∀A x. ∀P : A → Prop. P x → ∀y. eq A x y → P y` (Leibniz) |
+| `intro y` on `∀x, P x` leaves `P x`; an eliminator drops its arguments | renamed; applied |
+
+Also added: the tactics `change` (Matita's `change with`), `elim`, `unfold`; the kernel checks of
+Asperti, Ricciotti, Sacerdoti Coen, Tassi, *A compact kernel for the calculus of inductive
+constructions* (Sadhana 2009): strict positivity of the constructors (§6.2) and *guarded by
+destructors* (§6.3: every recursive call on a variable taken apart from the same parameter).
+With them a definition is total, and a proof computes: `plus_comm 2 3`, `mult_plus_distr_l 2 1 1`
+reduce to `eq_refl`.  `christine/corrected/test/Matita/Tutorial.christine` checks the examples of
+the Matita tutorial (Asperti, Ricciotti, Sacerdoti Coen, JFR 2014): `opposite`, `add_comm`,
+`sym_eq`, `trans_eq`, `eq_f` by `eq_ind`, Leibniz's equality `∀P. P x → P y` equivalent to `eq`,
+`not_eq_O_S` by strong elimination.
+
+**COtt.** `christine::HeadReduction` (`include/christine/semantics.hpp`) is the head reduction
+as a COtt small-step semantics (δ, ζ, β, μ, ι, ν, κ); `:trace e` in the REPL prints its steps.
+
+### In the orchestration language (an optional extension)
+
+```
+christine { Module Stats. … }         a module, in Christine's syntax
+christine "Stats.christine";          a module's file
+@inject "Stats.christine";            the same: an injected .christine file is a module
+… r := Stats.sum_upto(a) + Coq.minus(a, b); ok := Stats.plus_0_r(a); …
+```
+
+The modules are checked by Christine first: one that does not check stops everything, with the
+error at its declaration in its file (in the IDE, a marker there).  Their functions and proven
+theorems are called from the While bodies of the services' functions -- `M.f(…)`, or `f(…)`
+when `f` is not a function of the language (`fact` is the language's: `Stats.fact` is
+Christine's) -- and only there; Christine calls only Christine.  Each call is compiled into the
+calling service (`spec/christine.hpp`): private code in private registers, not in the
+service's API, not aligned, not callable by clients.
+
+* **Extraction.** The definition is lowered to a first-order functional program: types and
+  proofs erased (parameters whose type is a sort or a proposition), non-recursive definitions
+  inlined, fixpoints specialised for the functions they are given (`map f l`), eliminators as
+  matches.  A theorem is a proposition: its proof is erased, and the call returns 1.
+* **Data.** Every value is a natural number: a Peano type is its numeral, an enumeration
+  (`bool`) its constructor's index, any other inductive type the pairing
+  ⟨c, ⟨a1, ⟨…, ak⟩⟩⟩ with ⟨x, y⟩ = [K zeros][1][L in K bits][x in L bits][y] (L the bit length of
+  x, K that of L): additive in its components up to 2·log log, so a list of n elements takes
+  O(n) bits.  Arguments are taken as ⌊max(0, x)⌋.
+* **Execution.** The program is compiled to blocks; a call pushes the registers live after it
+  and its continuation on a stack (one number).  One step runs one block: the machine is a COtt
+  small-step semantics (`spec::chr::BlockMachine`), and the While code is the same machine,
+  `while (pc != 0) { if (pc <= m) … }`, one iteration per block.
+* **Cost: CerCo on Christine.** A total function has a bound in its arguments: at most
+  (size of the decreasing argument + 1) activations (its value for a Peano type, its bit length
+  -- at least its nodes -- otherwise), each running its blocks and its other calls; the sizes of
+  the other arguments and of the results are bounded along the recursion (an argument grows by
+  at most a constant per level; a result is a base case plus a constant per level).  When a
+  result or an argument also grows by α·log₂ of itself (a pair whose first component is the
+  recursive result: a tree's left part), the Master theorem's first case (Akra–Bazzi, the
+  parts disjoint) gives a linear bound: S ≤ A + B·log₂(S + 1) ⇒ S ≤ 2A + 4B·log₂(4B + 2) + 2
+  (checked on a grid by the tests).  The bound is attached to the generated loops
+  (`Statement::bound`, `amb::arch::Stm::bound`), and the CerCo certifier uses it where it finds
+  no counter.  Where no polynomial bound exists (`fact`: `fact k · k`; `full`: two calls on the
+  same part) but the contract bounds the arguments, the worst case is certified by running the
+  machine on every input of the contract.  The tests check that the COtt steps never exceed the
+  bound, and that the machine, the reference semantics and Christine's own evaluation agree.
+
+`examples/specs/christine.orch` (`christine_injected/` with the module injected):
+
+```
+== Christine, compiled into the services (private functions)
+  Calc: Coq.minus : (n : nat) -> (m : nat) -> nat
+      called from Calc.compute
+      certified: at most 10·@0 + 12 blocks   O(@0)
+  Calc: Stats.fact : (n : nat) -> nat
+      note: certified by running the machine (COtt) on each of the 6 inputs of the contract: at most 950 blocks
+  Calc: Stats.plus_0_r : (n : nat) -> eq nat (plus n Zero) n   (a theorem: returns 1)
+  Calc: Stats.sum_upto : (n : nat) -> nat
+      certified: at most … blocks   O(@0²·log @0)
+  …
+  user (Calc.compute) answers: 14
+```
+
+The bounds are sound, and loose: an iteration of the machine is charged its costliest block.
+In the IDE, the **Christine** tab shows, per service, the private While function of each
+Christine function it calls, its type, the extracted program, its certified bound and its
+notes; `.christine` files are edited with Christine's highlighting.
+
 
 ## Small-step semantics of the While language (on COtt)
 
@@ -1561,3 +1678,7 @@ came from `theory_of_concurrent_systems`, and the COtt files (`include/operation
 `LogDS/COtt`. Both are licensed "GPL version 2 or (at your option) any later version"
 (`LICENSE`), which allows distributing them as part of this GPLv3 project.
 Original Matita code and CCS/HML code © Giacomo Bergami.
+The Christine port (`include/christine`, `src/christine`, `tools/christine.cpp`) follows
+[groupoid/christine](https://github.com/groupoid/christine), © 2015–2026 Groupoid Infinity,
+DHARMA License (`christine/LICENSE`); its library and test files (`christine/lib`,
+`christine/test`) are the original's, under that license.

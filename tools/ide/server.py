@@ -99,7 +99,7 @@ def files():
     """The specification files under the root (relative paths)."""
     out = []
     for p in sorted(ROOT.rglob("*")):
-        if p.is_file() and p.suffix in (".orch", ".txt", ".spec") and "node_modules" not in p.parts:
+        if p.is_file() and p.suffix in (".orch", ".txt", ".spec", ".christine") and "node_modules" not in p.parts:
             out.append(str(p.relative_to(ROOT)))
     return {"root": str(ROOT), "files": out}
 

@@ -24,6 +24,8 @@ function registerOrchestration(monaco, ide) {
     tokenizer: {
       root: [
         [/[@]inject\b/, "keyword.directive"],
+        // christine { … }: a module of the Christine theorem prover, in its own (Coq 6.3) syntax
+        [/(christine)(\s*)(\{)/, ["keyword", "", { token: "@brackets", next: "@christine" }]],
         [/[A-Za-z_]\w*/, { cases: { "@keywords": "keyword", "@types": "type", "@templates": "type.identifier", "@default": "identifier" } }],
         { include: "@whitespace" },
         [/[{}()[\]]/, "@brackets"],
@@ -31,9 +33,40 @@ function registerOrchestration(monaco, ide) {
         [/\d+(\.\d+)?/, "number"],
         [/"/, { token: "string.quote", next: "@string" }],
       ],
+      christine: [
+        [/\(\*/, "comment", "@ccomment"],
+        [/\{/, { token: "@brackets", next: "@christine" }],
+        [/\}/, { token: "@brackets", next: "@pop" }],
+        [/\b(Module|Inductive|Definition|Fixpoint|Theorem|Lemma|Proof|Qed|Axiom|Check|Eval|Print|Import|Require|match|with|end|fun|forall|exists|let|in|if|then|else|Prop|Type|Set)\b/, "keyword.christine"],
+        [/\b(intros?|simpl|reflexivity|rewrite|induction|destruct|elim|exact|apply|split|left|right|assumption|discriminate|inversion|assert|unfold|change|ring|intuition)\b/, "type.identifier"],
+        [/"[^"]*"/, "string"],
+        [/\d+/, "number"],
+        [/[^{}(\s]+|\(|\s+/, "christine"],
+      ],
+      ccomment: [[/[^(*]+/, "comment"], [/\(\*/, "comment", "@push"], [/\*\)/, "comment", "@pop"], [/[(*]/, "comment"]],
       string: [[/[^\\"]+/, "string"], [/\\./, "string.escape"], [/"/, { token: "string.quote", next: "@pop" }]],
       whitespace: [[/[ \t\r\n]+/, ""], [/\/\*/, "comment", "@comment"], [/\/\/.*$/, "comment"]],
       comment: [[/[^/*]+/, "comment"], [/\*\//, "comment", "@pop"], [/[/*]/, "comment"]],
+    },
+  });
+  // Christine modules (.christine, injected): the Christine rules of the orchestration's tokenizer
+  monaco.languages.register({ id: "christine", extensions: [".christine"] });
+  monaco.languages.setLanguageConfiguration("christine", {
+    comments: { blockComment: ["(*", "*)"] },
+    brackets: [["(", ")"], ["{", "}"]],
+    autoClosingPairs: [{ open: "(", close: ")" }, { open: '"', close: '"' }],
+  });
+  monaco.languages.setMonarchTokensProvider("christine", {
+    tokenizer: {
+      root: [
+        [/\(\*/, "comment", "@ccomment"],
+        [/\b(Module|Inductive|Definition|Fixpoint|Theorem|Lemma|Proof|Qed|Axiom|Check|Eval|Print|Import|Require|match|with|end|fun|forall|exists|let|in|if|then|else|Prop|Type|Set)\b/, "keyword.christine"],
+        [/\b(intros?|simpl|reflexivity|rewrite|induction|destruct|elim|exact|apply|split|left|right|assumption|discriminate|inversion|assert|unfold|change|ring|intuition)\b/, "type.identifier"],
+        [/"[^"]*"/, "string"],
+        [/\d+/, "number"],
+        [/[A-Za-z_][\w'.]*/, "christine"],
+      ],
+      ccomment: [[/[^(*]+/, "comment"], [/\(\*/, "comment", "@push"], [/\*\)/, "comment", "@pop"], [/[(*]/, "comment"]],
     },
   });
   monaco.editor.defineTheme("orchestration", {
@@ -41,6 +74,8 @@ function registerOrchestration(monaco, ide) {
     rules: [
       { token: "keyword", foreground: "0000c0", fontStyle: "bold" },
       { token: "keyword.directive", foreground: "a000a0", fontStyle: "bold" },
+      { token: "keyword.christine", foreground: "7a2fb0", fontStyle: "bold" },
+      { token: "christine", foreground: "333366" },
       { token: "type", foreground: "007070" },
       { token: "type.identifier", foreground: "8a4b00", fontStyle: "bold" },
       { token: "string", foreground: "a31515" },

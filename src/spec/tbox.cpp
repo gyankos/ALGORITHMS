@@ -615,3 +615,128 @@ TBoxReport reason(const Specification& s) {
 
 }  // namespace tbox
 }  // namespace spec
+
+namespace spec::tbox {
+
+std::optional<OntologyDecl> ontology_of_tbox(const Specification& s, const std::string& name) {
+    if (s.tbox.empty()) return std::nullopt;
+    struct Field {
+        std::string type;  ///< INTEGER, STRING, … or CONCEPT "D"
+        bool list = true;
+    };
+    std::vector<std::string> order;
+    std::map<std::string, std::map<std::string, Field>> concepts;
+    std::map<std::string, std::vector<std::string>> field_order;
+    auto concept_ = [&](const std::string& c) {
+        if (!concepts.contains(c)) {
+            concepts[c];
+            order.push_back(c);
+        }
+    };
+    auto field = [&](const std::string& c, const std::string& f, const std::string& type, bool single) {
+        concept_(c);
+        auto& fs = concepts[c];
+        if (!fs.contains(f)) {
+            fs[f] = Field{type, !single};
+            field_order[c].push_back(f);
+        } else {
+            if (single) fs[f].list = false;
+            if (fs[f].type == "STRING" && type.rfind("CONCEPT", 0) == 0) fs[f].type = type;
+        }
+    };
+    std::set<std::string> functional_inverse, functional;
+    for (const auto& a : s.tbox)
+        if (a.kind == Axiom::Kind::functional && !a.roles.empty()) (a.roles[0].inverse ? functional_inverse : functional).insert(a.roles[0].name);
+    std::function<void(const std::string&, const DLConcept&)> restrict = [&](const std::string& c, const DLConcept& x) {
+        switch (x.kind) {
+            case DLConcept::Kind::name: concept_(x.name); return;
+            case DLConcept::Kind::conjunction:
+            case DLConcept::Kind::disjunction:
+                for (const auto& k : x.kids) restrict(c, k);
+                return;
+            case DLConcept::Kind::some:
+            case DLConcept::Kind::only:
+            case DLConcept::Kind::atleast:
+            case DLConcept::Kind::atmost:
+            case DLConcept::Kind::exactly: {
+                const bool single = ((x.kind == DLConcept::Kind::exactly || x.kind == DLConcept::Kind::atmost) && x.n <= 1) || functional.contains(x.role.name);
+                std::string type = "STRING";
+                std::optional<std::string> target;
+                if (!x.kids.empty()) {
+                    const DLConcept& f = x.kids[0];
+                    if (f.kind == DLConcept::Kind::name) target = f.name;
+                    else if (f.kind == DLConcept::Kind::datatype) type = onto::to_string(f.type);
+                    else if (f.kind == DLConcept::Kind::values)
+                        type = !f.values.empty() && f.values[0].number ? "DOUBLE" : "STRING";
+                    else restrict(c, f);
+                }
+                if (target) concept_(*target);
+                if (x.role.inverse) {
+                    // ∃R⁻.D on C: D has R, valued in C
+                    if (target) field(*target, x.role.name, "CONCEPT \"" + c + "\"", false);
+                } else {
+                    field(c, x.role.name, target ? "CONCEPT \"" + *target + "\"" : type, single);
+                }
+                return;
+            }
+            case DLConcept::Kind::values: return;
+            default:
+                for (const auto& k : x.kids) restrict(c, k);
+                return;
+        }
+    };
+    for (const auto& a : s.tbox) {
+        switch (a.kind) {
+            case Axiom::Kind::sub:
+            case Axiom::Kind::equiv:
+            case Axiom::Kind::entails: {
+                if (a.concepts.size() < 2 || a.concepts[0].kind != DLConcept::Kind::name) {
+                    for (const auto& x : a.concepts)
+                        if (x.kind == DLConcept::Kind::name) concept_(x.name);
+                    break;
+                }
+                const std::string& c = a.concepts[0].name;
+                concept_(c);
+                const DLConcept& r = a.concepts[1];
+                auto isa = [&](const DLConcept& x) {
+                    if (x.kind == DLConcept::Kind::name && a.kind != Axiom::Kind::entails) field(c, "isa", "CONCEPT \"" + x.name + "\"", true);
+                };
+                if (r.kind == DLConcept::Kind::conjunction)
+                    for (const auto& k : r.kids) isa(k);
+                else isa(r);
+                restrict(c, r);
+                break;
+            }
+            case Axiom::Kind::disjoint:
+            case Axiom::Kind::model:
+                for (const auto& x : a.concepts)
+                    if (x.kind == DLConcept::Kind::name) concept_(x.name);
+                break;
+            case Axiom::Kind::key:
+                if (!a.concepts.empty() && a.concepts[0].kind == DLConcept::Kind::name)
+                    for (const auto& r : a.roles)
+                        if (!r.inverse) field(a.concepts[0].name, r.name, "STRING", true);
+                break;
+            default: break;
+        }
+    }
+    if (concepts.empty()) return std::nullopt;
+    std::ostringstream o;
+    o << "\"" << name << "\" {\n";
+    for (const auto& c : order) {
+        o << "  concept \"" << c << "\" {";
+        for (const auto& f : field_order[c]) {
+            const Field& d = concepts[c][f];
+            o << " \"" << f << "\": " << (d.list ? "LIST " : "") << d.type;
+        }
+        o << " }\n";
+    }
+    o << "}";
+    OntologyDecl d;
+    d.name = name;
+    d.text = o.str();
+    return d;
+}
+
+}  // namespace spec::tbox
+

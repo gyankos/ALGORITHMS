@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <optional>
 #include <sstream>
 
 namespace amb::cost {
@@ -31,11 +32,57 @@ Cost num(double v) { return make(Node::Kind::num, {}, v); }
 Cost var(std::string name) { return make(Node::Kind::var, {}, 0, std::move(name)); }
 Cost infinite() { return make(Node::Kind::inf, {}); }
 
+namespace {
+void sum_operands(const Cost& c, double k, std::vector<std::pair<double, Cost>>& out) {
+    if (c->kind == Node::Kind::add) {
+        sum_operands(c->kids[0], k, out);
+        sum_operands(c->kids[1], k, out);
+    } else if (c->kind == Node::Kind::mul && c->kids[0]->kind == Node::Kind::num) {
+        sum_operands(c->kids[1], k * c->kids[0]->value, out);
+    } else {
+        out.emplace_back(k, c);
+    }
+}
+}  // namespace
+
 Cost add(Cost a, Cost b) {
     if (a->kind == Node::Kind::inf || b->kind == Node::Kind::inf) return infinite();
     if (is_num(a) && is_num(b)) return num(a->value + b->value);
     if (is_num(a, 0)) return b;
     if (is_num(b, 0)) return a;
+    {
+        // like terms collected: k·x + k'·x = (k + k')·x, one constant, last
+        std::vector<std::pair<double, Cost>> ops;
+        sum_operands(a, 1, ops);
+        sum_operands(b, 1, ops);
+        std::vector<std::pair<double, Cost>> terms;
+        std::vector<std::string> keys;
+        double constant = 0;
+        for (const auto& [k, t] : ops) {
+            if (is_num(t)) {
+                constant += k * t->value;
+                continue;
+            }
+            const std::string key = show(t);
+            auto it = std::find(keys.begin(), keys.end(), key);
+            if (it == keys.end()) {
+                keys.push_back(key);
+                terms.emplace_back(k, t);
+            } else {
+                terms[static_cast<std::size_t>(it - keys.begin())].first += k;
+            }
+        }
+        if (terms.size() < ops.size() - (constant != 0 ? 0 : 0)) {
+            Cost r;
+            for (const auto& [k, t] : terms) {
+                if (k == 0) continue;
+                const Cost term = k == 1 ? t : make(Node::Kind::mul, {num(k), t});
+                r = r ? make(Node::Kind::add, {r, term}) : term;
+            }
+            if (!r) return num(constant);
+            return constant != 0 ? make(Node::Kind::add, {r, num(constant)}) : r;
+        }
+    }
     if (is_num(a) && !is_num(b)) std::swap(a, b);  // constants last
     // (x + k) + k' = x + (k + k'): one constant per sum
     if (is_num(b) && a->kind == Node::Kind::add && is_num(a->kids[1]))
@@ -62,11 +109,73 @@ Cost mul(Cost a, Cost b) {
     return make(Node::Kind::mul, {std::move(a), std::move(b)});
 }
 
+namespace {
+/// Never negative: a non-negative constant, max(0, ·), a bit length, and their sums, products, maxima
+bool nonneg(const Cost& c) {
+    switch (c->kind) {
+        case Node::Kind::num: return c->value >= 0;
+        case Node::Kind::pos:
+        case Node::Kind::log2:
+        case Node::Kind::inf: return true;
+        case Node::Kind::add:
+        case Node::Kind::mul: return nonneg(c->kids[0]) && nonneg(c->kids[1]);
+        case Node::Kind::max: return nonneg(c->kids[0]) || nonneg(c->kids[1]);
+        case Node::Kind::ceil_div:
+        case Node::Kind::floor_div: return nonneg(c->kids[0]);
+        default: return false;
+    }
+}
+void max_operands(const Cost& c, std::vector<Cost>& out) {
+    if (c->kind == Node::Kind::max) {
+        max_operands(c->kids[0], out);
+        max_operands(c->kids[1], out);
+    } else if (c->kind == Node::Kind::pos) {
+        out.push_back(num(0));
+        max_operands(c->kids[0], out);
+    } else {
+        out.push_back(c);
+    }
+}
+}  // namespace
+
 Cost max(Cost a, Cost b) {
     if (a->kind == Node::Kind::inf || b->kind == Node::Kind::inf) return infinite();
     if (is_num(a) && is_num(b)) return num(std::max(a->value, b->value));
     if (show(a) == show(b)) return a;
-    return make(Node::Kind::max, {std::move(a), std::move(b)});
+    // flattened: the operands once each, the constants as one
+    std::vector<Cost> ops, kept;
+    max_operands(a, ops);
+    max_operands(b, ops);
+    std::optional<double> k;
+    std::set<std::string> seen;
+    for (const auto& o : ops) {
+        if (is_num(o)) {
+            k = k ? std::max(*k, o->value) : o->value;
+            continue;
+        }
+        if (seen.insert(show(o)).second) kept.push_back(o);
+    }
+    // x is dropped beside x + c (c ≥ 0)
+    {
+        std::vector<Cost> undominated;
+        for (const auto& o : kept) {
+            const std::string so = show(o);
+            bool dominated = false;
+            for (const auto& p : kept)
+                if (p != o && p->kind == Node::Kind::add && is_num(p->kids[1]) && p->kids[1]->value >= 0 && show(p->kids[0]) == so) dominated = true;
+            if (!dominated) undominated.push_back(o);
+        }
+        kept = undominated;
+    }
+    const bool all_nonneg = std::all_of(kept.begin(), kept.end(), [](const Cost& o) { return nonneg(o); });
+    if (k && !(all_nonneg && *k <= 0 && !kept.empty())) {
+        if (*k == 0 && kept.size() == 1) return make(Node::Kind::pos, {kept[0]});
+        kept.push_back(num(*k));
+    }
+    if (kept.empty()) return num(0);
+    Cost r = kept[0];
+    for (std::size_t i = 1; i < kept.size(); ++i) r = make(Node::Kind::max, {r, kept[i]});
+    return r;
 }
 
 Cost ceil_div(Cost a, double c) {
@@ -87,11 +196,13 @@ Cost pos(Cost a) {
     if (a->kind == Node::Kind::inf) return infinite();
     if (is_num(a)) return num(std::max(0.0, a->value));
     if (a->kind == Node::Kind::pos) return a;
+    if (a->kind == Node::Kind::log2) return a;
     return make(Node::Kind::pos, {std::move(a)});
 }
 
 Cost log2(Cost a) {
     if (a->kind == Node::Kind::inf) return infinite();
+    if (a->kind == Node::Kind::pos) return log2(a->kids[0]);  // (the bit length of a negative number is 0)
     if (is_num(a)) {
         double v = std::max(0.0, std::floor(a->value)), bits = 0;
         while (v >= 1) {

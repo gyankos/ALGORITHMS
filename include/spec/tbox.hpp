@@ -75,4 +75,11 @@ private:
 /// Reason about the TBox of a specification (if any).
 TBoxReport reason(const Specification& s);
 
+/// The ontology a TBox describes, when the specification declares none (a fully declarative
+/// one): every concept it names, with a field per role restricting it -- R : CONCEPT "D" for
+/// ∃/∀/≥/≤/= R.D (a LIST unless at most one), a native field for a data role (= 1 Id) or a
+/// value set, the field of D for an inverse role ∃R⁻.D on C (D has R : LIST CONCEPT C), the
+/// keys' roles, and "isa" : CONCEPT "D" for C ⊑ D.  nullopt without a TBox.
+std::optional<OntologyDecl> ontology_of_tbox(const Specification& s, const std::string& name = "TBox");
+
 }  // namespace spec::tbox

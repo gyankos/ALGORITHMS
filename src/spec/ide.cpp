@@ -1,6 +1,7 @@
 // formallogic -- the exports of the IDE and dashboard (see spec/ide.hpp).
 // GNU GPL v3 or later (see COPYING).
 #include "spec/ide.hpp"
+#include "spec/tbox.hpp"
 
 #include <algorithm>
 #include <filesystem>
@@ -124,7 +125,15 @@ Value symbols(const Specification& s) {
         locations.push(Value::object().set("name", l.name).set("variables", vs));
     }
     Value ontologies = Value::array();
-    for (const auto& o : s.ontologies) {
+    // a fully declarative specification declares none: the ontology its TBox describes
+    std::vector<OntologyDecl> shown = s.ontologies;
+    bool derived = false;
+    if (shown.empty())
+        if (auto t = tbox::ontology_of_tbox(s)) {
+            shown.push_back(*t);
+            derived = true;
+        }
+    for (const auto& o : shown) {
         Value cs = Value::array();
         try {
             const auto on = onto::Ontology::parse(o.text);
@@ -140,7 +149,7 @@ Value symbols(const Specification& s) {
             }
         } catch (const std::exception&) {
         }
-        ontologies.push(Value::object().set("name", o.name).set("concepts", cs));
+        ontologies.push(Value::object().set("name", o.name).set("concepts", cs).set("derived", derived));
     }
     Value intents = Value::array();
     for (const auto& i : s.intents) {
@@ -603,6 +612,22 @@ Value report(const Report& r) {
         .set("pruned", strings(r.pruned))
         .set("generation", gen_)
         .set("placement", r.placement ? Value(r.placement->to_string(r.placement->spec)) : Value())
+        .set("christine", [&] {
+            Value a = Value::array();
+            for (const auto& f : r.christine)
+                a.push(Value::object()
+                           .set("service", f.service)
+                           .set("name", f.name)
+                           .set("type", f.type)
+                           .set("ir", f.ir)
+                           .set("code", f.code)
+                           .set("cost", f.cost)
+                           .set("big_o", f.big_o)
+                           .set("theorem", f.theorem)
+                           .set("called_from", strings(f.called_from))
+                           .set("notes", strings(f.notes)));
+            return a;
+        }())
         .set("text", r.to_string());
 }
 

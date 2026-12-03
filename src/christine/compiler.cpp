@@ -613,6 +613,7 @@ Compiled compile_module(const std::string& source, std::string& out, const Paths
         return c;
     }
     c.ok = true;
+    c.env.deadline.reset();  // (the time limit is the compilation's, not its users')
     c.module = desugared.name;
     c.desugared = desugared;
     return c;

@@ -59,11 +59,13 @@ const ide = {
   },
 
   // ------------------------------------------------------------ files and models
+  /// a Christine module (injected with @inject "file.christine") is edited as Christine
+  languageOf(path) { return /\.christine$/.test(path) ? "christine" : "orchestration"; },
   async ensureModel(path) {
     if (this.models.has(path)) return this.models.get(path).model;
     let content = "";
     try { content = (await this.api("GET", "/api/file?path=" + encodeURIComponent(path))).content; } catch (e) { content = ""; }
-    const model = this.monaco.editor.createModel(content, "orchestration", this.monaco.Uri.file(path));
+    const model = this.monaco.editor.createModel(content, this.languageOf(path), this.monaco.Uri.file(path));
     const entry = { model, saved: content };
     this.models.set(path, entry);
     model.onDidChangeContent(() => { this.refreshDirty(); this.scheduleOutline(); });
@@ -99,7 +101,7 @@ const ide = {
     if (path !== this.currentFile) {
       // saved as another file: that is the one open now
       this.models.delete(this.currentFile);
-      const model = this.monaco.editor.createModel(m.model.getValue(), "orchestration", this.monaco.Uri.file(path));
+      const model = this.monaco.editor.createModel(m.model.getValue(), this.languageOf(path), this.monaco.Uri.file(path));
       m.model.dispose();
       this.models.set(path, { model, saved: model.getValue() });
       model.onDidChangeContent(() => { this.refreshDirty(); this.scheduleOutline(); });
@@ -222,7 +224,10 @@ const ide = {
       }
       byFile.get(d.file).push({ severity: this.monaco.MarkerSeverity.Error, message: d.message, startLineNumber: d.line, startColumn: d.column, endLineNumber: d.line, endColumn: end });
     }
-    for (const [p, m] of this.models) this.monaco.editor.setModelMarkers(m.model, "orchestration", byFile.get(p) || []);
+    for (const [p, m] of this.models) {
+      this.monaco.editor.setModelMarkers(m.model, "orchestration", byFile.get(p) || []);
+      this.monaco.editor.setModelMarkers(m.model, "christine", []);
+    }
     const list = document.getElementById("problems-list");
     list.innerHTML = "";
     for (const d of diags) {
@@ -236,10 +241,17 @@ const ide = {
       const div = document.createElement("div");
       div.className = "warning";
       div.textContent = e;
-      // "file.orch:N": that line, in the editor
-      const m = /([\w.\-]+\.orch):(\d+)/.exec(e);
-      const file = m && [...this.models.keys()].find(p => p.endsWith("/" + m[1]));
+      // "file.orch:N" (or a Christine module's "file.christine:N"): that line, in the editor
+      const m = /([\w.\-\/]+\.(?:orch|christine)):(\d+)(?::(\d+))?/.exec(e);
+      const file = m && [...this.models.keys()].find(p => p === m[1] || p.endsWith("/" + m[1].split("/").pop()));
       div.onclick = () => file ? this.openFile(file, +m[2]) : this.showTab("report");
+      if (file && /\.christine$/.test(file)) {
+        // the checker refused the module: marked in it
+        const model = this.models.get(file).model;
+        const line = +m[2];
+        this.monaco.editor.setModelMarkers(model, "christine", [{ severity: this.monaco.MarkerSeverity.Error, message: e,
+          startLineNumber: line, startColumn: 1, endLineNumber: line, endColumn: model.getLineMaxColumn(line) }]);
+      }
       list.appendChild(div);
     }
     if (!diags.length && !reportErrors.length && this.compiled && this.compiled.report && this.compiled.report.certified) {

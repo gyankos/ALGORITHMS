@@ -294,7 +294,7 @@ const ontoView = {
     os.forEach((o, i) => {
       const d = document.createElement("details");
       d.className = "onto-section";
-      d.innerHTML = `<summary>${ui.esc(o.name)} <small>(${o.concepts.length} concepts)</small></summary><div class="er"></div>`;
+      d.innerHTML = `<summary>${ui.esc(o.name)} <small>(${o.concepts.length} concepts${o.derived ? "; derived from the TBox: none is declared" : ""})</small></summary><div class="er"></div>`;
       d.addEventListener("toggle", () => { if (d.open && !d.cy) d.cy = this.er(o, d.querySelector(".er")); });
       box.appendChild(d);
       if (i === 0) d.open = true;
@@ -305,7 +305,10 @@ const ontoView = {
     for (const c of o.concepts) {
       els.push({ data: { id: "c:" + c.name, label: c.name, kind: "concept", name: `${o.name}/${c.name}` }, classes: "entity" });
       for (const f of c.fields) {
-        if (f.concept) {
+        if (f.concept && f.name === "isa") {
+          // C ⊑ D (from the TBox): a generalisation, drawn as an arrow
+          els.push({ data: { id: `isa:${c.name}`, source: "c:" + c.name, target: "c:" + f.concept, label: "is a" }, classes: "isa" });
+        } else if (f.concept) {
           // containment of another concept (a list of them: 1:N): a relationship
           const r = `r:${c.name}.${f.name}`;
           els.push({ data: { id: r, label: f.name, kind: "field", name: `${o.name}/${c.name}.${f.name}` }, classes: "relationship" });
@@ -327,6 +330,7 @@ const ontoView = {
         { selector: ".attribute.multi", style: { "border-width": 3, "border-style": "double" } },
         { selector: ".relationship", style: { shape: "diamond", width: 90, height: 50, "background-color": "#fdf0d5", "border-width": 2, "border-color": "#c98a00" } },
         { selector: "edge", style: { width: 1.3, "line-color": "#888", label: "data(label)", "font-size": 10, "curve-style": "bezier" } },
+        { selector: "edge.isa", style: { "target-arrow-shape": "triangle", "target-arrow-fill": "hollow", "target-arrow-color": "#2f6fdb", "line-color": "#2f6fdb", width: 2 } },
         { selector: "node:active, node.hover", style: { "overlay-opacity": 0.1 } },
       ],
       layout: { name: o.concepts.length > 1 ? "fcose" : "cose", animate: false, nodeRepulsion: 9000, idealEdgeLength: 70, padding: 20 },
@@ -386,8 +390,42 @@ const reportView = {
   },
 };
 
+// ------------------------------------------------------------ Christine: the private functions of each service
+const christineView = {
+  render(c) {
+    const box = document.getElementById("view-christine");
+    box.innerHTML = "";
+    const fs = c.report && c.report.christine ? c.report.christine : [];
+    if (!fs.length) { box.innerHTML = '<div class="placeholder">No Christine function is called from the services\' functions.</div>'; return; }
+    const by = {};
+    for (const f of fs) (by[f.service] = by[f.service] || []).push(f);
+    for (const [svc, list] of Object.entries(by)) {
+      const d = document.createElement("details");
+      d.className = "onto-section";
+      d.open = true;
+      d.innerHTML = `<summary>service ${ui.esc(svc)} <small>(${list.length} private function${list.length > 1 ? "s" : ""}: compiled in, not in its API, not aligned, not callable by clients)</small></summary>`;
+      for (const f of list) {
+        const sec = document.createElement("div");
+        sec.className = "chr-function";
+        sec.innerHTML =
+          `<h4>${ui.esc(f.name)} <span class="chr-type">: ${ui.esc(f.type)}</span>${f.theorem ? ' <span class="badge ok">theorem: returns 1</span>' : ""}</h4>` +
+          `<div class="chr-meta">called from ${f.called_from.map(ui.esc).join(", ")} · certified: at most <b>${ui.esc(f.cost)}</b> blocks · ${ui.esc(f.big_o)}` +
+          `${f.notes.length ? "<ul>" + f.notes.map(n => `<li>${ui.esc(n)}</li>`).join("") + "</ul>" : ""}</div>` +
+          `<details><summary>the extracted program (first-order, types and proofs erased)</summary><pre class="chr-ir">${ui.esc(f.ir)}</pre></details>` +
+          `<pre class="chr-code"></pre>`;
+        const pre = sec.querySelector(".chr-code");
+        if (window.monaco) monaco.editor.colorize(f.code, "orchestration", {}).then(html => { pre.innerHTML = html; });
+        else pre.textContent = f.code;
+        d.appendChild(sec);
+      }
+      box.appendChild(d);
+    }
+  },
+};
+
 ide.onCompiled(c => {
   specView.render(c);
+  christineView.render(c);
   if (!c.compiled) return;
   alignView.render(c);
   ontoView.render(c);

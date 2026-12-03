@@ -114,3 +114,12 @@ dialog { border: 1px solid var(--line); border-radius: 6px; padding: 12px 16px; 
 dialog select { width: 420px; font-family: ui-monospace, monospace; }
 dialog menu { display: flex; justify-content: flex-end; gap: 6px; padding: 0; margin: 10px 0 0; }
 .flash-line { background: #fff3c4; }
+
+/* Christine: the private functions */
+#view-christine { overflow: auto; }
+.chr-function { padding: 6px 14px 12px; border-top: 1px solid var(--line); }
+.chr-function h4 { margin: 6px 0 2px; font-family: monospace; }
+.chr-type { font-weight: 400; color: #555; }
+.chr-meta { font-size: 12px; color: #444; margin-bottom: 6px; }
+.chr-meta ul { margin: 2px 0 0 18px; padding: 0; }
+.chr-code, .chr-ir { background: #fbfbfb; border: 1px solid var(--line); padding: 8px; font-size: 12px; max-height: 420px; overflow: auto; }

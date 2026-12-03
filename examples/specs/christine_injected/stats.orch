@@ -1,0 +1,30 @@
+// Christine in a microservice (the module injected from Stats.christine): functions and a proven theorem of a Christine module, called
+// from the While body of a service's function, compiled into the service (private: not in
+// its API, not aligned, not callable by clients), with a certified cost.
+//   - Coq.minus, beq_nat: the prelude's (recursion on Peano numbers, the result in a register)
+//   - Stats.sum_upto: a list built and folded (the general encoding: pairs)
+//   - Stats.fact: no polynomial bound (fact k · k), certified by running the machine on the
+//     inputs of the contract (requires b in [0, 5] exact)
+//   - Stats.plus_0_r: a theorem (its proof erased): returns 1
+architecture ChristineStats;
+
+@inject "Stats.christine";
+location L;
+
+service Calc at L {
+  local r : INTEGER;
+  local ok : INTEGER;
+  function compute(a : INTEGER, b : INTEGER) -> INTEGER
+    requires a in [0, 5] exact;
+    requires b in [0, 5] exact;
+  {
+    r := Coq.minus(a, b) + Stats.fact(b) + Stats.sum_upto(a);
+    ok := Stats.plus_0_r(a);
+    if (Coq.beq_nat(a, b) == 1) { r := r + 100; }
+    return r + ok;
+  }
+}
+
+intent user : Calc.compute(4, 3);
+
+property answered : eventually <event "user.done"> tt;

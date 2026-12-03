@@ -1245,7 +1245,20 @@ struct Expander {
                 stack.push_back(target);
                 out.text += "\n";  // the injected text starts on a line of its own
                 out.segments.push_back(SourceSegment{out.text.size() - 1, out.text.size(), file, begin});
-                run(*content, target, child);
+                if (fs::path(target).extension() == ".christine") {
+                    // a Christine module: christine { its text }, checked by Christine before anything
+                    // else (spec/christine.hpp); its text kept as it is (no injections inside)
+                    const std::size_t open = out.text.size();
+                    out.text += "christine {\n";
+                    out.segments.push_back(SourceSegment{open, out.text.size(), file, begin});
+                    out.segments.push_back(SourceSegment{out.text.size(), out.text.size() + content->size(), target, 0});
+                    out.text += *content;
+                    const std::size_t close = out.text.size();
+                    out.text += "\n}";
+                    out.segments.push_back(SourceSegment{close, out.text.size(), file, end});
+                } else {
+                    run(*content, target, child);
+                }
                 out.text += "\n";
                 out.segments.push_back(SourceSegment{out.text.size() - 1, out.text.size(), file, end});
                 stack.pop_back();
