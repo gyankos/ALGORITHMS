@@ -7,6 +7,9 @@
 
 namespace amb {
 
+template <class S>
+void ample(std::vector<std::pair<DataStep, S>>& out);
+
 /// The steps the external functions (verified private functions) of e run on this store: they are
 /// one step of the LTS, their own cost is added to it (the label's {cost +N}).
 std::size_t extern_cost(const mdf::Expr& e, const mdf::Store& store, const mdf::MathConfig& math) {
@@ -137,12 +140,12 @@ Concrete initial_concrete(const P& p, const Defs& defs, const RegisterTable& reg
 }
 
 std::vector<std::pair<DataStep, Concrete>> concrete_steps(const Concrete& c, const Defs& defs, const RegisterTable& regs,
-                                                          const Inputs& inputs, const mdf::MathConfig& math) {
+                                                          const Inputs& inputs, const mdf::MathConfig& math, const Options& opt) {
     std::vector<std::pair<DataStep, Concrete>> out;
     const Naming names = regs.naming();
     std::set<mdf::Number> initial_values;
     for (const auto& [x, v] : regs.initial_store()) initial_values.insert(v);
-    for (auto& [step, term] : reductions(c.term, defs)) {
+    for (auto& [step, term] : reductions(c.term, defs, opt)) {
         Concrete d{std::move(term), c.store, c.history, c.next_input, c.cursors, {}};
         DataStep ds{step, step_action(Step{step.rule, step.where, step.text, {}, step.seq, {}}, names), 1, {}};
         bool enabled = true;
@@ -191,23 +194,24 @@ std::vector<std::pair<DataStep, Concrete>> concrete_steps(const Concrete& c, con
         key_concrete(d);
         out.emplace_back(std::move(ds), std::move(d));
     }
+    ample(out);
     return out;
 }
 
-ConcreteSemantics::ConcreteSemantics(Defs defs, RegisterTable regs, Inputs inputs, mdf::MathConfig math) {
+ConcreteSemantics::ConcreteSemantics(Defs defs, RegisterTable regs, Inputs inputs, mdf::MathConfig math, Options opt) {
     using Rec = language_semantics<Concrete, DataStep, Concrete>;
     add_rule([](const std::shared_ptr<Concrete>&) { return true; },
-             [defs, regs, inputs, math](Rec*, const std::shared_ptr<Concrete>& c) {
+             [defs, regs, inputs, math, opt](Rec*, const std::shared_ptr<Concrete>& c) {
                  std::vector<std::pair<DataStep, std::shared_ptr<Concrete>>> out;
-                 for (auto& [s, d] : concrete_steps(*c, defs, regs, inputs, math))
+                 for (auto& [s, d] : concrete_steps(*c, defs, regs, inputs, math, opt))
                      out.emplace_back(std::move(s), std::make_shared<Concrete>(std::move(d)));
                  return out;
              });
 }
 
 GraphLTS<Concrete> concrete_lts(const P& p, const Defs& defs, const RegisterTable& regs, Inputs inputs,
-                                std::size_t max_states, mdf::MathConfig math) {
-    ConcreteSemantics sem(defs, regs, std::move(inputs), math);
+                                std::size_t max_states, mdf::MathConfig math, Options opt) {
+    ConcreteSemantics sem(defs, regs, std::move(inputs), math, std::move(opt));
     auto start = std::make_shared<Concrete>(initial_concrete(p, defs, regs));
     // states are named with the registers' names (unique, so the naming is injective)
     return small_step_to_lts(sem, start, [](const DataStep& s) { return s.action; },
@@ -326,10 +330,10 @@ Symbolic initial_symbolic(const P& p, const Defs& defs, const RegisterTable& reg
     return s;
 }
 
-std::vector<std::pair<DataStep, Symbolic>> symbolic_steps(const Symbolic& s, const Defs& defs, const RegisterTable& regs) {
+std::vector<std::pair<DataStep, Symbolic>> symbolic_steps(const Symbolic& s, const Defs& defs, const RegisterTable& regs, const Options& opt) {
     std::vector<std::pair<DataStep, Symbolic>> out;
     const Naming names = regs.naming();
-    for (auto& [step, term] : reductions(s.term, defs)) {
+    for (auto& [step, term] : reductions(s.term, defs, opt)) {
         struct Branch { std::vector<long> cls; std::string action; };
         std::vector<Branch> branches{{s.cls, step_action(Step{step.rule, step.where, step.text, {}, step.seq, {}}, names)}};
         for (const Effect& e : step.effects) {
@@ -389,22 +393,23 @@ std::vector<std::pair<DataStep, Symbolic>> symbolic_steps(const Symbolic& s, con
             out.emplace_back(DataStep{step, std::move(b.action), 1, {}}, std::move(d));
         }
     }
+    ample(out);
     return out;
 }
 
-SymbolicSemantics::SymbolicSemantics(Defs defs, RegisterTable regs) {
+SymbolicSemantics::SymbolicSemantics(Defs defs, RegisterTable regs, Options opt) {
     using Rec = language_semantics<Symbolic, DataStep, Symbolic>;
     add_rule([](const std::shared_ptr<Symbolic>&) { return true; },
-             [defs, regs](Rec*, const std::shared_ptr<Symbolic>& c) {
+             [defs, regs, opt](Rec*, const std::shared_ptr<Symbolic>& c) {
                  std::vector<std::pair<DataStep, std::shared_ptr<Symbolic>>> out;
-                 for (auto& [st, d] : symbolic_steps(*c, defs, regs))
+                 for (auto& [st, d] : symbolic_steps(*c, defs, regs, opt))
                      out.emplace_back(std::move(st), std::make_shared<Symbolic>(std::move(d)));
                  return out;
              });
 }
 
-GraphLTS<Symbolic> symbolic_lts(const P& p, const Defs& defs, const RegisterTable& regs, std::size_t max_states) {
-    SymbolicSemantics sem(defs, regs);
+GraphLTS<Symbolic> symbolic_lts(const P& p, const Defs& defs, const RegisterTable& regs, std::size_t max_states, Options opt) {
+    SymbolicSemantics sem(defs, regs, std::move(opt));
     auto start = std::make_shared<Symbolic>(initial_symbolic(p, defs, regs));
     return small_step_to_lts(sem, start, [](const DataStep& s) { return s.action; },
                              [&regs](const Symbolic& c) { return show(c, regs); }, max_states);
@@ -421,5 +426,26 @@ bool abstracts(const Symbolic& s, const Concrete& c) {
     }
     return true;
 }
+
+}  // namespace amb
+
+namespace amb {
+
+/// The ample set (Options::private_registers): if some enabled step is a process's local one, the
+/// enabled steps of that process alone -- they commute with every other step and are invisible
+template <class S>
+void ample(std::vector<std::pair<DataStep, S>>& out) {
+    for (const auto& [d, s] : out)
+        if (d.step.rule == "Com" && d.step.local) {
+            const std::string who = d.step.who;
+            std::vector<std::pair<DataStep, S>> keep;
+            for (auto& x : out)
+                if (x.first.step.rule == "Com" && x.first.step.local && x.first.step.who == who) keep.push_back(std::move(x));
+            out = std::move(keep);
+            return;
+        }
+}
+template void ample<Concrete>(std::vector<std::pair<DataStep, Concrete>>&);
+template void ample<Symbolic>(std::vector<std::pair<DataStep, Symbolic>>&);
 
 }  // namespace amb

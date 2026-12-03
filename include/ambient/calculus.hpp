@@ -68,6 +68,12 @@ struct Step {
     std::vector<Effect> effects;
     Seq seq;             ///< the visible items (rule Vis only)
     std::string key;     ///< canonical text: identifies the step
+    /// Com: one participant, a plain prefix (not a choice), no channel item -- a process's own step
+    bool alone = false;
+    /// Com with one participant whose element is local (Options::private_registers): every alternative
+    /// of it, strong prefixes followed, is τ or an effect on private registers; `who` names the element
+    bool local = false;
+    std::string who;
     friend bool operator==(const Step& a, const Step& b) noexcept { return a.key == b.key; }
 };
 
@@ -82,6 +88,27 @@ struct Options {
     /// deadlocks, final configurations).  The compiler's messengers are named
     /// rq#k and rt#k.  Empty: every interleaving.
     std::vector<std::string> confluent_prefixes{"rq#", "rt#"};
+    /// Confluence of private steps.  private_registers[x]: register x belongs to one process (a
+    /// component serves one invocation at a time) and no property reads it.  A process's own step
+    /// (Step::alone) whose effects are all assignments to private registers from private registers
+    /// commutes with every other step -- no other process reads or writes those registers, and a
+    /// plain prefix cannot be disabled -- and is invisible to the properties: when one is enabled it
+    /// is the only step taken (an ample set of one).  Tests (guards, in choices), synchronisations,
+    /// events and the shared registers are never reduced, so every loop passes through a fully
+    /// expanded state (the cycle proviso) and every interleaving of accesses to shared registers --
+    /// every race -- stays.  Empty: no such reduction.
+    std::vector<bool> private_registers;
+    /// With private_registers: also a process's local choices (tests on private registers, its own
+    /// input reads) -- all of its enabled alternatives form the ample set.  Sound when every loop
+    /// terminates (the cycle proviso: no cycle of reduced steps), e.g. every function's cost bounded.
+    bool reduce_local_choices = false;
+    /// The texts the logic observes (the formulas): an event not named there, and not an abort, is
+    /// invisible, so a step raising it can be local too
+    std::string observed;
+    /// Synchronisations on these channels (the compiler's go#k: a messenger handing its reply to the
+    /// one caller waiting for it) involve one fixed pair of processes: with private effects only,
+    /// such a step commutes with everything else and is the only one taken
+    std::vector<std::string> confluent_channels{"go#"};
 };
 
 /// The reductions of a term.

@@ -90,19 +90,22 @@ async def main(shots):
             # steps counted are the transactions' costs -- the certification's model, as the CAF code's
             await pg.evaluate("ide.showTab('runs')")
             assert await pg.inner_text("#runs-mode") == "compact"
-            for _ in range(60):
-                await pg.click("#rp-step")
-            await pg.wait_for_timeout(1000)
+            # (the verified LTS, reduced, its chains of plain steps merged: a client's steps so far end at its
+            # measured cost)
+            for _ in range(400):
+                if "the run is over" in await pg.inner_text("#replay-next"):
+                    break
+                await pg.evaluate("document.getElementById('rp-step').click()")
             taken = await pg.evaluate("runsView.replay.history.length")
-            assert 0 < taken <= 60 and "the run is over" in await pg.inner_text("#replay-next"), taken
+            assert 0 < taken and "the run is over" in await pg.inner_text("#replay-next"), taken
             steps = await pg.evaluate("runsView.replay.steps")
-            assert steps == {"player": 102, "enemy": 35}, steps
+            assert steps == {"player": 115, "enemy": 46}, steps
             await shot("replay")
             # every step: the LTS where the properties are checked
             await pg.click("#runs-mode")
             await pg.wait_for_timeout(1500)
             assert await pg.inner_text("#runs-mode") == "every step"
-            assert await pg.evaluate("runsView.L.stores.length") > 1000
+            assert await pg.evaluate("runsView.L.stores.length") > 1000  # (every step: no chain merged)
             await pg.click("#runs-mode")
             # a fully declarative specification: the ontology its TBox describes
             await pg.goto(f"http://127.0.0.1:{PORT}/?file=ecs_declarative.orch&compile=1")

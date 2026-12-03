@@ -1296,27 +1296,47 @@ Shop's four automata have 11 states in all; the runs of its two clients' data ha
 the global symbolic semantics (`amb::symbolic_lts`, registers as classes but every interleaving
 and every undecided test expanded) is larger still.
 
-**The runs, compact.** The clients' data run on these automata (`spec::compact_runs`,
-`Report::compact`):
-* A step is one transaction of one client's innermost function. A call pushes the callee, and a
-  return pops back into the caller.
-* As with the CAF actors, a location serves one client's chain of calls at a time.
-* A step weighs its cost in the certification's model: the transaction's assignments and tests,
-  the arguments and messengers of its call, and the blocks of the Christine functions it called.
+**The runs, reduced.** The LTS the logic is checked on is the Multi-CCS one, reduced by
+partial order (`amb::Options::private_registers`, ample sets of one process):
+* a process's own steps commute with every other step when they only touch registers private to
+  it (a component serves one invocation at a time; a messenger's payload belongs to its one call)
+  and raise no event a formula observes: its assignments, its input reads, its tests on private
+  registers (all the alternatives of a choice, chosen among the enabled steps), and the `go#k`
+  handshake of a reply with its one caller;
+* such a step is the only one taken from a state; a synchronisation, a messenger's move, an
+  abort, and every access to a location variable keep all their interleavings -- every race;
+* the cycle proviso holds because every loop terminates (the reduction of tests is on only when
+  every function's CerCo bound is finite).
 
-This is the LTS the IDE's **Runs** tab draws and replays by default. The cost so far is these
-weights, which equal the generated CAF code's actual steps. The button beside *Fit* switches to
-*every step*, the LTS where the properties and pathways are checked, with their highlights.
-`tests/test_christine_spec.cpp` (`compact`) checks on seven examples that every final state of
-the compact runs answers as the simulation does:
+`tests/test_christine_spec.cpp` (`reduction`) checks that answers, measured costs and every
+property's verdict are the same with and without it (`RunOptions::reduce`):
 
-| example | runs, every step | runs, compact |
+| example | every interleaving | reduced |
 |---|---|---|
-| shop | 1636 states | 61 |
-| data_mesh | 18443 | 130 |
-| ecs_placed | 5436 | 120 |
-| ecs_shooter | 3320 | 142 |
-| stats (Christine) | 25 | 5 |
+| shop | 1636 states | 407 |
+| data_mesh | 18443 | 2667 |
+| ecs_shooter | 3320 | 2625 |
+| ecs_placed | 5436 | 4526 |
+
+The IDE's **Runs** draw this same LTS, with its chains of plain steps merged (a state with one
+step in and one out, of one location, is not a choice point: merging it keeps the branching
+structure); *every step* shows it unmerged.
+
+**Races refuse the orchestration.** Two processes (components of one location), the same location
+variable, not both in a critical section (`atomic`, or the automatic locks), one access a write:
+that suffices, and nothing is certified, deployed or generated (`Report::races`, `caf::generate`
+refuses). When the runs reach a state where both accesses are enabled, the race comes with the
+schedule that reaches it (`tests/specs/racy.orch`):
+
+```
+RACE -- race on Shelf.count: after the schedule
+    1. client_alice: τ {read client_alice.arg1=2}
+    …
+    14. Shelf: τ⟨call:Remover.remove⟩ @link:bob->Remover.remove {Remover.remove.n:=1}
+  both are enabled, in either order:
+    Shelf: τ [!(Shelf.count>=Remover.remove.n)]
+    Shelf: τ {Shelf.count:=2}
+```
 
 ## Christine: a theorem prover in the orchestration language
 

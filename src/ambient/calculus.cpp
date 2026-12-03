@@ -1,6 +1,7 @@
 // formallogic -- reduction semantics of finite-control mobile ambients with Multi-CCS.
 // GNU GPL v3 or later (see COPYING).
 #include "ambient/calculus.hpp"
+#include "ambient/data.hpp"
 
 #include <algorithm>
 #include <deque>
@@ -240,8 +241,47 @@ void finish(Step& s) {
 
 using Raw = std::vector<std::pair<Step, std::vector<P>>>;
 
+/// local: every alternative of e (strong prefixes followed) is τ or an effect on private registers only
+bool local_element(const P& e, const Options& opt, bool tests) {
+    auto priv = [&](nat x) { return x < opt.private_registers.size() && opt.private_registers[x]; };
+    switch (e->kind()) {
+        case Proc::Kind::sum:
+            for (const P& k : e->kids())
+                if (!local_element(k, opt, tests)) return false;
+            return !e->kids().empty();
+        case Proc::Kind::prefix: {
+            const Action& a = e->action();
+            bool ok = false;
+            if (a.kind == Action::Kind::tau) ok = tests;
+            else if (a.kind == Action::Kind::effect && a.effect) {
+                const Effect& f = *a.effect;
+                switch (f.kind) {
+                    case Effect::Kind::assign:
+                        ok = priv(f.reg);
+                        if (ok && f.value)
+                            for (nat x : reads(*f.value)) ok = ok && priv(x);
+                        break;
+                    case Effect::Kind::input: ok = tests && priv(f.reg); break;
+                    case Effect::Kind::guard:
+                        ok = tests && f.cond.has_value();
+                        if (ok)
+                            for (nat x : reads(*f.cond)) ok = ok && priv(x);
+                        break;
+                    case Effect::Kind::event:
+                        ok = f.event.rfind("abort", 0) != 0 && opt.observed.find(f.event) == std::string::npos;
+                        break;
+                }
+            }
+            // a transaction goes on: its continuation must be local too
+            if (ok && e->strong()) ok = local_element(e->body(), opt, tests);
+            return ok;
+        }
+        default: return false;
+    }
+}
+
 Raw reduce(const std::vector<P>& level, const std::string& path, const Defs& defs, bool visible_ok,
-           const std::set<std::string>& restricted) {
+           const std::set<std::string>& restricted, const Options* opt = nullptr) {
     Raw out;
     // Com (and Vis at the top level of an open system)
     for (LevelMove& m : level_moves(level, defs)) {
@@ -263,6 +303,13 @@ Raw reduce(const std::vector<P>& level, const std::string& path, const Defs& def
             s.text = "τ";
         }
         if (!synced.empty()) s.text += "⟨" + synced + "⟩";
+        s.alone = !vis && synced.empty() && m.participants.size() == 1 && level[m.participants[0]]->kind() == Proc::Kind::prefix;
+        if (!vis && m.participants.size() == 1) {
+            // (the process: the element of its ambient's level, by position -- a component, a lock, a client)
+            s.who = path + "#" + std::to_string(m.participants[0]);
+            if (opt && !opt->private_registers.empty() && synced.empty())
+                s.local = local_element(level[m.participants[0]], *opt, opt->reduce_local_choices);
+        }
         finish(s);
         out.emplace_back(std::move(s), std::move(m.result));
     }
@@ -270,7 +317,7 @@ Raw reduce(const std::vector<P>& level, const std::string& path, const Defs& def
         const P& e = level[i];
         // inside an ambient
         if (e->kind() == Proc::Kind::amb) {
-            for (auto& [s, sub] : reduce(body_elements(e), join(path, e->name()), defs, false, restricted)) {
+            for (auto& [s, sub] : reduce(body_elements(e), join(path, e->name()), defs, false, restricted, opt)) {
                 std::vector<P> nl = level;
                 nl[i] = ambient(e->name(), par(std::move(sub)));
                 out.emplace_back(std::move(s), std::move(nl));
@@ -345,7 +392,7 @@ std::string mover(const Step& s) {
 std::vector<std::pair<Step, Term>> reductions(const Term& t, const Defs& defs, Options opt) {
     std::vector<std::pair<Step, Term>> out;
     const std::set<std::string> restricted(t.nus.begin(), t.nus.end());
-    auto raw = reduce(t.level, "", defs, !opt.closed, restricted);
+    auto raw = reduce(t.level, "", defs, !opt.closed, restricted, &opt);
     if (!opt.confluent_prefixes.empty())
         for (auto& [s, level] : raw) {
             const std::string m = mover(s);
@@ -355,6 +402,25 @@ std::vector<std::pair<Step, Term>> reductions(const Term& t, const Defs& defs, O
                     out.emplace_back(s, normalize(t.nus, level, defs));
                     return out;  // a confluent, invisible move: the only step taken
                 }
+        }
+    // (the local steps are only marked: the data semantics choose the ample set among the enabled ones)
+    // a private handshake (go#k) with private effects: the only step taken
+    if (!opt.private_registers.empty())
+        for (auto& [s, level] : raw) {
+            if (s.rule != "Com" || s.text.find("⟨") == std::string::npos) continue;
+            const std::string chans = s.text.substr(s.text.find("⟨"));
+            bool fixed = false;
+            for (const auto& p : opt.confluent_channels) fixed = fixed || chans.find("⟨" + p) == 0;
+            if (!fixed || chans.find(',') != std::string::npos) continue;
+            bool own = true;
+            for (const Effect& e : s.effects) {
+                own = own && e.kind == Effect::Kind::assign && e.reg < opt.private_registers.size() && opt.private_registers[e.reg];
+                if (own && e.value)
+                    for (nat x : reads(*e.value)) own = own && x < opt.private_registers.size() && opt.private_registers[x];
+            }
+            if (!own) continue;
+            out.emplace_back(s, normalize(t.nus, level, defs));
+            return out;
         }
     for (auto& [s, level] : raw) out.emplace_back(std::move(s), normalize(t.nus, level, defs));
     return out;

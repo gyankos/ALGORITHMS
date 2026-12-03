@@ -404,6 +404,8 @@ struct RunOptions {
     std::size_t max_states = 3000000;  ///< of the LTS of all the intents together
     std::string numberbatch_override;  ///< a Numberbatch file to use instead of the one in the spec
     bool export_lts = false;           ///< keep the LTS of the intents in the report (Report::lts)
+    /// the partial-order reduction (amb::Options::private_registers): off, every interleaving
+    bool reduce = true;
 };
 
 /// An ontology alignment, structured: concept correspondences with their field correspondences.
@@ -580,8 +582,11 @@ struct Report {
     std::shared_ptr<const LtsExport> lts;
     /// Every function and every client as a parametric automaton (spec/parametric.hpp)
     std::vector<ParametricLts> parametric;
-    /// The runs of the intents' data on those automata (the IDE's Runs, by default): a step is a
-    /// transaction of one client's innermost function, a location serves one client at a time
+    /// Races found on the runs: two processes of one location whose accesses to a location variable
+    /// conflict (one writes) are enabled in one reachable state -- each with the schedule reaching it.
+    /// One makes the orchestration refused: nothing is deployed or generated.
+    std::vector<std::string> races;
+    /// The runs as the IDE draws them: `lts` (verified, reduced) with its chains of plain steps merged
     std::shared_ptr<const LtsExport> compact;
     std::size_t compact_states = 0, compact_transitions = 0;
     /// the activities placed in the services, when the rules name none (see spec/place.hpp)
@@ -612,7 +617,6 @@ struct Report {
 Report run(const Specification& s, const RunOptions& opt = {});
 /// Every function and every client of a deployed specification as a parametric automaton
 std::vector<ParametricLts> parametric_lts(const Specification& s, const Report& rep);
-/// The runs of the intents (with their data) on the parametric automata, at most max_states states
-std::shared_ptr<LtsExport> compact_runs(const Specification& s, const Report& rep, std::size_t max_states);
+
 
 }  // namespace spec

@@ -132,11 +132,12 @@ Concrete initial_concrete(const P& p, const Defs& defs, const RegisterTable& reg
 
 class ConcreteSemantics : public small_step_semantics<Concrete, DataStep> {
 public:
-    ConcreteSemantics(Defs defs, RegisterTable regs, Inputs inputs, mdf::MathConfig math = {});
+    ConcreteSemantics(Defs defs, RegisterTable regs, Inputs inputs, mdf::MathConfig math = {}, Options opt = {});
 };
 
+/// (opt: the calculus's reductions -- with private_registers, the confluence of private steps)
 GraphLTS<Concrete> concrete_lts(const P& p, const Defs& defs, const RegisterTable& regs, Inputs inputs,
-                                std::size_t max_states = 100000, mdf::MathConfig math = {});
+                                std::size_t max_states = 100000, mdf::MathConfig math = {}, Options opt = {});
 
 // --------------------------------------------------------------------------- symbolic
 
@@ -164,19 +165,19 @@ std::optional<bool> decide(const BExpr& b, const std::vector<long>& cls);
 
 class SymbolicSemantics : public small_step_semantics<Symbolic, DataStep> {
 public:
-    SymbolicSemantics(Defs defs, RegisterTable regs);
+    SymbolicSemantics(Defs defs, RegisterTable regs, Options opt = {});
 };
 
 GraphLTS<Symbolic> symbolic_lts(const P& p, const Defs& defs, const RegisterTable& regs,
-                                std::size_t max_states = 100000);
+                                std::size_t max_states = 100000, Options opt = {});
 
 /// γ: the concrete configuration c is described by s (same term, same defined
 /// registers, and registers in one class hold equal values).
 bool abstracts(const Symbolic& s, const Concrete& c);
 
 /// One successor of each kind: the symbolic successors of s (for checking simulations).
-std::vector<std::pair<DataStep, Symbolic>> symbolic_steps(const Symbolic& s, const Defs& defs, const RegisterTable& regs);
+std::vector<std::pair<DataStep, Symbolic>> symbolic_steps(const Symbolic& s, const Defs& defs, const RegisterTable& regs, const Options& opt = {});
 std::vector<std::pair<DataStep, Concrete>> concrete_steps(const Concrete& c, const Defs& defs, const RegisterTable& regs,
-                                                          const Inputs& inputs, const mdf::MathConfig& math = {});
+                                                          const Inputs& inputs, const mdf::MathConfig& math = {}, const Options& opt = {});
 
 }  // namespace amb

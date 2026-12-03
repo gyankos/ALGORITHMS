@@ -1,0 +1,28 @@
+// Two services of one location update its counter, with no locks (synchronisation none):
+// the runs have a schedule where both accesses are enabled -- a race -- and the orchestration
+// is refused.  With "synchronisation automatic;" the same specification is certified.
+architecture Racy;
+synchronisation none;
+location Shelf {
+  var count : INTEGER = 0 in [0, inf) exact;
+}
+service Adder at Shelf {
+  function add(n : INTEGER) -> INTEGER
+    requires n in [1, 3] exact;
+  {
+    count := count + n;
+    return count;
+  }
+}
+service Remover at Shelf {
+  function remove(n : INTEGER) -> INTEGER
+    requires n in [1, 3] exact;
+  {
+    if (count >= n) {
+      count := count - n;
+    }
+    return count;
+  }
+}
+intent alice : Adder.add(2);
+intent bob : Remover.remove(1);

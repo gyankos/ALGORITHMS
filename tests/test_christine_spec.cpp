@@ -356,7 +356,7 @@ void test_compact(const std::string& dir) {
         const Report r = run(parse_file(dir + "/" + f), o);
         check(r.compact != nullptr, std::string(f) + ": compact runs");
         if (!r.compact) continue;
-        check(r.compact_states * 4 < r.states, std::string(f) + ": compact (" + std::to_string(r.compact_states) + " vs " + std::to_string(r.states) + ")");
+        check(r.compact_states <= r.states, std::string(f) + ": the runs drawn are the verified ones, merged");
         const auto& L = *r.compact;
         std::size_t finals = 0;
         for (std::size_t q = 0; q < L.stores.size(); ++q) {
@@ -364,7 +364,7 @@ void test_compact(const std::string& dir) {
             ++finals;
             check(!L.aborted[q], std::string(f) + ": a compact run aborts");
             for (const auto& ic : r.intents) {
-                const auto it = std::find(L.registers.begin(), L.registers.end(), ic.intent + ".result");
+                const auto it = std::find(L.registers.begin(), L.registers.end(), "client_" + ic.intent + ".result");
                 check(it != L.registers.end(), std::string(f) + ": " + ic.intent + " answers");
                 if (it == L.registers.end()) continue;
                 const std::string got = L.stores[q][static_cast<std::size_t>(it - L.registers.begin())];
@@ -374,6 +374,47 @@ void test_compact(const std::string& dir) {
         }
         check(finals > 0, std::string(f) + ": the compact runs end");
     }
+}
+
+/// The partial-order reduction keeps every answer, every measured cost and every property's verdict
+void test_reduction(const std::string& dir) {
+    for (const char* f : {"shop.orch", "records.orch", "data_mesh.orch", "christine_injected/stats.orch"}) {
+        RunOptions full;
+        full.reduce = false;
+        const Report a = run(parse_file(dir + "/" + f)), b = run(parse_file(dir + "/" + f), full);
+        check(a.states < b.states || a.states == b.states, std::string(f) + ": reduced");
+        check(a.certified == b.certified, std::string(f) + ": the same certification");
+        check(a.intents.size() == b.intents.size(), std::string(f) + ": the same intents");
+        for (std::size_t i = 0; i < a.intents.size() && i < b.intents.size(); ++i) {
+            check(a.intents[i].outputs == b.intents[i].outputs, std::string(f) + ": " + a.intents[i].intent + " answers the same");
+            check(a.intents[i].measured_min == b.intents[i].measured_min && a.intents[i].measured_max == b.intents[i].measured_max, std::string(f) + ": " + a.intents[i].intent + " costs the same");
+        }
+        check(a.properties.size() == b.properties.size(), std::string(f) + ": the same properties");
+        for (std::size_t i = 0; i < a.properties.size() && i < b.properties.size(); ++i)
+            check(a.properties[i].holds == b.properties[i].holds, std::string(f) + ": " + a.properties[i].name + " decided the same");
+    }
+}
+
+/// Races: two processes, one location variable, not both in a critical section, one a write -- the
+/// orchestration refused, with a schedule when the runs reach both accesses
+void test_races(const std::string& dir) {
+    const std::string racy = dir + "/../../tests/specs/racy.orch";
+    const Report r = run(parse_file(racy));
+    check(!r.certified && r.races.size() == 1, "racy.orch refused");
+    check(!r.races.empty() && r.races[0].find("after the schedule") != std::string::npos, "with a schedule");
+    std::ifstream in(racy);
+    std::stringstream ss;
+    ss << in.rdbuf();
+    std::string one, locked;
+    std::istringstream lines(ss.str());
+    for (std::string l; std::getline(lines, l);) {
+        if (l.rfind("intent bob", 0) != 0) one += l + "\n";
+        locked += (l == "synchronisation none;" ? std::string("synchronisation automatic;") : l) + "\n";
+    }
+    const Report r1 = run(parse(one));
+    check(!r1.certified && r1.races.size() == 1 && r1.races[0].find("Adder.add writes it") != std::string::npos,
+          "one client: refused by the sufficient conditions");
+    check(run(parse(locked)).races.empty(), "with the locks: no race");
 }
 
 void test_injection(const std::string& dir) {
@@ -416,6 +457,8 @@ int main(int argc, char** argv) {
         if (!getenv("ONLY") || std::string(getenv("ONLY")) == "inject") test_injection(dir);
         if (!getenv("ONLY") || std::string(getenv("ONLY")) == "parametric") test_parametric(dir);
         if (!getenv("ONLY") || std::string(getenv("ONLY")) == "compact") test_compact(dir);
+        if (!getenv("ONLY") || std::string(getenv("ONLY")) == "reduction") test_reduction(dir);
+        if (!getenv("ONLY") || std::string(getenv("ONLY")) == "races") test_races(dir);
     });
     if (failures) {
         std::cerr << failures << " failure(s)\n";

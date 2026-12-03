@@ -1037,6 +1037,106 @@ PropertyResult checked(const Graph& g, const std::string& name, const Hml& f) {
 }
 
 /// Longest and shortest runs from the initial state to a final one (the LTS of one intent is acyclic).
+/// The runs as the IDE draws them: the verified LTS with its chains of plain steps merged -- a state
+/// with one step in and one out, both steps of one location (no call, return, request or messenger),
+/// is not a choice point of anything: merging it keeps the branching structure (branching
+/// bisimilar), the properties' states and steps carried over
+std::shared_ptr<const LtsExport> compress(const LtsExport& L) {
+    const std::size_t n = L.stores.size();
+    std::vector<std::vector<std::size_t>> in(n), out(n);
+    for (std::size_t i = 0; i < L.edges.size(); ++i) {
+        out[L.edges[i].src].push_back(i);
+        in[L.edges[i].dst].push_back(i);
+    }
+    auto plain = [&](const LtsExport::Edge& e) { return e.kind == "step"; };
+    std::vector<bool> gone(n, false);
+    for (std::size_t q = 0; q < n; ++q)
+        if (q != L.initial && !L.final[q] && !L.aborted[q] && in[q].size() == 1 && out[q].size() == 1) {
+            const auto& a = L.edges[in[q][0]];
+            const auto& b = L.edges[out[q][0]];
+            gone[q] = plain(a) && plain(b) && a.location == b.location && a.src != q && b.dst != q;
+        }
+    auto res = std::make_shared<LtsExport>();
+    res->registers = L.registers;
+    std::vector<long> id(n, -1);
+    for (std::size_t q = 0; q < n; ++q)
+        if (!gone[q]) {
+            id[q] = static_cast<long>(res->stores.size());
+            res->stores.push_back(L.stores[q]);
+            res->aborted.push_back(L.aborted[q]);
+            res->final.push_back(L.final[q]);
+        }
+    res->initial = static_cast<std::size_t>(id[L.initial]);
+    std::vector<std::vector<std::size_t>> merged;  // new edge -> the old ones
+    for (std::size_t i = 0; i < L.edges.size(); ++i) {
+        const auto& e = L.edges[i];
+        if (gone[e.src]) continue;  // (inside a chain: taken with its head)
+        LtsExport::Edge m = e;
+        std::vector<std::size_t> olds{i};
+        std::size_t d = e.dst;
+        while (gone[d]) {
+            const auto& f = L.edges[out[d][0]];
+            const std::string lb = f.label.substr(f.label.find(": ") == std::string::npos ? 0 : f.label.find(": ") + 2);
+            m.label += " · " + lb;
+            m.weight += f.weight;
+            m.reads.insert(m.reads.end(), f.reads.begin(), f.reads.end());
+            m.writes.insert(m.writes.end(), f.writes.begin(), f.writes.end());
+            olds.push_back(out[d][0]);
+            d = f.dst;
+        }
+        m.src = static_cast<std::size_t>(id[e.src]);
+        m.dst = static_cast<std::size_t>(id[d]);
+        res->edges.push_back(std::move(m));
+        merged.push_back(std::move(olds));
+    }
+    std::vector<long> edge_of(L.edges.size(), -1);
+    for (std::size_t k = 0; k < merged.size(); ++k)
+        for (std::size_t i : merged[k]) edge_of[i] = static_cast<long>(k);
+    auto states = [&](const std::map<std::string, std::vector<std::size_t>>& m) {
+        std::map<std::string, std::vector<std::size_t>> r;
+        for (const auto& [k, v] : m)
+            for (std::size_t q : v)
+                if (id[q] >= 0) r[k].push_back(static_cast<std::size_t>(id[q]));
+        return r;
+    };
+    auto edges = [&](const std::map<std::string, std::vector<std::size_t>>& m) {
+        std::map<std::string, std::vector<std::size_t>> r;
+        for (const auto& [k, v] : m) {
+            std::set<std::size_t> s;
+            for (std::size_t i : v)
+                if (edge_of[i] >= 0) s.insert(static_cast<std::size_t>(edge_of[i]));
+            r[k].assign(s.begin(), s.end());
+        }
+        return r;
+    };
+    res->property_states = states(L.property_states);
+    res->pathway_states = states(L.pathway_states);
+    res->property_edges = edges(L.property_edges);
+    res->pathway_edges = edges(L.pathway_edges);
+    return res;
+}
+
+/// The reduction of the LTS: the registers private to one component (a single process), carried by no
+/// messenger and named by no property or pathway (they stay visible to the logic)
+amb::Options reduction_of(const Specification& spec, const amb::RegisterTable& regs) {
+    std::string formulas;
+    for (const auto& p : spec.properties) formulas += " " + p.formula.to_string();
+    for (const auto& w : spec.pathways) formulas += " " + w.to_string();
+    amb::Options o;
+    o.observed = formulas;
+    o.private_registers.assign(regs.size(), false);
+    for (std::size_t x = 0; x < regs.size(); ++x) {
+        const amb::Register& r = regs[x];
+        // a component's own registers, and a messenger's payload (one messenger per call site, and its
+        // caller serves one invocation at a time: written before it leaves, read after it arrives)
+        if (r.private_to.empty() && !r.travels) continue;
+        const std::string last = r.name.substr(r.name.rfind('.') == std::string::npos ? 0 : r.name.rfind('.') + 1);
+        if (formulas.find(r.name) != std::string::npos || formulas.find(last) != std::string::npos) continue;
+        o.private_registers[x] = true;
+    }
+    return o;
+}
+
 /// A step's cost: 1, plus the steps of the verified private functions it called ({cost +N})
 long step_weight(const std::string& label) {
     long w = 1;
@@ -1153,6 +1253,7 @@ std::string Report::to_string() const {
         if (aborted) o << ", " << aborted << " aborted";
         o << "\n";
     }
+    for (const auto& r : races) o << "  RACE -- " << r << "\n";
     if (!parametric.empty()) {
         std::size_t n = 0, e = 0;
         for (const auto& l : parametric) {
@@ -1162,7 +1263,7 @@ std::string Report::to_string() const {
         o << "  parametric (registers, transactions): " << parametric.size() << " automata, " << n << " states, " << e
           << " transitions in all (ParametricLts)\n";
         if (compact_states)
-            o << "  runs of the intents on them (one transaction a step): " << compact_states << " states, " << compact_transitions
+            o << "  the runs drawn (their chains of plain steps merged): " << compact_states << " states, " << compact_transitions
               << " transitions\n";
     }
     if (concurrency.polyadic) {
@@ -1654,12 +1755,150 @@ Report run_checked(const Specification& spec, const RunOptions& opt) {
             if (!it.proven) rep.unproven.push_back(r.function + ": " + it.what);
     }
 
-    // the runs of all the intents together
+    // the runs of all the intents together, with the confluence of private steps: a component's own
+    // assignments to its own registers commute with everything else (amb::Options::private_registers)
     const amb::Inputs in = inputs_of(spec, all);
-    auto g = amb::concrete_lts(c.system, c.defs, c.regs, in, opt.max_states);
+    amb::Options red = opt.reduce ? reduction_of(spec, c.regs) : amb::Options{};
+    // the cycle proviso for the local choices: every function terminates (its cost is bounded)
+    red.reduce_local_choices = std::all_of(c.costs.begin(), c.costs.end(), [](const auto& fc) { return amb::cost::finite(fc.second.formula); });
+    auto g = amb::concrete_lts(c.system, c.defs, c.regs, in, opt.max_states, {}, red);
     if (!g.complete) rep.errors.push_back("the LTS of the intents exceeds " + std::to_string(opt.max_states) + " states: not checked");
     Graph gr = graph_of(g);
     gr.equations = &spec.equations;
+    // races, on these runs: a reachable state where two processes have conflicting accesses to a
+    // location variable both enabled (the steps re-expanded without reduction: every enabled one)
+    {
+        std::vector<bool> shared(c.regs.size(), false);
+        for (std::size_t x = 0; x < c.regs.size(); ++x) {
+            const amb::Register& r = c.regs[x];
+            if (!r.private_to.empty() || r.travels) continue;
+            for (const auto& l : spec.locations) shared[x] = shared[x] || r.owner == l.name;
+        }
+        // the schedules: the first step reaching each state
+        std::vector<long> parent(g.states.size(), -1);
+        std::vector<std::string> by(g.states.size());
+        std::vector<bool> seen(g.states.size(), false);
+        std::vector<std::size_t> todo{g.initial};
+        seen[g.initial] = true;
+        std::vector<std::vector<std::pair<std::string, std::size_t>>> succ(g.states.size());
+        for (const auto& r : g.lts.R) succ[r.src].emplace_back(r.label, r.dst);
+        for (std::size_t k = 0; k < todo.size(); ++k)
+            for (const auto& [l, d] : succ[todo[k]])
+                if (!seen[d]) {
+                    seen[d] = true;
+                    parent[d] = static_cast<long>(todo[k]);
+                    by[d] = l;
+                    todo.push_back(d);
+                }
+        std::set<std::string> found;
+        const auto names = c.regs.naming();
+        for (std::size_t q : todo) {
+            if (rep.races.size() >= 5) break;
+            struct Access {
+                std::string who, label;
+                std::set<amb::nat> w, r;
+            };
+            std::vector<Access> acc;
+            for (const auto& [ds, d] : amb::concrete_steps(*g.states[q], c.defs, c.regs, in)) {
+                if (ds.step.who.empty()) continue;
+                Access a{ds.step.who, ds.action, {}, {}};
+                for (const auto& e : ds.step.effects) {
+                    if ((e.kind == amb::Effect::Kind::assign || e.kind == amb::Effect::Kind::input) && shared[e.reg]) a.w.insert(e.reg);
+                    if (e.value)
+                        for (amb::nat x : amb::reads(*e.value))
+                            if (shared[x]) a.r.insert(x);
+                    if (e.cond)
+                        for (amb::nat x : amb::reads(*e.cond))
+                            if (shared[x]) a.r.insert(x);
+                }
+                if (!a.w.empty() || !a.r.empty()) acc.push_back(std::move(a));
+            }
+            for (std::size_t i = 0; i < acc.size(); ++i)
+                for (std::size_t j = i + 1; j < acc.size(); ++j) {
+                    if (acc[i].who == acc[j].who) continue;
+                    std::optional<amb::nat> clash;
+                    for (amb::nat x : acc[i].w)
+                        if (acc[j].w.count(x) || acc[j].r.count(x)) clash = x;
+                    for (amb::nat x : acc[j].w)
+                        if (acc[i].r.count(x)) clash = x;
+                    if (!clash) continue;
+                    const std::string var = c.regs[*clash].name;
+                    if (!found.insert(var).second) continue;
+                    std::vector<std::string> path;
+                    for (long v = static_cast<long>(q); parent[static_cast<std::size_t>(v)] >= 0; v = parent[static_cast<std::size_t>(v)]) path.push_back(by[static_cast<std::size_t>(v)]);
+                    std::reverse(path.begin(), path.end());
+                    std::string sched;
+                    for (std::size_t k = 0; k < path.size(); ++k) sched += "\n      " + std::to_string(k + 1) + ". " + path[k];
+                    rep.races.push_back("race on " + var + ": after the schedule" + (sched.empty() ? std::string(" (the start)") : sched) +
+                                        "\n    both are enabled, in either order:\n      " + acc[i].label + "\n      " + acc[j].label);
+                }
+        }
+        // the sufficient conditions, on the deployed code: two processes (components of one location),
+        // the same location variable, not both in a critical section (atomic, or the automatic locks),
+        // one of the two a write -- a race even if these runs do not reach it (other data could)
+        struct Use {
+            std::string fn;
+            bool write, guarded;
+        };
+        std::map<std::string, std::map<std::string, std::vector<Use>>> uses;  // location var -> component -> uses
+        for (const auto& sv : spec.services) {
+            const Location* loc = nullptr;
+            for (const auto& l : spec.locations)
+                if (l.name == sv.location) loc = &l;
+            if (!loc) continue;
+            for (const auto& f : sv.functions) {
+                auto is_var = [&](const std::string& n) {
+                    for (const auto& p : f.params)
+                        if (p.name == n) return false;
+                    for (const auto& [x, t] : sv.locals)
+                        if (x == n) return false;
+                    for (const auto& v : loc->variables)
+                        if (v.name == n) return true;
+                    return false;
+                };
+                std::function<void(const Expr&, bool)> ex = [&](const Expr& e, bool atomic) {
+                    if (e.kind == Expr::Kind::target && is_var(e.target.name))
+                        uses[loc->name + "." + e.target.name][sv.name].push_back({sv.name + "." + f.name, false, atomic || spec.automatic_sync});
+                    for (const auto& k : e.kids) ex(k, atomic);
+                };
+                std::function<void(const Cond&, bool)> cx = [&](const Cond& c, bool atomic) {
+                    for (const auto& e : c.sides) ex(e, atomic);
+                    for (const auto& k : c.kids) cx(k, atomic);
+                };
+                std::function<void(const std::vector<Statement>&, bool)> sx = [&](const std::vector<Statement>& ss, bool atomic) {
+                    for (const auto& st : ss) {
+                        const bool in = atomic || st.kind == Statement::Kind::atomic;
+                        if (st.target && is_var(st.target->name))
+                            uses[loc->name + "." + st.target->name][sv.name].push_back({sv.name + "." + f.name, true, in || spec.automatic_sync});
+                        ex(st.value, in);
+                        cx(st.cond, in);
+                        if (st.invocation) {
+                            for (const auto& a : st.invocation->args) ex(a, in);
+                            for (const auto& [n, a] : st.invocation->named) ex(a, in);
+                        }
+                        sx(st.body, in);
+                        sx(st.otherwise, in);
+                    }
+                };
+                sx(f.body, false);
+            }
+        }
+        for (const auto& [var, by] : uses) {
+            if (found.count(var)) continue;  // (already reported, with its schedule)
+            std::optional<std::string> pair;
+            for (auto i = by.begin(); i != by.end() && !pair; ++i)
+                for (auto j = std::next(i); j != by.end() && !pair; ++j)
+                    for (const Use& a : i->second)
+                        for (const Use& b : j->second)
+                            if (!pair && (a.write || b.write) && !(a.guarded && b.guarded))
+                                pair = a.fn + (a.write ? " writes" : " reads") + " it" + (a.guarded ? " (in a critical section)" : "") + ", " + b.fn +
+                                       (b.write ? " writes" : " reads") + " it" + (b.guarded ? " (in a critical section)" : "");
+            if (pair)
+                rep.races.push_back("race on " + var + ": " + *pair + ", not both in a critical section (no schedule of these runs reaches both: other data may)");
+        }
+        if (!rep.races.empty())
+            rep.errors.push_back(std::to_string(rep.races.size()) + " race(s) on location variables (see the races): the orchestration is refused");
+    }
     if (spec.polyadic) {
         gr.polyadic = true;
         add_polyadic(gr, rep.concurrency);
@@ -1773,16 +2012,16 @@ Report run_checked(const Specification& spec, const RunOptions& opt) {
     if (rep.aborted)
         rep.errors.push_back("some runs of the intents abort (" + std::to_string(rep.aborted) +
                              " final configurations): an intent's data is outside a contract");
-    rep.certified = tbox_ok && rep.aborted == 0 && rep.composed && rep.verified && rep.deadlock_free && rep.properties_hold && pathways_hold && g.complete;
+    rep.certified = tbox_ok && rep.aborted == 0 && rep.composed && rep.verified && rep.deadlock_free && rep.properties_hold && pathways_hold && g.complete &&
+                    rep.races.empty();
     if (opt.export_lts) rep.lts = export_lts(g, gr, c.regs, spec);
     // the functions and the clients as parametric automata (registers, transactions): from the code
     rep.parametric = parametric_lts(spec, rep);
-    // the runs of the intents' data on them: what the IDE replays
-    {
-        auto cr = compact_runs(spec, rep, opt.max_states);
-        rep.compact_states = cr->stores.size();
-        rep.compact_transitions = cr->edges.size();
-        if (opt.export_lts) rep.compact = cr;
+    // the runs the IDE draws: the same (verified, reduced) LTS, its chains of plain steps merged
+    if (rep.lts) {
+        rep.compact = compress(*rep.lts);
+        rep.compact_states = rep.compact->stores.size();
+        rep.compact_transitions = rep.compact->edges.size();
     }
     if (!rep.certified) return rep;
 
@@ -1831,7 +2070,12 @@ Report run_checked(const Specification& spec, const RunOptions& opt) {
         Builder b1{spec, &s1, {}, {}};
         b1.build({ic.intent});
         const A::Compiled c1 = s1.lower().compile(copt);
-        auto g1 = amb::concrete_lts(c1.system, c1.defs, c1.regs, inputs_of(spec, {ic.intent}), opt.max_states);
+        auto g1 = amb::concrete_lts(c1.system, c1.defs, c1.regs, inputs_of(spec, {ic.intent}), opt.max_states, {}, [&] {
+            if (!opt.reduce) return amb::Options{};
+            amb::Options o = reduction_of(spec, c1.regs);
+            o.reduce_local_choices = std::all_of(c1.costs.begin(), c1.costs.end(), [](const auto& fc) { return amb::cost::finite(fc.second.formula); });
+            return o;
+        }());
         const auto [lo, hi] = run_lengths(graph_of(g1));
         ic.measured_min = lo;
         ic.measured_max = hi;

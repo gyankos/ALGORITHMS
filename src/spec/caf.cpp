@@ -1235,6 +1235,7 @@ CAF_MAIN(caf::id_block::orch, caf::io::middleman)
 
 std::map<std::string, std::string> generate(const Report& report) {
     if (!report.deployed) throw std::invalid_argument("no deployed architecture (the specification does not build)");
+    if (!report.races.empty()) throw std::invalid_argument("the orchestration is refused: " + report.races.front());
     const Specification& s = *report.deployed;
     Gen g{report, s, {}};
     std::map<std::string, std::string> files;
