@@ -22,14 +22,15 @@ NB_MODULE(formallogic, m) {
         "The injections, diagnostics, declarations and symbols of a specification file (JSON).");
     m.def(
         "compile",
-        [](const std::string& path, const std::map<std::string, std::string>& buffers, std::size_t max_states, bool lts) {
+        [](const std::string& path, const std::map<std::string, std::string>& buffers, std::size_t max_states, bool lts, const std::string& intents) {
             nb::gil_scoped_release unlocked;
             spec::ide::CompileOptions o;
             o.max_states = max_states;
             o.lts = lts;
+            o.intents = intents;
             return spec::ide::compile(path, buffers, o);
         },
-        "path"_a, "buffers"_a = std::map<std::string, std::string>{}, "max_states"_a = 200000, "lts"_a = true,
+        "path"_a, "buffers"_a = std::map<std::string, std::string>{}, "max_states"_a = 200000, "lts"_a = true, "intents"_a = "",
         "Compile, deploy and verify a specification file: everything the dashboard shows (JSON).");
     m.def(
         "generate_caf",

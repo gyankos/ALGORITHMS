@@ -655,3 +655,64 @@ document.getElementById("rp-step").onclick = () => runsView.replay && runsView.s
 document.getElementById("rp-back").onclick = () => runsView.replay && runsView.back();
 document.getElementById("rp-play").onclick = () => runsView.replay && runsView.play();
 document.getElementById("rp-reset").onclick = () => runsView.replay && runsView.resetReplay();
+
+// ------------------------------------------------------------ the clients' use cases: a function, its arguments
+const clientsForm = {
+  /// the functions a client may call (every function of the deployed services), with their parameters' ranges
+  functions(c) {
+    const out = [];
+    for (const sv of (c.deployed && c.deployed.services) || [])
+      for (const f of sv.functions) {
+        const ranges = {};
+        for (const k of f.contract || []) {
+          const m = /^requires (\w+) in ([\[(])\s*(-?[\d.]+|-inf)\s*,\s*(-?[\d.]+|inf)\s*([\])])/.exec(k);
+          if (m) ranges[m[1]] = [m[3] === "-inf" ? -100 : Number(m[3]) + (m[2] === "(" ? 1 : 0), m[4] === "inf" ? 100 : Number(m[4]) - (m[5] === ")" ? 1 : 0)];
+        }
+        out.push({ name: sv.name + "." + f.name, params: f.params.filter(p => !/concept/.test(p.type)).map(p => ({ name: p.name, range: ranges[p.name] || [-100, 100] })), records: f.params.some(p => /concept/.test(p.type)) });
+      }
+    return out.filter(f => !f.records);
+  },
+  render(c) {
+    const box = document.getElementById("runs-clients");
+    const fs = this.functions(c);
+    const intents = (c.deployed && c.deployed.intents) || [];
+    if (!intents.length) { box.innerHTML = '<div class="placeholder">No client.</div>'; return; }
+    box.innerHTML = "";
+    for (const i of intents) {
+      const div = document.createElement("div");
+      div.className = "client-form";
+      div.dataset.client = i.name;
+      const current = (i.service ? i.service + "." : "") + i.function;
+      div.innerHTML = `<div class="client-head"><b>${ui.esc(i.name)}</b> calls <select class="client-fn">` +
+        fs.map(f => `<option ${f.name === current ? "selected" : ""}>${ui.esc(f.name)}</option>`).join("") + `</select></div><div class="client-args"></div>`;
+      box.appendChild(div);
+      const sel = div.querySelector(".client-fn");
+      const args = div.querySelector(".client-args");
+      const draw = (values) => {
+        const f = fs.find(x => x.name === sel.value);
+        args.innerHTML = "";
+        (f ? f.params : []).forEach((p, k) => {
+          const [lo, hi] = p.range;
+          const v = values && values[k] !== undefined ? Number(values[k]) : Math.max(lo, Math.min(hi, 0));
+          const row = document.createElement("label");
+          row.className = "client-arg";
+          row.innerHTML = `<span>${ui.esc(p.name)}</span><input type="range" min="${lo}" max="${hi}" step="1" value="${v}"><output>${v}</output><small>[${lo}, ${hi}]</small>`;
+          const r = row.querySelector("input"), o = row.querySelector("output");
+          r.oninput = () => { o.textContent = r.value; };
+          args.appendChild(row);
+        });
+      };
+      draw(sel.value === current ? i.data : null);
+      sel.onchange = () => draw(sel.value === current ? i.data : null);
+    }
+  },
+  /// the use cases as intent declarations
+  text() {
+    return [...document.querySelectorAll("#runs-clients .client-form")].map(d => {
+      const vals = [...d.querySelectorAll(".client-arg input")].map(r => r.value);
+      return `intent ${d.dataset.client} : ${d.querySelector(".client-fn").value}(${vals.join(", ")});`;
+    }).join("\n");
+  },
+};
+ide.onCompiled(c => clientsForm.render(c));
+document.getElementById("runs-run").onclick = () => ide.compileNow(clientsForm.text());

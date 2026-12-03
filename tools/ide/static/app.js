@@ -263,12 +263,13 @@ const ide = {
   },
 
   // ------------------------------------------------------------ compilation
-  async compileNow() {
+  /// intents: the clients' use cases instantiated (the Runs' form), replacing the specification's for this run
+  async compileNow(intents) {
     if (!this.rootFile) return;
     this.status("compiling " + this.relative(this.rootFile) + "…", true);
     const t0 = performance.now();
     try {
-      this.compiled = await this.api("POST", "/api/compile", { path: this.rootFile, buffers: this.buffers() });
+      this.compiled = await this.api("POST", "/api/compile", { path: this.rootFile, buffers: this.buffers(), intents: typeof intents === "string" ? intents : "" });
     } catch (e) {
       this.status("compilation failed: " + e.message);
       return;

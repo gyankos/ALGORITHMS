@@ -164,6 +164,18 @@ async def main(shots):
             await pg.locator("#view-latex [data-ref='Srv:Warehouse']").first.click()
             await pg.wait_for_timeout(300)
             await shot("latex")
+            # no Christine module in shop: no Christine tab
+            assert not await pg.locator('#tabs button[data-tab="christine"]').is_visible()
+            # the clients' use cases: alice calls Till.checkout with items = 2 (each stays 2): the answer is 4
+            await pg.evaluate("ide.showTab('runs')")
+            await pg.select_option("#runs-clients .client-form[data-client='alice'] .client-fn", "Till.checkout")
+            await pg.evaluate("""() => { const r = document.querySelector("#runs-clients .client-form[data-client='alice'] .client-arg input");
+                                      r.value = 2; r.dispatchEvent(new Event('input')); }""")
+            await pg.click("#runs-run")
+            await pg.wait_for_function("ide.compiled && ide.compiled.deployed.intents.find(i => i.name === 'alice').data[0] === '2'", timeout=600000)
+            alice = await pg.evaluate("ide.compiled.report.intents.find(i => i.intent === 'alice').outputs")
+            assert alice == ["4"], alice
+            await shot("clients")
             # the parametric automata of shop: one per function and client, drawn
             await pg.evaluate("ide.compiled = null; ide.compileNow()")
             await pg.wait_for_function("ide.compiled && ide.compiled.report", timeout=600000)

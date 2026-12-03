@@ -69,6 +69,7 @@ class Buffers(BaseModel):
     buffers: dict[str, str] = {}
     max_states: int = 200000
     lts: bool = True
+    intents: str = ""   # the clients' use cases instantiated (the Runs' form): "intent u : S.f(1, 2);"
 
 
 class Saved(BaseModel):
@@ -134,7 +135,7 @@ def outline(b: Buffers):
 
 @app.post("/api/compile")
 def compile_(b: Buffers):
-    out = fl.compile(str(inside(b.path)), _buffers(b.buffers), b.max_states, b.lts)
+    out = fl.compile(str(inside(b.path)), _buffers(b.buffers), b.max_states, b.lts, b.intents)
     return Response(out, media_type="application/json")
 
 

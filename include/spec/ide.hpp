@@ -36,6 +36,9 @@ using Buffers = std::map<std::string, std::string>;
 struct CompileOptions {
     std::size_t max_states = 200000;  ///< of the LTS of the intents
     bool lts = true;                  ///< export the LTS
+    /// The clients as parametric use cases, instantiated here: intent declarations ("intent u :
+    /// S.f(1, 2);", one or more) replacing the specification's for this run (the Runs' form)
+    std::string intents;
 };
 
 std::string outline(const std::string& path, const Buffers& buffers = {});

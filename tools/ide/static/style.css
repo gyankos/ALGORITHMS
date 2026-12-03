@@ -154,3 +154,10 @@ dialog menu { display: flex; justify-content: flex-end; gap: 6px; padding: 0; ma
 .tex-regs { border-collapse: collapse; font-size: 12px; }
 .tex-regs td, .tex-regs th { border-bottom: 1px solid var(--line); padding: 2px 8px; text-align: left; }
 #comp-svg g.flash > *, #comp-svg g.flash { stroke: #e0007a !important; stroke-width: 3px; }
+
+/* the clients' use cases (Runs) */
+.client-form { border-bottom: 1px solid var(--line); padding: 4px 0 6px; }
+.client-head select { max-width: 70%; }
+.client-arg { display: grid; grid-template-columns: 5em 1fr 3em auto; gap: 6px; align-items: center; font-size: 12px; }
+.client-arg output { font-family: ui-monospace, monospace; text-align: right; }
+#runs-run { margin: 6px 0; }

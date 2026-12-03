@@ -4,6 +4,7 @@
 #include "spec/caf.hpp"
 #include "spec/tbox.hpp"
 
+#include <regex>
 #include <algorithm>
 #include <filesystem>
 #include <fstream>
@@ -662,6 +663,29 @@ std::string compile(const std::string& path, const Buffers& buffers, const Compi
     RunOptions ro;
     ro.max_states = options.max_states;
     ro.export_lts = options.lts;
+    if (!options.intents.empty()) {
+        // the clients' use cases with the data of the form: "intent u : S.f(a, b);" (a function, or an activity)
+        static const std::regex one(R"(intent\s+(\w+)\s*:\s*(\w+)(?:\.(\w+))?\s*\(([^)]*)\)\s*;)");
+        std::vector<Intent> given;
+        for (std::sregex_iterator it(options.intents.begin(), options.intents.end(), one), end; it != end; ++it) {
+            Intent i;
+            i.name = (*it)[1];
+            if ((*it)[3].matched) {
+                i.service = (*it)[2];
+                i.function = (*it)[3];
+            } else {
+                i.function = (*it)[2];
+            }
+            std::stringstream as((*it)[4].str());
+            for (std::string a; std::getline(as, a, ',');) {
+                a.erase(0, a.find_first_not_of(" \t"));
+                a.erase(a.find_last_not_of(" \t") + 1);
+                if (!a.empty()) i.data.push_back(mdf::Rational::parse(a));
+            }
+            given.push_back(std::move(i));
+        }
+        if (!given.empty()) o.spec->intents = std::move(given);
+    }
     Report rep;
     try {
         rep = run(*o.spec, ro);
