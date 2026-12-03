@@ -4,11 +4,12 @@
   "description": "The browser side of the orchestration IDE and dashboard: the editor, the graph library and its layouts, and PlantUML (its jar, run by the server with Java). npm install --ignore-scripts; the server serves node_modules at /vendor.",
   "license": "GPL-3.0-or-later",
   "dependencies": {
-    "monaco-editor": "0.52.2",
     "cytoscape": "3.30.4",
-    "cytoscape-fcose": "2.2.0",
     "cytoscape-dagre": "2.5.0",
+    "cytoscape-fcose": "2.2.0",
     "dagre": "0.8.5",
+    "katex": "^0.16.11",
+    "monaco-editor": "0.52.2",
     "node-plantuml-latest": "2.4.0"
   }
 }

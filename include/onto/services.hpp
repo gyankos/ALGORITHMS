@@ -108,6 +108,7 @@ struct SStm {
     std::optional<amb::cost::Cost> bound;
     std::vector<Expr> bound_args;
     std::string bound_reason;
+    int line = 0;  ///< the source line (0: none)
 };
 
 SStm stm(amb::arch::Stm s);
@@ -231,6 +232,7 @@ private:
     const Svc& svc(const std::string& name) const;
     const Function& fn(const std::string& service, const std::string& name) const;
     amb::arch::Stm lower(const SStm& s, const Svc& caller, const Function& f);
+    amb::arch::Stm lower_(const SStm& s, const Svc& caller, const Function& f);
     amb::arch::Stm lower_call(const Svc& caller, const Function& f, std::optional<nat> x, const Svc& callee,
                               const Function& g, const std::vector<std::optional<Value>>& by_param);
     std::vector<Expr> pass(const Svc& caller, const Function& f, const Svc& callee, const std::string& pname,

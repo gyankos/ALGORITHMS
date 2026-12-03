@@ -39,6 +39,7 @@
 #include "onto/services.hpp"
 #include "onto/similarity.hpp"
 #include "spec/spec.hpp"
+#include "spec/latex.hpp"
 #include "spec/christine.hpp"
 #include "spec/declare.hpp"
 #include "spec/tbox.hpp"
@@ -428,7 +429,13 @@ struct Builder {
 
     S::SStm statements(const Scope& sc, const std::vector<Statement>& ss) const {
         std::vector<S::SStm> out;
-        for (const auto& st : ss) out.push_back(statement(sc, st));
+        for (const auto& st : ss) {
+            S::SStm x = statement(sc, st);
+            // (the source line, for the compiled actions: the IDE's LaTeX view)
+            x.line = st.line;
+            if (x.kind == S::SStm::Kind::plain && x.plain.line == 0) x.plain.line = st.line;
+            out.push_back(std::move(x));
+        }
         if (out.empty()) return S::stm(A::skip());
         if (out.size() == 1) return out[0];
         return S::seq(std::move(out));
@@ -1755,6 +1762,8 @@ Report run_checked(const Specification& spec, const RunOptions& opt) {
             if (!it.proven) rep.unproven.push_back(r.function + ": " + it.what);
     }
 
+    // the compiled system, in LaTeX (the IDE)
+    if (opt.export_lts) rep.latex = latex_view(c);
     // the runs of all the intents together, with the confluence of private steps: a component's own
     // assignments to its own registers commute with everything else (amb::Options::private_registers)
     const amb::Inputs in = inputs_of(spec, all);

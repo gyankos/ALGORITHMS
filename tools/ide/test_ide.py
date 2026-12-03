@@ -143,6 +143,27 @@ async def main(shots):
             assert "not empty" in await pg.inner_text("#caf-result")
             await pg.keyboard.press("Escape")
             shutil.rmtree(out)
+            # the LaTeX of the compiled system: rendered; an action leads to its statement, a definition to
+            # its component, a reference to its definition
+            await pg.goto(f"http://127.0.0.1:{PORT}/?file=shop.orch&compile=1")
+            await pg.wait_for_function("typeof ide !== 'undefined' && ide.compiled && ide.compiled.latex", timeout=600000)
+            await pg.evaluate("ide.showTab('latex')")
+            await pg.wait_for_timeout(800)
+            assert await pg.locator("#view-latex .katex").count() > 5
+            assert await pg.locator("#view-latex .katex-error").count() == 0
+            act = pg.locator("#view-latex [data-line='30']").first
+            await act.click()
+            await pg.wait_for_timeout(500)
+            assert await pg.evaluate("ide.currentFile.endsWith('shop.orch') && ide.editor.getPosition().lineNumber === 30")
+            await pg.evaluate("ide.showTab('latex')")
+            await pg.locator("#view-latex [data-def='Srv:Till']").first.click()
+            await pg.wait_for_timeout(1500)
+            assert await pg.evaluate("document.querySelector('#view-comp').classList.contains('active')")
+            await shot("latex_component")
+            await pg.evaluate("ide.showTab('latex')")
+            await pg.locator("#view-latex [data-ref='Srv:Warehouse']").first.click()
+            await pg.wait_for_timeout(300)
+            await shot("latex")
             # the parametric automata of shop: one per function and client, drawn
             await pg.evaluate("ide.compiled = null; ide.compileNow()")
             await pg.wait_for_function("ide.compiled && ide.compiled.report", timeout=600000)

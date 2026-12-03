@@ -93,8 +93,27 @@ struct Action {
     std::vector<Expr> args;      ///< send
     std::vector<nat> params;     ///< recv
     std::optional<Effect> effect;
+    /// where it was compiled from (the statement's line, its function "C.f"; 0, "" if none) -- not
+    /// part of the action's identity
+    int line = 0;
+    std::string origin;
 
     bool capability() const noexcept { return kind == Kind::in || kind == Kind::out || kind == Kind::open; }
+};
+
+/// The source position of the actions created from now on (the compiler sets it per statement)
+struct Origin {
+    int line = 0;
+    std::string where;
+};
+Origin& current_origin();
+/// Sets the current origin for its lifetime (a statement with a line), then restores it
+struct OriginScope {
+    Origin saved;
+    OriginScope(int line, const std::string& where) : saved(current_origin()) {
+        if (line > 0) current_origin() = {line, where};
+    }
+    ~OriginScope() { current_origin() = saved; }
 };
 
 Action tau();

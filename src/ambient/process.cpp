@@ -13,26 +13,36 @@ namespace amb {
 
 // --------------------------------------------------------------------------- actions
 
-Action tau() { return {}; }
+Origin& current_origin() {
+    thread_local Origin o;
+    return o;
+}
+static Action located(Action a) {
+    a.line = current_origin().line;
+    a.origin = current_origin().where;
+    return a;
+}
+
+Action tau() { return located({}); }
 Action send(std::string chan, std::vector<Expr> args) {
     Action a;
     a.kind = Action::Kind::send;
     a.name = std::move(chan);
     a.args = std::move(args);
-    return a;
+    return located(a);
 }
 Action recv(std::string chan, std::vector<nat> params) {
     Action a;
     a.kind = Action::Kind::recv;
     a.name = std::move(chan);
     a.params = std::move(params);
-    return a;
+    return located(a);
 }
 static Action cap(Action::Kind k, std::string n) {
     Action a;
     a.kind = k;
     a.name = std::move(n);
-    return a;
+    return located(a);
 }
 Action in(std::string n) { return cap(Action::Kind::in, std::move(n)); }
 Action out(std::string n) { return cap(Action::Kind::out, std::move(n)); }
@@ -41,7 +51,7 @@ Action effect(Effect e) {
     Action a;
     a.kind = Action::Kind::effect;
     a.effect = std::move(e);
-    return a;
+    return located(a);
 }
 Action guard(BExpr b) { return effect(Effect::guard(std::move(b))); }
 Action assign(nat x, Expr v) { return effect(Effect::assign(x, std::move(v))); }

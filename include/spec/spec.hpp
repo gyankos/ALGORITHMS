@@ -566,6 +566,27 @@ struct ParametricLts {
     std::string to_string() const;
 };
 
+/// The compiled system in LaTeX (KaTeX): the global term -- the locations' ambients, the clients,
+/// the locks -- the process definitions, the registers.  Every action is wrapped in
+/// \htmlData{line=N,fn=C.f}{…} (the statement it is compiled from), every reference to a definition
+/// in \htmlData{ref=K}{…}; each definition knows its component.
+struct LatexView {
+    struct Def {
+        std::string name;
+        std::string kind;       ///< server, function, client, lock, opener, continuation
+        std::string component;  ///< the component (server, function, continuation), the client, the location
+        std::string function;   ///< "C.f" (function, continuation)
+        std::string tex;        ///< the definition: "K \triangleq …"
+    };
+    struct Reg {
+        std::string name, owner, private_to, init;
+        bool travels = false;
+    };
+    std::string system;
+    std::vector<Def> defs;
+    std::vector<Reg> registers;
+};
+
 struct Report {
     std::string architecture;
     std::vector<PrivateFunction> christine;
@@ -586,6 +607,7 @@ struct Report {
     /// conflict (one writes) are enabled in one reachable state -- each with the schedule reaching it.
     /// One makes the orchestration refused: nothing is deployed or generated.
     std::vector<std::string> races;
+    std::shared_ptr<const LatexView> latex;  ///< the compiled system in LaTeX (with export_lts)
     /// The runs as the IDE draws them: `lts` (verified, reduced) with its chains of plain steps merged
     std::shared_ptr<const LtsExport> compact;
     std::size_t compact_states = 0, compact_transitions = 0;

@@ -81,6 +81,7 @@ using mdf::absint::Interval;
 struct Stm {
     enum class Kind { skip, assign, seq, ite, loop, call, atomic };
     Kind kind = Kind::skip;
+    int line = 0;                 ///< the source line it comes from (0: none)
     nat var = 0;                  ///< assign
     std::optional<Expr> value;    ///< assign
     std::optional<BExpr> cond;    ///< ite, loop

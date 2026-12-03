@@ -138,3 +138,19 @@ dialog menu { display: flex; justify-content: flex-end; gap: 6px; padding: 0; ma
 .par-head { margin: 4px 0 10px; }
 .par-graph { border: 1px solid var(--line); border-radius: 4px; margin: 6px 0; background: #fcfcfd; }
 .par-list { font-size: 12px; background: #f6f7f9; padding: 6px 8px; border-radius: 4px; white-space: pre-wrap; }
+
+/* LaTeX: the compiled system */
+#view-latex { overflow: auto; padding: 8px 12px; }
+.tex-head { margin: 4px 0 10px; }
+.tex-head button { margin-left: 8px; }
+.tex-eq { overflow-x: auto; padding: 2px 4px; border-radius: 4px; }
+.tex-eq .katex-display { margin: 0.4em 0; text-align: left; }
+.tex-eq .katex-display > .katex { text-align: left; }
+.tex-eq [data-line] { cursor: pointer; border-radius: 3px; }
+.tex-eq [data-line]:hover { background: #ffe9a8; }
+.tex-eq [data-ref], .tex-eq [data-def] { cursor: pointer; color: #2a5db0; }
+.tex-eq [data-ref]:hover, .tex-eq [data-def]:hover { text-decoration: underline; }
+.tex-eq.flash { background: #fff3c4; }
+.tex-regs { border-collapse: collapse; font-size: 12px; }
+.tex-regs td, .tex-regs th { border-bottom: 1px solid var(--line); padding: 2px 8px; text-align: left; }
+#comp-svg g.flash > *, #comp-svg g.flash { stroke: #e0007a !important; stroke-width: 3px; }

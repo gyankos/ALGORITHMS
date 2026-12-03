@@ -3,9 +3,11 @@
 <head>
 <meta charset="utf-8">
 <title>Orchestration IDE</title>
+<link rel="stylesheet" href="/vendor/katex/dist/katex.min.css">
 <link rel="stylesheet" href="/static/style.css">
 <link rel="icon" href="data:,">
 <!-- the graph library and its layouts: before Monaco's AMD loader, so that they register as globals -->
+<script src="/vendor/katex/dist/katex.min.js"></script>
 <script src="/vendor/cytoscape/dist/cytoscape.min.js"></script>
 <script src="/vendor/layout-base/layout-base.js"></script>
 <script src="/vendor/cose-base/cose-base.js"></script>
@@ -45,6 +47,7 @@
       <button data-tab="comp">Components</button>
       <button data-tab="runs">Runs</button>
       <button data-tab="christine">Christine</button>
+      <button data-tab="latex" title="The compiled system in LaTeX: Multi-CCS with registers, the locations' and clients' ambients, the locks; hover an action for its statement, click it to go there, click a definition for its component">LaTeX</button>
       <button data-tab="parametric" title="Every function and client as a parametric automaton: registers with no value, transactions, loops as cycles">Parametric</button>
       <button data-tab="report">Report</button>
     </nav>
@@ -104,6 +107,7 @@
           <details><summary>Hierarchy</summary><div id="runs-hierarchy"></div></details>
         </div>
       </div>
+      <div class="view" id="view-latex"><div class="placeholder">Compile (▶) to see the compiled system in LaTeX.</div></div>
       <div class="view" id="view-parametric"><div class="placeholder">Compile (▶) to see every function and client as a parametric automaton.</div></div>
       <div class="view" id="view-christine"><div class="placeholder">Compile (▶) to see the Christine functions compiled into the services.</div></div>
       <div class="view" id="view-report"><pre id="report-text" class="placeholder">Compile (▶) to see the report.</pre></div>

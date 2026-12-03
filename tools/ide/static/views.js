@@ -348,6 +348,19 @@ const ontoView = {
 
 // ------------------------------------------------------------ 4. the components (PlantUML)
 const compView = {
+  /// the object of a service, location or intent in the diagram: shown, flashed
+  select(kind, name) {
+    ide.showTab("comp");
+    const box = document.getElementById("comp-svg");
+    const a = [...box.querySelectorAll("a")].find(x => (x.getAttribute("href") || x.getAttribute("xlink:href") || "") === `#${kind}:${name}`);
+    if (!a) return false;
+    const g = a.querySelector("g") || a;
+    for (const f of box.querySelectorAll(".flash")) f.classList.remove("flash");
+    g.classList.add("flash");
+    a.scrollIntoView({ block: "center", inline: "center" });
+    setTimeout(() => g.classList.remove("flash"), 2500);
+    return true;
+  },
   async render(c) {
     const box = document.getElementById("comp-svg");
     document.getElementById("comp-source").textContent = c.plantuml || "";
@@ -423,6 +436,124 @@ const christineView = {
   },
 };
 
+// ------------------------------------------------------------ LaTeX: the compiled system (Multi-CCS, registers, ambients)
+const latexView = {
+  /// the LaTeX without the IDE's wrappers (\htmlData{…}{X} → X): for a paper
+  plain(t) {
+    let out = "", i = 0;
+    while (i < t.length) {
+      if (t.startsWith("\\htmlData{", i)) {
+        i = t.indexOf("}", i) + 1;  // the data: no brace inside
+        // the body: balanced braces, kept without its own
+        let depth = 0, j = i;
+        for (; j < t.length; j++) {
+          if (t[j] === "\\") { j++; continue; }
+          if (t[j] === "{") depth++;
+          else if (t[j] === "}" && --depth === 0) break;
+        }
+        out += this.plain(t.slice(i + 1, j));
+        i = j + 1;
+      } else out += t[i++];
+    }
+    return out;
+  },
+  tex(el, t) {
+    try {
+      katex.render(t, el, { displayMode: true, throwOnError: false, strict: false, trust: ctx => ctx.command === "\\htmlData", maxExpand: 100000 });
+    } catch (e) {
+      el.textContent = t;
+    }
+  },
+  render(c) {
+    const box = document.getElementById("view-latex");
+    box.innerHTML = "";
+    const L = c.latex;
+    if (!L || !window.katex) { box.innerHTML = '<div class="placeholder">Compile (▶): the compiled system appears here.</div>'; return; }
+    this.L = L;
+    const head = document.createElement("div");
+    head.className = "tex-head";
+    head.innerHTML = `The system as compiled: Multi-CCS with registers (FRA) in finite-control ambients (a location, a client, a messenger each an ambient). ` +
+      `<small>Hover an action: its statement; click it: the statement in the editor. Click a definition's name: its component. Click a reference: its definition.</small> ` +
+      `<button id="tex-copy" title="The LaTeX of all of it (amsmath), without the IDE's links">Copy LaTeX</button>`;
+    box.appendChild(head);
+    const section = (title, open) => {
+      const d = document.createElement("details");
+      d.className = "onto-section";
+      d.open = open;
+      d.innerHTML = `<summary>${title}</summary>`;
+      box.appendChild(d);
+      return d;
+    };
+    const sys = section("The global system", true);
+    const se = document.createElement("div");
+    se.className = "tex-eq";
+    sys.appendChild(se);
+    this.tex(se, "\\mathit{System} \\triangleq " + L.system);
+    // the definitions, by component (servers, their functions and continuations), clients, locks, openers
+    const groups = new Map();
+    for (const d of L.defs) {
+      const g = d.kind === "client" ? "client " + d.component : d.kind === "lock" ? "locks of " + d.component : d.kind === "opener" ? "openers" : "component " + d.component;
+      if (!groups.has(g)) groups.set(g, []);
+      groups.get(g).push(d);
+    }
+    for (const [g, ds] of [...groups.entries()].sort()) {
+      const s = section(ui.esc(g) + ` <small>${ds.length} definition${ds.length > 1 ? "s" : ""}</small>`, g.startsWith("component"));
+      for (const d of ds) {
+        const e = document.createElement("div");
+        e.className = "tex-eq";
+        e.dataset.defname = d.name;
+        s.appendChild(e);
+        this.tex(e, d.tex);
+      }
+    }
+    const regs = section(`Registers <small>${L.registers.length}</small>`, false);
+    regs.insertAdjacentHTML("beforeend", '<table class="tex-regs"><tr><th>register</th><th>owner (ambient)</th><th>private to</th><th>initial</th><th></th></tr>' +
+      L.registers.map(r => `<tr><td><code>${ui.esc(r.name)}</code></td><td>${ui.esc(r.owner)}</td><td>${ui.esc(r.private_to || "— (shared in its location)")}</td><td>${ui.esc(r.init)}</td><td>${r.travels ? "a messenger's payload" : ""}</td></tr>`).join("") + "</table>");
+    // hover and click
+    box.onmouseover = ev => {
+      const a = ev.target.closest("[data-line]");
+      if (!a) { ui.hideTip(); return; }
+      const at = L.lines[a.dataset.line];
+      ui.showTip(`<b>${ui.esc(a.dataset.fn || "")}</b> ${at ? ui.esc(at[0].split("/").pop()) + ":" + at[1] : "line " + a.dataset.line}`, ev.clientX, ev.clientY);
+    };
+    box.onmouseleave = () => ui.hideTip();
+    box.onclick = ev => {
+      const line = ev.target.closest("[data-line]");
+      if (line) {
+        const at = L.lines[line.dataset.line];
+        if (at) ide.openFile(at[0], at[1]);
+        return;
+      }
+      const ref = ev.target.closest("[data-ref]");
+      if (ref) {
+        const target = box.querySelector(`.tex-eq[data-defname="${CSS.escape(ref.dataset.ref.replace(/_/g, "_"))}"]`) ||
+          [...box.querySelectorAll(".tex-eq")].find(e => e.dataset.defname.replace(/[ ,={}]/g, "_") === ref.dataset.ref);
+        if (target) {
+          target.closest("details").open = true;
+          target.scrollIntoView({ block: "center" });
+          target.classList.add("flash");
+          setTimeout(() => target.classList.remove("flash"), 1500);
+        }
+        return;
+      }
+      const def = ev.target.closest("[data-def]");
+      if (def) {
+        const d = L.defs.find(x => x.name.replace(/[ ,={}]/g, "_") === def.dataset.def);
+        if (!d) return;
+        // the component's object in the Components diagram (a client: its actor; a lock or opener: its location)
+        const kind = d.kind === "client" ? "intent" : d.kind === "lock" || d.kind === "opener" ? "location" : "service";
+        const name = d.kind === "opener" && d.component.startsWith("client_") ? d.component.slice(7) : d.component;
+        compView.select(d.kind === "opener" && d.component.startsWith("client_") ? "intent" : kind, name);
+      }
+    };
+    document.getElementById("tex-copy").onclick = () => {
+      const all = "\\begin{align*}\n\\mathit{System} &\\triangleq " + this.plain(L.system) + "\\\\\n" +
+        L.defs.map(d => this.plain(d.tex).replace(" \\triangleq ", " &\\triangleq ")).join("\\\\\n") + "\n\\end{align*}\n";
+      navigator.clipboard.writeText(all).then(() => ide.status("LaTeX copied"), () => ide.status("could not copy"));
+    };
+  },
+};
+
 // ------------------------------------------------------------ Parametric: functions and clients as automata (FRA)
 const parametricView = {
   render(c) {
@@ -487,6 +618,7 @@ const parametricView = {
 ide.onCompiled(c => {
   specView.render(c);
   christineView.render(c);
+  latexView.render(c);
   parametricView.render(c);
   if (!c.compiled) return;
   alignView.render(c);

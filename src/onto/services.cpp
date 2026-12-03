@@ -486,6 +486,13 @@ bool ServiceArchitecture::reaches(const std::string& from, const std::string& ta
 }
 
 amb::arch::Stm ServiceArchitecture::lower(const SStm& s, const Svc& caller, const Function& f) {
+    // (the source line, kept)
+    amb::arch::Stm out = lower_(s, caller, f);
+    if (s.line > 0 && out.line == 0) out.line = s.line;
+    return out;
+}
+
+amb::arch::Stm ServiceArchitecture::lower_(const SStm& s, const Svc& caller, const Function& f) {
     namespace A = amb::arch;
     switch (s.kind) {
         case SStm::Kind::plain: return s.plain;

@@ -708,6 +708,8 @@ struct Compiler {
     std::string where(const Ctx& c) const { return c.fn ? c.comp + "." + c.fn->name : c.location; }
 
     P compile(const Stm& s, P cont, const Ctx& c) {
+        // the actions compiled from s remember where they come from (the IDE's LaTeX view)
+        const OriginScope at(s.line, c.fn ? c.comp + "." + c.fn->name : c.comp);
         switch (s.kind) {
             case Stm::Kind::skip: return cont;
             case Stm::Kind::assign: {

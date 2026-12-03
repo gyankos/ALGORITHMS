@@ -1322,6 +1322,17 @@ The IDE's **Runs** draw this same LTS, with its chains of plain steps merged (a 
 step in and one out, of one location, is not a choice point: merging it keeps the branching
 structure); *every step* shows it unmerged.
 
+**The compiled system in LaTeX.** The IDE's **LaTeX** tab renders (KaTeX) what the logic is
+checked on: the global term -- the locations', clients' and messengers' ambients, in parallel --
+every process definition (each component's server `Srv:C` with its functions' bodies and
+continuations, the clients, the locks of the location variables, the openers of the messengers),
+and the registers (owner, private to, initial value, payload).  Every action knows the statement it
+was compiled from (`amb::Action::line`, `origin`, set by the compiler per statement): hovering it
+shows the statement, clicking it opens the editor there -- the statement of that component, not a
+process variable.  Clicking a definition's name selects its component (or client, or location) in
+the Components diagram; clicking a reference to a definition scrolls to it.  *Copy LaTeX* gives an
+`align*` block of all of it, without the IDE's links.
+
 **Races refuse the orchestration.** Two processes (components of one location), the same location
 variable, not both in a critical section (`atomic`, or the automatic locks), one access a write:
 that suffices, and nothing is certified, deployed or generated (`Report::races`, `caf::generate`

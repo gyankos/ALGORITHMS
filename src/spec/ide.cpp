@@ -647,6 +647,7 @@ Value report(const Report& r) {
             }
             return a;
         }())
+        .set("races", strings(r.races))
         .set("text", r.to_string());
 }
 
@@ -693,7 +694,36 @@ std::string compile(const std::string& path, const Buffers& buffers, const Compi
         .set("plantuml", plantuml(*o.spec, rep))
         // the Runs: the compact runs (one transaction a step) by default, every step on request
         .set("lts", rep.compact ? lts(*rep.compact, rep, deployed) : rep.lts ? lts(*rep.lts, rep, deployed) : Value())
-        .set("lts_fine", rep.lts ? lts(*rep.lts, rep, deployed) : Value());
+        .set("lts_fine", rep.lts ? lts(*rep.lts, rep, deployed) : Value())
+        .set("latex", [&]() -> Value {
+            if (!rep.latex) return Value();
+            const LatexView& L = *rep.latex;
+            Value defs = Value::array(), regs = Value::array(), lines = Value::object();
+            std::set<long> used;
+            auto scan = [&](const std::string& t) {
+                for (auto at = t.find("line="); at != std::string::npos; at = t.find("line=", at + 5)) {
+                    std::size_t e = at + 5;
+                    while (e < t.size() && std::isdigit(static_cast<unsigned char>(t[e]))) ++e;
+                    if (e > at + 5) used.insert(std::stol(t.substr(at + 5, e - at - 5)));
+                }
+            };
+            scan(L.system);
+            for (const auto& d : L.defs) {
+                scan(d.tex);
+                defs.push(Value::object().set("name", d.name).set("kind", d.kind).set("component", d.component).set("function", d.function).set("tex", d.tex));
+            }
+            for (const auto& r : L.registers)
+                regs.push(Value::object().set("name", r.name).set("owner", r.owner).set("private_to", r.private_to).set("init", r.init).set("travels", r.travels));
+            // a line of the text parsed (injections expanded): its file and line
+            for (long n : used) {
+                std::size_t off = 0;
+                for (long k = 1; k < n && off != std::string::npos; ++k) off = o.source.text.find('\n', off) + 1;
+                if (off == std::string::npos) continue;
+                const auto pl = o.source.at(off);
+                lines.set(std::to_string(n), Value::array().push(pl.file).push(static_cast<long>(pl.line)));
+            }
+            return Value::object().set("system", L.system).set("defs", defs).set("registers", regs).set("lines", lines);
+        }());
     return out.dump();
 }
 
