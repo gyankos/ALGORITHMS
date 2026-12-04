@@ -1,0 +1,39 @@
+// A record is a one-constructor inductive with named arguments; its module's records are the
+// concepts of an ontology named after the module (here "People": the concept "Person", its
+// fields age : INTEGER and is_student : BOOLEAN).  A service of that ontology keeps a Person in
+// a record variable, passes it to the module's functions and takes one back field by field; it
+// sends it to a service of another ontology, whose concept is aligned with it.
+architecture Records;
+embedding bigram;
+christine {
+Module People.
+Inductive Person : Set := | mkPerson (age : nat) (is_student : bool) : Person.
+Definition age_of (p : Person) : nat := match p with | mkPerson a s => a end.
+Definition older (p : Person) : Person := match p with | mkPerson a s => mkPerson (Succ a) s end.
+Definition graduate (p : Person) : Person := match p with | mkPerson a s => mkPerson a false end.
+}
+ontology "Campus" { concept "Member" { "Age": INTEGER "Student": BOOLEAN } }
+location Office;
+location Hall { var enrolled : INTEGER = 0 in [0, inf) exact; }
+service Registry at Office ontology "People" {
+  record q : "Person";
+  local n : INTEGER;
+  function birthday(k : INTEGER) -> INTEGER
+    requires k in [16, 30] exact;
+  {
+    q.age := k;
+    q.is_student := 1;
+    q := People.older(q);
+    n := call Campus.enrol(q);
+    q := People.graduate(q);
+    return People.age_of(q) + n;
+  }
+}
+service Campus at Hall ontology "Campus" {
+  function enrol(m : concept "Member") -> INTEGER {
+    if (m."Student" == 1) { enrolled := enrolled + 1; }
+    return enrolled;
+  }
+}
+intent u : Registry.birthday(18);
+property counted : always { Hall.enrolled in [0, 1] };

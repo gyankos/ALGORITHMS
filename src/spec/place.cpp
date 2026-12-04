@@ -311,6 +311,7 @@ Specification apply(const Specification& s0, const std::vector<Activity>& activi
             i.service = q.substr(0, q.find('.'));
             i.function = q.substr(q.find('.') + 1);
         }
+    infer_ontologies(s);
     return s;
 }
 

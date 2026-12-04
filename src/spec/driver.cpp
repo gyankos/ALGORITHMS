@@ -1384,6 +1384,9 @@ Report run(const Specification& spec, const RunOptions& opt) {
         }
         Report r = run(lowered, opt);
         r.christine = std::move(fns);
+        for (const auto& o : lowered.ontologies)
+            if (std::none_of(spec.ontologies.begin(), spec.ontologies.end(), [&](const OntologyDecl& x) { return x.name == o.name; }))
+                r.christine_ontologies.push_back(o);
         return r;
     }
     if (place::needs_placement(spec)) {

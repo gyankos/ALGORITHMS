@@ -399,7 +399,15 @@ std::variant<Env, std::string> populate_local_env(const Module& m, Env acc, std:
                 } else if (d.expr) {
                     if (!options().original_desugaring && is(d.expr, Node::K::Fixpoint))
                         if (auto g = guarded(acc, d.expr)) return "{:not_guarded, \"" + n_full + "\", \"" + *g + "\"}";
-                    const T ty = infer(acc, d.expr);
+                    T ty = infer(acc, d.expr);
+                    if (!options().original_desugaring && d.type) {
+                        // (a result inferred as Any -- a match, say --: the type as declared, as Coq records it)
+                        T r = ty;
+                        while (is(r, Node::K::Pi)) r = r->b;
+                        T rd = d.type;
+                        while (is(rd, Node::K::Pi)) rd = rd->b;
+                        if (is(r, Node::K::Var) && r->name == "Any" && !(is(rd, Node::K::Var) && rd->name == "Any")) ty = d.type;
+                    }
                     acc.defs.put(n_full, d.expr);
                     acc.global_ctx.put(n_full, ty);
                 } else {

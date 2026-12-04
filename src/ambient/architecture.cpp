@@ -1012,7 +1012,10 @@ struct Compiler {
                 if (s.bound) {
                     std::map<std::string, cost::Cost> by;
                     bool known = true;
+                    // (only the arguments the bound depends on: a constant bound needs none of them)
+                    const std::set<std::string> used = cost::vars(*s.bound);
                     for (std::size_t i = 0; i < s.bound_args.size() && known; ++i) {
+                        if (!used.contains("@" + std::to_string(i))) continue;
                         if (auto v = sym(s.bound_args[i], st)) by["@" + std::to_string(i)] = *v;
                         else known = false;
                     }

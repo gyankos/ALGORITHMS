@@ -2,6 +2,7 @@
 // grammar's rules), the driver (composition, pruning, verification,
 // properties, pathways) and the certified cost.
 // GNU GPL v3 or later (see COPYING).
+#include <algorithm>
 #include <cmath>
 #include <filesystem>
 #include <fstream>
@@ -1063,6 +1064,27 @@ static void test_data_types() {
     CHECK(l.certified && l.intents.size() == 1 && l.intents[0].outputs == (std::vector<std::string>{"19"}));
 }
 
+// The ontology of a service that declares none: inferred from the fields its code reads and writes
+// (records.orch without its two ontologies: still aligned field by field, still 7); nothing
+// structured, nothing inferred (the declarative house: its TBox only)
+static void test_inferred_ontologies() {
+    std::string text = read("records.orch");
+    text = replace(text, "ontology \"A\" { concept \"Pair\" { \"Left\": INTEGER \"Right\": INTEGER } }\n", "");
+    text = replace(text, "ontology \"B\" { concept \"Couple\" { \"Left\": INTEGER \"Right\": INTEGER } }\n", "");
+    text = replace(text, " ontology \"A\" {", " {");
+    text = replace(text, " ontology \"B\" {", " {");
+    const spec::Specification s = spec::parse(text);
+    CHECK(s.ontologies.size() == 2 && s.ontologies[0].inferred && s.ontologies[0].name == "Maker" &&
+          s.ontologies[0].text.find("concept \"Pair\" { \"Left\": INTEGER \"Right\": INTEGER }") != std::string::npos &&
+          s.ontologies[1].text.find("concept \"Couple\" { \"Left\": INTEGER \"Right\": INTEGER }") != std::string::npos);
+    const auto r = spec::run(s);
+    if (!r.certified) std::cerr << r.to_string();
+    CHECK(r.certified && r.intents.size() == 1 && r.intents[0].outputs == (std::vector<std::string>{"7"}));
+    const spec::Specification h = spec::parse(read("house_declarative.orch"));
+    const auto syn = spec::gen::synthesise(h);
+    CHECK(std::none_of(syn.spec.ontologies.begin(), syn.spec.ontologies.end(), [](const spec::OntologyDecl& o) { return o.inferred; }));
+}
+
 int main() {
     test_parser();
     test_inject();
@@ -1084,6 +1106,7 @@ int main() {
     test_house();
     test_ide();
     test_data_types();
+    test_inferred_ontologies();
     if (failures) {
         std::cerr << failures << " failure(s)\n";
         return 1;

@@ -494,6 +494,27 @@ void test_dead_code(const std::string& dir) {
     check(r.states <= k.states, "no more states (" + std::to_string(r.states) + " vs " + std::to_string(k.states) + ")");
 }
 
+// A record: a one-constructor inductive with named arguments, a concept of the ontology named
+// after its module; a service's record variable passed to the module's functions, assigned from
+// their results field by field, sent to a service of another ontology (aligned); a constant
+// certified bound used whatever the arguments
+void test_records(const std::string& dir) {
+    const Report r = run(parse_file(dir + "/christine_records.orch"));
+    check(r.errors.empty() && r.certified, "christine_records.orch is certified");
+    check(!r.intents.empty() && !r.intents[0].outputs.empty() && r.intents[0].outputs[0] == "20", "christine_records.orch answers 20");
+    check(r.christine_ontologies.size() == 1 && r.christine_ontologies[0].name == "People" &&
+              r.christine_ontologies[0].text.find("\"Person\" { \"age\": INTEGER \"is_student\": BOOLEAN }") != std::string::npos,
+          "the module's record is the concept Person of the ontology People");
+    bool typed = false;
+    for (const auto& f : r.christine)
+        if (f.name == "People.older") typed = f.type.find("-> Person") != std::string::npos;
+    check(typed, "older keeps its declared result type (Person, not Any)");
+    bool finite = false;
+    for (const auto& [k, c] : r.function_costs)
+        if (k == "Registry.birthday") finite = amb::cost::finite(c);
+    check(finite, "a constant certified bound needs no symbolic argument");
+}
+
 int main(int argc, char** argv) {
     const std::string dir = argc > 1 ? argv[1] : "examples/specs";
     christine::with_big_stack([&] {
@@ -509,6 +530,7 @@ int main(int argc, char** argv) {
         if (!getenv("ONLY") || std::string(getenv("ONLY")) == "races") test_races(dir);
         if (!getenv("ONLY") || std::string(getenv("ONLY")) == "every") test_for_every_value(dir);
         if (!getenv("ONLY") || std::string(getenv("ONLY")) == "dead") test_dead_code(dir);
+        if (!getenv("ONLY") || std::string(getenv("ONLY")) == "records") test_records(dir);
     });
     if (failures) {
         std::cerr << failures << " failure(s)\n";

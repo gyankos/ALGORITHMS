@@ -294,7 +294,7 @@ const ontoView = {
     os.forEach((o, i) => {
       const d = document.createElement("details");
       d.className = "onto-section";
-      d.innerHTML = `<summary>${ui.esc(o.name)} <small>(${o.concepts.length} concepts${o.derived ? "; derived from the TBox: none is declared" : ""})</small></summary><div class="er"></div>`;
+      d.innerHTML = `<summary>${ui.esc(o.name)} <small>(${o.concepts.length} concepts${o.from === "christine" ? "; the records of the Christine module " + ui.esc(o.name) : o.from === "inferred" ? "; inferred from the fields its service reads and writes: none is declared" : o.derived ? "; derived from the TBox: none is declared" : ""})</small></summary><div class="er"></div>`;
       d.addEventListener("toggle", () => { if (d.open && !d.cy) d.cy = this.er(o, d.querySelector(".er")); });
       box.appendChild(d);
       if (i === 0) d.open = true;

@@ -445,7 +445,9 @@ Decl desugar_decl(const Decl& d, const Env& env) {
                 T res = c.type ? desugar_expression(c.type, env) : def_res;
                 for (auto it = c.params.rbegin(); it != c.params.rend(); ++it) res = pi("_", desugar_expression(it->second, env), res);
                 for (auto it = d.binders.rbegin(); it != d.binders.rend(); ++it) res = pi(it->first, desugar_expression(it->second, env), res);
-                ind->constrs.push_back(Constructor{idx++, c.name, res});
+                std::vector<std::string> names;
+                for (const auto& [pn, pt] : c.params) names.push_back(pn);
+                ind->constrs.push_back(Constructor{idx++, c.name, res, names});
             }
             Decl o;
             o.k = Decl::K::InductiveDecl;

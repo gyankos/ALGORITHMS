@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <filesystem>
 #include <fstream>
+#include <iostream>
 #include <functional>
 #include <cmath>
 #include <mutex>
@@ -15,6 +16,7 @@
 #include <sstream>
 #include <stdexcept>
 
+#include "mdf/data.hpp"
 #include "spec/generate.hpp"
 
 namespace spec::chr {
@@ -2473,7 +2475,11 @@ private:
                     k.name = short_name(ctor.name);
                     T ty = ctor.type;
                     for (std::size_t i = 0; i < ind->params.size() && christine::is(ty, NK::Pi); ++i) ty = ty->b;
-                    for (; christine::is(ty, NK::Pi); ty = ty->b) {
+                    std::vector<std::pair<std::string, std::string>> named;  // (a record: its arguments' names and types)
+                    std::size_t arg = 0;
+                    for (; christine::is(ty, NK::Pi); ty = ty->b, ++arg) {
+                        if (!christine::is(ty->a, NK::Universe))
+                            named.emplace_back(arg < ctor.arg_names.size() ? ctor.arg_names[arg] : std::string(), christine::pretty(ty->a));
                         const T h = head_of(ty->a);
                         const bool rec = (christine::is(h, NK::Var) && christine::names_match(h->name, ind->name)) ||
                                          (christine::is(h, NK::Inductive) && christine::names_match(h->ind->name, ind->name));
@@ -2483,6 +2489,15 @@ private:
                         k.payload.push_back(christine::pretty(ty->a));
                     }
                     if (!k.payload.empty()) ++nonempty;
+                    // one constructor, every argument named: a record (a concept of the module's ontology)
+                    if (ind->constrs.size() == 1 && !named.empty() && ind->params.empty() &&
+                        std::all_of(named.begin(), named.end(), [](const auto& f) { return !f.first.empty() && f.first[0] != '_'; })) {
+                        Record r;
+                        r.module = full.rfind('.') == std::string::npos ? c.module : full.substr(0, full.rfind('.'));
+                        r.ctor = k.name;
+                        r.fields = named;
+                        records_[name] = r;
+                    }
                     t.ctors.push_back(k);
                 }
                 const bool peano = t.ctors.size() == 2 && nonempty == 1 && recursive == 1 &&
@@ -2491,6 +2506,81 @@ private:
                 have.insert(name);
                 s_.types.push_back(std::move(t));
             }
+        records_ontologies();
+    }
+
+    /// A record of a module (one constructor, its arguments named): a concept of an ontology named
+    /// after the module, its fields the arguments -- nat INTEGER, bool BOOLEAN, a record CONCEPT,
+    /// list LIST, anything else an opaque STRING.  An ontology of that name written in the
+    /// specification is kept as written.
+    struct Record {
+        std::string module, ctor;
+        std::vector<std::pair<std::string, std::string>> fields;  ///< (name, Christine type)
+    };
+    std::map<std::string, Record> records_;  ///< type name ↦ record
+    void records_ontologies() {
+        std::map<std::string, std::string> concepts;  // module ↦ its concepts (barbara syntax)
+        std::function<std::string(const std::string&)> field_type = [&](const std::string& t) -> std::string {
+            if (t == "nat" || t == "Coq.nat") return "INTEGER";
+            if (t == "bool" || t == "Coq.bool") return "BOOLEAN";
+            if (records_.contains(short_name(t))) return "CONCEPT \"" + short_name(t) + "\"";
+            if (t.rfind("list ", 0) == 0 || t.rfind("Coq.list ", 0) == 0) {
+                const std::string inner = field_type(t.substr(t.find(' ') + 1));
+                return inner.rfind("LIST", 0) == 0 ? "STRING" : "LIST " + inner;
+            }
+            return "STRING";
+        };
+        for (const auto& [name, r] : records_) {
+            if (r.module.empty() || r.module == "Coq") continue;
+            std::string c = "  concept \"" + name + "\" {";
+            for (const auto& [f, t] : r.fields) c += " \"" + f + "\": " + field_type(t);
+            concepts[r.module] += c + " }\n";
+        }
+        for (const auto& [m, c] : concepts) {
+            if (std::any_of(s_.ontologies.begin(), s_.ontologies.end(), [&](const OntologyDecl& o) { return o.name == m; })) continue;
+            OntologyDecl o;
+            o.name = m;
+            o.text = "\"" + m + "\" {\n" + c + "}";
+            o.written = o.text;
+            s_.ontologies.push_back(o);
+        }
+    }
+    /// the concept of a record variable of the service (a record of a Christine module), if any
+    const Record* record_of(const std::string& var, std::string* concept_name = nullptr) const {
+        if (!svc_) return nullptr;
+        for (const auto& [n, c] : svc_->records)
+            if (n == var)
+                if (auto it = records_.find(c); it != records_.end()) {
+                    if (concept_name) *concept_name = c;
+                    return &it->second;
+                }
+        return nullptr;
+    }
+    /// a record variable passed to a Christine function: the value Type.ctor(r.f1, …, r.fn)
+    Expr record_value(const Expr& e, int line) const {
+        std::string c;
+        if (e.kind != Expr::Kind::target || e.target.path.size() > 1) return e;
+        const Record* r = record_of(e.target.name, &c);
+        if (!r) return e;
+        Expr v;
+        v.kind = Expr::Kind::apply;
+        v.ext = mdf::data::construct(c + "." + r->ctor, r->fields.size());
+        v.target.name = v.ext->name;
+        v.target.path = {v.ext->name};
+        v.line = line;
+        for (const auto& [f, t] : r->fields) {
+            if (records_.contains(short_name(t)))
+                error(0, where_ + ", line " + std::to_string(line) + ": the field " + f + " of " + e.target.name +
+                             " is a record (" + short_name(t) + "): a nested record is not passed to Christine from a service");
+            Expr x;
+            x.kind = Expr::Kind::target;
+            x.target.name = e.target.name;
+            x.target.field = f;
+            x.target.path = {e.target.name, f};
+            x.line = line;
+            v.kids.push_back(x);
+        }
+        return v;
     }
 
     void compile_modules() {
@@ -2558,8 +2648,38 @@ private:
         for (const auto& s0 : in) {
             Statement s = s0;
             std::vector<Statement> before;
+            std::vector<Statement> after;
             switch (s.kind) {
                 case Statement::Kind::assign:
+                    s.value = expr(record_value(s.value, s.line), before, s.line);
+                    if (std::string c; s.target && s.target->path.size() <= 1 && record_of(s.target->name, &c)) {
+                        // r := (a record value): into a local of the record's type, then field by field
+                        const Record* r = record_of(s.target->name);
+                        const std::string tmp = "_rec" + std::to_string(++calls_);
+                        svc_->locals.emplace_back(tmp, onto::NativeType::STRING);
+                        svc_->local_datatypes[tmp] = c;
+                        const std::string var = s.target->name;
+                        s.target = Target{tmp, std::nullopt, {tmp}};
+                        for (std::size_t i = 0; i < r->fields.size(); ++i) {
+                            Statement a;
+                            a.kind = Statement::Kind::assign;
+                            a.line = s.line;
+                            a.target = Target{var, r->fields[i].first, {var, r->fields[i].first}};
+                            Expr from;
+                            from.kind = Expr::Kind::target;
+                            from.target = Target{tmp, std::nullopt, {tmp}};
+                            Expr v;
+                            v.kind = Expr::Kind::apply;
+                            v.ext = mdf::data::project(i);
+                            v.target.name = v.ext->name;
+                            v.target.path = {v.ext->name};
+                            v.kids = {from};
+                            v.line = s.line;
+                            a.value = v;
+                            after.push_back(a);
+                        }
+                    }
+                    break;
                 case Statement::Kind::ret: s.value = expr(s.value, before, s.line); break;
                 case Statement::Kind::invoke:
                     for (auto& a : s.invocation->args) a = expr(a, before, s.line);
@@ -2590,6 +2710,7 @@ private:
             }
             out.insert(out.end(), before.begin(), before.end());
             out.push_back(std::move(s));
+            out.insert(out.end(), after.begin(), after.end());
         }
         return out;
     }
@@ -2647,7 +2768,9 @@ private:
         for (auto& k : e.kids) k = expr(k, before, line);
         if (e.kind != Expr::Kind::apply || language_function(e.target.name)) return e;
         if (e.ext) return e;  // (a construction, a projection, a test of a structured value; a call already compiled)
-        // a Christine call: its code before the statement, its result in a private local
+        // a Christine call: its code before the statement, its result in a private local; a record
+        // variable of the service passed as the value of its record type
+        for (auto& k : e.kids) k = record_value(k, line);
         const std::string name = e.target.name;
         std::optional<Program> prog;
         const christine::Compiled* in = nullptr;

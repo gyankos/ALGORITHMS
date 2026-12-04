@@ -43,6 +43,7 @@ struct Constructor {
     int index = 0;
     std::string name;
     T type;
+    std::vector<std::string> arg_names;  ///< its arguments' names as written ((x : A) …: a record's fields), "" if none
 };
 struct Inductive {
     std::string name;

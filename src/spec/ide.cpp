@@ -87,7 +87,7 @@ Value interval(const Interval& r) {
     return o.str();
 }
 
-Value symbols(const Specification& s) {
+Value symbols(const Specification& s, const std::vector<OntologyDecl>& from_christine = {}) {
     Value services = Value::array();
     for (const auto& sv : s.services) {
         Value fs_ = Value::array();
@@ -145,12 +145,15 @@ Value symbols(const Specification& s) {
     // a fully declarative specification declares none: the ontology its TBox describes
     std::vector<OntologyDecl> shown = s.ontologies;
     bool derived = false;
-    if (shown.empty())
+    if (shown.empty() && from_christine.empty())
         if (auto t = tbox::ontology_of_tbox(s)) {
             shown.push_back(*t);
             derived = true;
         }
-    for (const auto& o : shown) {
+    const std::size_t written = shown.size();
+    shown.insert(shown.end(), from_christine.begin(), from_christine.end());
+    for (std::size_t k = 0; k < shown.size(); ++k) {
+        const OntologyDecl& o = shown[k];
         Value cs = Value::array();
         try {
             const auto on = onto::Ontology::parse(o.text);
@@ -166,7 +169,9 @@ Value symbols(const Specification& s) {
             }
         } catch (const std::exception&) {
         }
-        ontologies.push(Value::object().set("name", o.name).set("concepts", cs).set("derived", derived));
+        // derived: from the TBox ("tbox"), from a Christine module's records ("christine"), else declared
+        ontologies.push(Value::object().set("name", o.name).set("concepts", cs).set("derived", k >= written || derived || o.inferred)
+                            .set("from", k >= written ? "christine" : derived ? "tbox" : o.inferred ? "inferred" : ""));
     }
     Value intents = Value::array();
     for (const auto& i : s.intents) {
@@ -351,7 +356,11 @@ Value blocks(const Specification& s, const Source& src, const Report& rep, std::
     }
     for (const auto& t : d.types)
         if (t.christine.empty()) block("type", t.name, t.to_string(), false, own("type", t.name));
-    for (const auto& o : d.ontologies) block("ontology", o.name, "ontology " + (o.written.empty() ? o.text : o.written), false, own("ontology", o.name));
+    for (const auto& o : d.ontologies)
+        block("ontology", o.name,
+              (o.inferred ? "// inferred from the fields its service's code and the rules read and write\n" : "") + std::string("ontology ") +
+                  (o.written.empty() ? o.text : o.written),
+              o.inferred, own("ontology", o.name));
     for (const auto& x : s.declarations)
         if (x.kind == "tbox") block("tbox", "tbox", src.text.substr(x.begin, x.end - x.begin), false, Value::array().push(origin(x)));
     // the locations: declared, or derived from the rules (their variables, initial values, invariants)
@@ -828,10 +837,16 @@ std::string compile(const std::string& path, const Buffers& buffers, const Compi
     // the specification deployed: generated or placed, else the one written
     const Specification& deployed = rep.synthesis ? rep.synthesis->spec : *o.spec;
     out.set("compiled", true)
-        .set("deployed", symbols(deployed))
+        .set("deployed", symbols(deployed, rep.christine_ontologies))
         .set("blocks", blocks(*o.spec, o.source, rep))
         .set("report", report(rep))
-        .set("alignments", alignments(deployed, rep))
+        .set("alignments", [&] {
+            // (the Christine modules' ontologies too: aligned with the others)
+            if (rep.christine_ontologies.empty()) return alignments(deployed, rep);
+            Specification with = deployed;
+            with.ontologies.insert(with.ontologies.end(), rep.christine_ontologies.begin(), rep.christine_ontologies.end());
+            return alignments(with, rep);
+        }())
         .set("plantuml", plantuml(*o.spec, rep))
         // the Runs: the compact runs (one transaction a step) by default, every step on request
         .set("lts", rep.compact ? lts(*rep.compact, rep, deployed) : rep.lts ? lts(*rep.lts, rep, deployed) : Value())

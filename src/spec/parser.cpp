@@ -186,6 +186,7 @@ std::vector<Token> lex(const std::string& src) {
 
 }  // namespace
 void resolve_data(Specification& s);
+void infer_ontologies(Specification& s);
 namespace {
 
 class Parser {
@@ -202,6 +203,7 @@ public:
         while (!at_end()) declaration(s);
         for (auto& [k, v] : field_types_) s.field_datatypes[k] = v;
         spec::resolve_data(s);
+        spec::infer_ontologies(s);
         return s;
     }
 
@@ -1507,6 +1509,101 @@ void resolve_data(Specification& s) {
         }
 }
 
+
+void infer_ontologies(Specification& s) {
+    for (auto& sv : s.services) {
+        if (sv.ontology) continue;
+        // the structured names: records (name ↦ concept), concept parameters ((function, name) ↦ concept)
+        std::map<std::string, std::string> records(sv.records.begin(), sv.records.end());
+        std::map<std::pair<std::string, std::string>, std::string> params;
+        for (const auto& f : sv.functions)
+            for (const auto& p : f.params)
+                if (p.concept_name) params[{f.name, p.name}] = *p.concept_name;
+        if (records.empty() && params.empty()) continue;
+        std::map<std::string, std::vector<std::string>> fields;  // concept ↦ its fields, in order of use
+        for (const auto& [r, c] : records) fields[c];
+        for (const auto& [k, c] : params) fields[c];
+        auto field = [&](const std::string& c, const std::string& f) {
+            auto& v = fields[c];
+            if (std::find(v.begin(), v.end(), f) == v.end()) v.push_back(f);
+        };
+        // in the code: r.F, p.F (a parameter shadows a record)
+        for (const auto& f : sv.functions) {
+            auto concept_of = [&](const std::string& n) -> const std::string* {
+                if (auto it = params.find({f.name, n}); it != params.end()) return &it->second;
+                for (const auto& p : f.params)
+                    if (p.name == n) return nullptr;
+                if (auto it = records.find(n); it != records.end()) return &it->second;
+                return nullptr;
+            };
+            auto target = [&](const Target& t) {
+                if (t.path.size() >= 2)
+                    if (const std::string* c = concept_of(t.path[0])) field(*c, t.path[1]);
+            };
+            std::function<void(const Expr&)> ex = [&](const Expr& e) {
+                if (e.kind == Expr::Kind::target) target(e.target);
+                for (const auto& k : e.kids) ex(k);
+            };
+            std::function<void(const Cond&)> cx = [&](const Cond& c) {
+                for (const auto& e : c.sides) ex(e);
+                for (const auto& k : c.kids) cx(k);
+            };
+            std::function<void(const std::vector<Statement>&)> sx = [&](const std::vector<Statement>& ss) {
+                for (const auto& st : ss) {
+                    if (st.target) target(*st.target);
+                    ex(st.value);
+                    cx(st.cond);
+                    if (st.invocation) {
+                        for (const auto& a : st.invocation->args) ex(a);
+                        for (const auto& [n, a] : st.invocation->named) ex(a);
+                    }
+                    sx(st.body);
+                    sx(st.otherwise);
+                }
+            };
+            sx(f.body);
+        }
+        // in the rules: S.r.F, S.f.p.F
+        std::function<void(const Expr&)> rx = [&](const Expr& e) {
+            const auto& p = e.target.path;
+            if (e.kind == Expr::Kind::target && p.size() >= 3 && p[0] == sv.name) {
+                if (auto it = records.find(p[1]); it != records.end()) field(it->second, p[2]);
+                else if (p.size() >= 4)
+                    if (auto jt = params.find({p[1], p[2]}); jt != params.end()) field(jt->second, p[3]);
+            }
+            for (const auto& k : e.kids) rx(k);
+        };
+        std::function<void(const Cond&)> rcx = [&](const Cond& c) {
+            for (const auto& e : c.sides) rx(e);
+            for (const auto& k : c.kids) rcx(k);
+        };
+        std::function<void(const Hml&)> hx = [&](const Hml& h) {
+            if (h.kind == Hml::Kind::data) rcx(h.data);
+            for (const auto& d : h.args)
+                if (d.where) rcx(*d.where);
+            for (const auto& k : h.kids) hx(k);
+        };
+        for (const auto& p : s.properties)
+            if (!p.deadlockfree) hx(p.formula);
+        for (const auto& e : s.equations) hx(e.body);
+        // the ontology, named after the service (another name if that one is taken)
+        std::string name = sv.name;
+        while (std::any_of(s.ontologies.begin(), s.ontologies.end(), [&](const OntologyDecl& o) { return o.name == name; })) name += "_";
+        OntologyDecl o;
+        o.name = name;
+        o.inferred = true;
+        std::string text = "\"" + name + "\" {\n";
+        for (const auto& [c, fs] : fields) {
+            text += "  concept \"" + c + "\" {";
+            for (const auto& f : fs) text += " \"" + f + "\": INTEGER";
+            text += " }\n";
+        }
+        o.text = text + "}";
+        o.written = o.text;
+        s.ontologies.push_back(o);
+        sv.ontology = name;
+    }
+}
 
 Specification parse(const std::string& text) { return Parser(text).specification(); }
 

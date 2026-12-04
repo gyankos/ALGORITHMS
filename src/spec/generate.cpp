@@ -1258,6 +1258,7 @@ Synthesis synthesise(const Specification& in) {
         out.generated.push_back(ref);
     }
     scope_conditions(s);
+    infer_ontologies(s);  // (the services created: their ontologies, from the fields their rules use)
     return out;
 }
 

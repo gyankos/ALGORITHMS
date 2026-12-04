@@ -234,6 +234,7 @@ struct OntologyDecl {
     std::string name;
     std::string text;  ///< in the barbara syntax, for onto::Ontology::parse
     std::string written;  ///< as written (its fields of a data type by their types' names)
+    bool inferred = false;  ///< not written: inferred from the field accesses (infer_ontologies)
 };
 
 /// A user's request: a client asking service.function on its own data.
@@ -419,6 +420,12 @@ Specification parse(const std::string& text);
 /// The constructors of the data types (s.types): T.C(…) and T.C, parsed as calls and names, become
 /// constructions (done by the parser; again once more types are known: the Christine modules')
 void resolve_data(Specification& s);
+/// The ontology of a service that declares none, inferred from its code and the rules: its records'
+/// and concept parameters' concepts, their fields those read or written (r.F, p.F; S.r.F and
+/// S.f.p.F in the rules), INTEGER.  Named after the service; none if the service has no record and
+/// no concept parameter (nothing structured: nothing to infer).  Done by the parser, and again
+/// once code is generated or activities placed.
+void infer_ontologies(Specification& s);
 Specification parse(const Source& source);
 Specification parse_file(const std::string& path);
 /// The keywords of the language (never identifiers).
@@ -631,6 +638,8 @@ struct LatexView {
 struct Report {
     std::string architecture;
     std::vector<PrivateFunction> christine;
+    /// the ontologies of the Christine modules' records (one per module, its records the concepts)
+    std::vector<OntologyDecl> christine_ontologies;
     /// the specification deployed: after the Christine calls are compiled, the code generated,
     /// the activities placed (what a code generator realises: spec/caf.hpp)
     std::shared_ptr<const Specification> deployed;
