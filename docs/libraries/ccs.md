@@ -15,6 +15,10 @@ Regular CCS terms and their behavioural semantics: `build_graph` generates the L
 ./build/program_graph   # among others: BAD := coin.(coffee.0 + tea.BAD) may deadlock
 ```
 
-Suggested reading: R. Gorrieri, C. Versari, *[Introduction to Concurrency Theory. Transition Systems and CCS](https://link.springer.com/book/10.1007/978-3-319-21491-7)*, Springer 2015.
+Suggested reading: Gorrieri and Versari's *Introduction to Concurrency Theory* [[1](#ref-gorrieri2015)].
 
 The fixes made when the CCS and HML code was merged are listed on the [HML page](hml.md#changes-made-when-merging). `std::hash<ccs>` always returned 0 (correct but slow); `build_graph` takes an optional log stream (default `std::cout`). Recursive CCS definitions are `shared_ptr` cycles and are not freed.
+
+## References
+
+<a id="ref-gorrieri2015"></a>\[1\] Roberto Gorrieri and Cristian Versari. 2015. *Introduction to Concurrency Theory: Transition Systems and CCS*. Springer, Cham. https://doi.org/10.1007/978-3-319-21491-7

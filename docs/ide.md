@@ -151,7 +151,7 @@ interleaving is expanded: 4 automata and 9 states here, against 167 states for t
 
 ## Christine
 
-Shown when the file has a Christine module. An interactive prover in the manner of Matita (see
+Shown when the file has a Christine module. An interactive prover in the manner of Matita [[1](#ref-asperti2014)] (see
 [Christine](language/christine.md#proving-in-the-ide-as-in-matita)): the module's script in its own
 editor, synchronised with the file; the locked region (green) of the sentences executed, moved by
 ⏮ ◀ ▶ ↧ ⏭ (Ctrl+Alt+Home ↑ ↓ Enter End); the goals; the proof so far as a While program (Curry–Howard);
@@ -174,7 +174,7 @@ computations and fees.
 ## Generate CAF (C++)
 
 **Generate CAF (C++)** (or `orchestrate SPEC --caf DIR`) writes the deployed architecture as a C++
-project on the [C++ Actor Framework](https://www.actor-framework.org), into a folder chosen in a
+project on the [C++ Actor Framework](https://www.actor-framework.org) [[2](#ref-charousset2016)], into a folder chosen in a
 dialog (an empty or new folder, or one holding an earlier generated project, which is overwritten;
 nothing else ever is). It needs a deployment with no race; the result says whether the
 specification is certified.
@@ -272,3 +272,9 @@ the simulation and its steps against its bound.
 
 `tools/ide/test_ide.py` drives Chromium through all of this with playwright:
 `python3 tools/ide/test_ide.py` (after building the Python module).
+
+## References
+
+<a id="ref-asperti2014"></a>\[1\] Andrea Asperti, Wilmer Ricciotti, and Claudio Sacerdoti Coen. 2014. Matita Tutorial. *Journal of Formalized Reasoning* 7, 2 (2014), 91–199. https://doi.org/10.6092/issn.1972-5787/4651
+
+<a id="ref-charousset2016"></a>\[2\] Dominik Charousset, Raphael Hiesgen, and Thomas C. Schmidt. 2016. Revisiting actor programming in C++. *Computer Languages, Systems & Structures* 45 (2016), 105–131.

@@ -17,7 +17,7 @@ ontology "Pharmacy" { concept "Dispensation" { "Patient Id": INTEGER "Drug Code"
 ```
 
 This is the barbara syntax of
-[simple-ontology-alignment](https://github.com/datagram-db/simple-ontology-alignment). A field
+simple-ontology-alignment [[2](#ref-bergami2024soa)]. A field
 is a native type, a reference to another concept (`CONCEPT "Address"`), a list of either
 (`LIST INTEGER`, `LIST CONCEPT "Item"`), or a [data type](data.md#data-types-tagged-unions-and-tuples).
 A service declares the ontology of its data: `service Nurse at WardA ontology "Ward" { … }`.
@@ -56,7 +56,7 @@ its cheapest right concept. Alignments are **directed and pairwise, following th
 a function of `a` calls one of `b`, `a`'s ontology (left) is aligned with `b`'s (right).
 
 The distance between names is the letter-bigram Dice similarity (`embedding bigram;`, which
-needs no data) or ConceptNet Numberbatch (`embedding numberbatch "file" average;`, a local
+needs no data) or ConceptNet Numberbatch [[3](#ref-speer2017)] (`embedding numberbatch "file" average;`, a local
 plain or gzipped file; `average` also averages the vectors of a name's words).
 
 ## Probes: asking by meaning
@@ -130,9 +130,17 @@ property mapped : always [call Pharmacy.dispense] { Pharmacy.dispense.d."Dose Mg
 ## Use case: the data mesh
 
 [`examples/specs/data_mesh.orch`](../../examples/specs/data_mesh.orch) is Fig. 1 of Bergami
-(SOCA 2024): five data domains (an ERP, a social network, reports, data processing, machine
+[[1](#ref-bergami2024)]: five data domains (an ERP, a social network, reports, data processing, machine
 learning), each with its own schema, behind a middleware gateway that three users (a purchaser,
 a CEO, a data scientist) call. It shows a discovered purchase (a probe), a summary record sent
 from the ETL's ontology to the reports' (an element correspondence), a `forbid Gateway ->
 Reports` pathway, and a `leadsto` from reviews to learning. In the IDE, the **Alignments** tab
 draws every pair's cost and each correspondence (see the [IDE walkthrough](../ide.md#alignments)).
+
+## References
+
+<a id="ref-bergami2024"></a>\[1\] Giacomo Bergami. 2024. Towards automating microservices orchestration through data-driven evolutionary architectures. *Service Oriented Computing and Applications* 18 (2024), 1–12. https://doi.org/10.1007/s11761-024-00387-x
+
+<a id="ref-bergami2024soa"></a>\[2\] Giacomo Bergami. 2024. *simple-ontology-alignment*. Software, GitHub. https://github.com/datagram-db/simple-ontology-alignment
+
+<a id="ref-speer2017"></a>\[3\] Robyn Speer, Joshua Chin, and Catherine Havasi. 2017. ConceptNet 5.5: An Open Multilingual Graph of General Knowledge. In *Proceedings of the Thirty-First AAAI Conference on Artificial Intelligence* (AAAI '17). AAAI Press, 4444–4451.

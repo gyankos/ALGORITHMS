@@ -135,7 +135,7 @@ ontology. Then:
    be placed in a service at that location.
 2. **The threshold.** An activity with no candidate within `threshold` (default 1) stops the
    placement.
-3. **The order, after Chondamrongkul & Sun.** Placements are tried with the fewest declared
+3. **The order, after Chondamrongkul & Sun [[1](#ref-chondamrongkul2023)].** Placements are tried with the fewest declared
    services left dead, then the fewest activities sharing a service, then the lowest cost. The
    first whose generated code is certified is chosen.
 
@@ -172,3 +172,7 @@ locations: the same variables, initial values and invariants. Two observations:
 * **Certification does not check the architecture.** With opaque activity names only 3 of the 8
   activities land in R's services, yet the code is still certified: the generated code meets the
   rules wherever it is placed. Only the pathways constrain the architecture.
+
+## References
+
+<a id="ref-chondamrongkul2023"></a>\[1\] Nacha Chondamrongkul and Jing Sun. 2023. Software evolutionary architecture: Automated planning for functional changes. *Science of Computer Programming* 230 (2023), 102978. https://doi.org/10.1016/j.scico.2023.102978

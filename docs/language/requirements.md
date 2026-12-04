@@ -54,7 +54,7 @@ they are in one `atomic` region (see [Verification](verification.md#atomic-block
 ## Pathways
 
 Pathways state the connections an architecture must, or must not, have (after Chondamrongkul &
-Sun, SCP 2023). Each is an HML formula checked like a property:
+Sun [[3](#ref-chondamrongkul2023)]). Each is an HML formula checked like a property:
 
 ```
 pathways {
@@ -71,7 +71,7 @@ pruned connection, and a direct call over one refuses the composition.
 ## Declare clauses
 
 A Declare clause is an HML formula, so it can appear wherever a formula can. The 19 templates
-of Table 1 of Bergami (GRADES-NDA 2023) are available, each activity with an optional data
+of Table 1 of Bergami [[1](#ref-bergami2023)] are available, each activity with an optional data
 condition:
 
 > `Init`, `End`, `Existence`, `Absence`, `Exactly`, `Precedence`, `ChainPrecedence`,
@@ -119,8 +119,8 @@ use_cases: Succession(call Projectiles.fire, call Entities.spawn) and Response(c
 
 ## Poly-DECLARE: steps that happen together
 
-`concurrency polyadic;` adds steps with several constituents, after Poly-DECLARE (Bergami et al.,
-ComSIS): two steps of different threads that are enabled together and commute also happen as
+`concurrency polyadic;` adds steps with several constituents, after Poly-DECLARE (Bergami et al.
+[[2](#ref-bergami2026)]): two steps of different threads that are enabled together and commute also happen as
 one step, labelled by both (`a ‖ b`). `together(a, b)` names such a step. A precedence is not
 released by a target that happens together with its activation. The report lists the calls that
 happen together, and the steps enabled together that do not commute and touch the same
@@ -180,3 +180,11 @@ Each formula becomes a system of HML equations solved by the [hml library](../li
 fixpoint or nested iteration). On a finite LTS the solution always exists, so model checking is
 decidable. The properties are also checked on the parametric runs, modulo divergence-preserving
 branching bisimilarity (see [Verification](verification.md)).
+
+## References
+
+<a id="ref-bergami2023"></a>\[1\] Giacomo Bergami. 2023. Fast Synthetic Data-Aware Log Generation for Temporal Declarative Models. In *Proceedings of the 6th Joint Workshop on Graph Data Management Experiences & Systems (GRADES) and Network Data Analytics (NDA)* (GRADES-NDA '23). ACM, New York, NY, USA. https://doi.org/10.1145/3594778.3594881
+
+<a id="ref-bergami2026"></a>\[2\] Giacomo Bergami, Emma Packer, Kirsty Scott, and Silvia Del Din. 2026. Towards Explainable Sequential Learning. *Computer Science and Information Systems* 23, 1 (2026).
+
+<a id="ref-chondamrongkul2023"></a>\[3\] Nacha Chondamrongkul and Jing Sun. 2023. Software evolutionary architecture: Automated planning for functional changes. *Science of Computer Programming* 230 (2023), 102978. https://doi.org/10.1016/j.scico.2023.102978

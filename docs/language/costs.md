@@ -10,7 +10,7 @@ system, its big-O, and its worst case over the contract. With a `tariff`, each c
 
 ## CerCo's labelling approach
 
-Certification follows CerCo (Amadio et al., *Certified Complexity*): the compiler knows how many
+Certification follows CerCo, *Certified Complexity* [[1](#ref-amadio2014)]: the compiler knows how many
 steps of the compiled ambient system each construct takes (its cost label), and lifts these
 costs back to the source:
 
@@ -65,3 +65,7 @@ takes the worst branch, a loop exits early, or a Christine function runs below i
   ([agents](requirements.md#use-case-ai-agents-under-guardrails)).
 * **Robotics, hard deadlines.** A control loop's step count is a formula in its cycles, independent
   of the hardware ([robot](data.md#use-case-robotics)).
+
+## References
+
+<a id="ref-amadio2014"></a>\[1\] Roberto M. Amadio, Nicolas Ayache, François Bobot, Jaap P. Boender, Brian Campbell, Ilias Garnier, Antoine Madet, James McKinna, Dominic P. Mulligan, Mauro Piccolo, Randy Pollack, Yann Régis-Gianas, Claudio Sacerdoti Coen, Ian Stark, and Paolo Tranquilli. 2014. Certified Complexity (CerCo). In *Foundational and Practical Aspects of Resource Analysis (FOPARA 2013)* (Lecture Notes in Computer Science, Vol. 8552). Springer, Cham, 1–18. https://doi.org/10.1007/978-3-319-12466-7_1

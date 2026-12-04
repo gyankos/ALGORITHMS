@@ -52,6 +52,28 @@ runtime reconfiguration (see [What is still missing](#what-is-still-missing)).
 | Data mesh | schema changes break downstream pipelines; uncontrolled access | each domain's schema an ontology, aligned; probes instead of hard-coded endpoints; `forbid` pathways | [`specs/data_mesh.orch`](../examples/specs/data_mesh.orch) |
 | Game engines (ECS) | check-then-act bugs mid-frame between systems | the race found, with its schedule; frame invariants proven on every interleaving | [`specs/ecs_shooter.orch`](../examples/specs/ecs_shooter.orch) |
 
+### What the literature reports
+
+* **AI agents.** Model-based safeguards make agents more reliable but cannot guarantee safety,
+  while the stronger controls (information-flow control, temporal constraints) often need
+  extensive human annotation [[7](#ref-doshi2026)]. Guardrails are usually application-specific rules, so
+  multi-step, data-dependent policies are hard to specify, audit and reuse; monitored on recorded
+  traces, temporal policies help only when the traces carry trustworthy history [[9](#ref-kekatos2026)].
+  A specification states the policies once, as requirements on the orchestration around the
+  agent, and checks them on every run before deployment. It verifies the orchestration, not the
+  model's choices.
+* **Game engines.** The semantics of archetype ECS is informal and implementation-dependent;
+  changing an archetype while a system iterates over it can corrupt its tables, so changes are
+  staged and applied at synchronisation points, and systems on the same tables cannot run in
+  parallel [[12](#ref-tasnim2026)]. A formal model of ECS identifies the programs that are deterministic
+  under any schedule, and real frameworks leave that concurrency unexploited [[11](#ref-redmond2025)]. A
+  specification finds such conflicts as races, each with the schedule that shows it.
+* **Robotics.** Chandler et al. report that coupling the SPIN model checker with a vehicle
+  planner, in earlier work, took about 3 seconds to compile each model against about 20 ms to
+  verify it, and replace it with a small model checker on board that runs in under 11 ms [[3](#ref-chandler2023)]. Here verification happens
+  before deployment, so nothing is model-checked online; the deployed code carries a certified
+  bound, counted in steps rather than seconds.
+
 ## Compared with the references
 
 | | Role | Formal basis | Data | Verification and output |
@@ -68,8 +90,7 @@ runtime reconfiguration (see [What is still missing](#what-is-still-missing)).
 ### JOLIE
 
 Montesi, Guidi, Lucchi and Zavattaro presented JOLIE as an interpreter and engine for orchestration
-programs, in a C/Java-like syntax and based on their orchestration calculus
-([CoOrg 2006](https://www.cs.unibo.it/cguidi/Publications/Coorg06.pdf)). Its variables are
+programs, in a C/Java-like syntax and based on their orchestration calculus [[10](#ref-montesi2007)]. Its variables are
 typeless; locations bind identifiers to hosts and ports, and a location held in a variable gives
 mobility; parallel processes synchronise through `linkIn` and `linkOut`; `sleep` avoids waiting
 forever on a reply that will not come. The paper presents the interpreter as a way to check
@@ -83,8 +104,7 @@ hand; mobility is the messenger ambients of the RPCs.
 
 ### DGDL
 
-Wells and Reed's Dialogue Game Description Language
-([Journal of Applied Logic, 2012](https://www.simonwells.org/assets/papers/wells_2012_a.domain.specific.language.for.describing.diverse.systems.of.dialogue.pdf))
+Wells and Reed's Dialogue Game Description Language [[13](#ref-wells2012)]
 describes dialogue games (turns, roles, players, commitment stores, moves with conditions and
 effects, rules, and systems of games with shifts between them), and is underpinned by an EBNF
 grammar that determines whether a game description is syntactically correct. The semantics of
@@ -98,8 +118,7 @@ that meets them.
 
 ### Wright#
 
-Chondamrongkul, Sun and Warren's PAT approach
-([SEKE 2019](https://ksiresearchorg.ipage.com/seke/seke19paper/seke19paper_41.pdf)) extends
+Chondamrongkul, Sun and Warren's PAT approach [[5](#ref-chondamrongkul2019)] extends
 Wright#, an architecture description language of components and connectors supported by the PAT
 model checker, to describe the behaviour of components and connectors and check it: deadlock
 freedom and LTL assertions, with event labels that trace a counterexample back to the design
@@ -115,8 +134,8 @@ and certification adds a cost bound to correctness.
 
 ### Evolution planning (Chondamrongkul and Sun, SCP 2023)
 
-[Software evolutionary architecture: automated planning for functional changes](https://www.sciencedirect.com/science/article/abs/pii/S0167642323000606)
-generates evolution plans for refactoring an architectural design to support new functionalities:
+*Software evolutionary architecture: automated planning for functional changes*
+[[4](#ref-chondamrongkul2023)] generates evolution plans for refactoring an architectural design to support new functionalities:
 formal modelling allows functional properties (in LTL) to be verified against the design, an AI
 planner (PDDL4J) produces a sequence of refactoring steps, and the plan gives a safe path of interim
 models. The authors also identify the planning strategy that minimises system interruptions.
@@ -129,7 +148,7 @@ proven. Its pathways (`require`, `forbid`, `leadsto`) follow that paper's requir
 
 ### Building Evolutionary Architectures
 
-Ford, Parsons and Kua's book ([O'Reilly, 2017](https://www.oreilly.com/library/view/building-evolutionary-architectures/9781491986356/))
+Ford, Parsons and Kua's book [[8](#ref-ford2017)]
 organises architecture around incremental, guided change, protected by **fitness functions**, of
 many kinds (atomic or holistic, triggered or continual, static or dynamic, automated or manual,
 temporal, domain-specific).
@@ -141,8 +160,8 @@ change with a counterexample.
 
 ### Composition from intention and context (Daosabah, Guermah and Nassar)
 
-[User's intention and context as pertinent factors for optimal web service composition](https://link.springer.com/article/10.1007/s11761-023-00380-w)
-(SOCA 18, 2024) recasts web service composition as an AI planning problem parameterised by the
+*User's intention and context as pertinent factors for optimal web service composition*
+[[6](#ref-daosabah2024)] recasts web service composition as an AI planning problem parameterised by the
 user's context, toward a goal tied to a fixed intention; a planner based on a genetic algorithm
 generates candidate composite services.
 
@@ -153,8 +172,7 @@ their parameters, with a certified cost and fee.
 
 ### CerCo
 
-[Certified Complexity (CerCo)](https://link.springer.com/chapter/10.1007/978-3-319-12466-7_1)
-(Amadio et al., FOPARA 2013, LNCS 8552) analyses a program's costs at the source level: a C
+*Certified Complexity* (CerCo) [[1](#ref-amadio2014)] analyses a program's costs at the source level: a C
 compiler verified in Matita outputs, with the object code, an instrumented copy of the source that
 tracks the actual, non-asymptotic cost, from which the parametric execution time can be computed
 and certified.
@@ -166,8 +184,8 @@ adds tight Θ bounds by the cases of the Master theorem.
 
 ## The vision this realises
 
-Bergami's [Towards automating microservices orchestration through data-driven evolutionary
-architectures](https://link.springer.com/article/10.1007/s11761-024-00387-x) (SOCA 18, 2024)
+Bergami's *Towards automating microservices orchestration through data-driven evolutionary
+architectures* [[2](#ref-bergami2024)]
 outlines the literature on evolutionary architectures and their links with microservice
 orchestration and data integration, and proposes research directions. Its Fig. 1 is a data mesh:
 users with different roles (a CEO, a purchaser, a data scientist) reach the data through a shared
@@ -201,11 +219,28 @@ ALGORItHMS implements most of the formal and design-time part of that programme:
 
 ## References
 
-* F. Montesi, C. Guidi, R. Lucchi, G. Zavattaro. *JOLIE: a Java Orchestration Language Interpreter Engine.* CoOrg 2006, ENTCS. [PDF](https://www.cs.unibo.it/cguidi/Publications/Coorg06.pdf)
-* S. Wells, C. A. Reed. *A domain specific language for describing diverse systems of dialogue.* Journal of Applied Logic 10 (2012) 309–329. [PDF](https://www.simonwells.org/assets/papers/wells_2012_a.domain.specific.language.for.describing.diverse.systems.of.dialogue.pdf)
-* N. Chondamrongkul, J. Sun, I. Warren. *PAT approach to Architecture Behavioural Verification.* SEKE 2019. [PDF](https://ksiresearchorg.ipage.com/seke/seke19paper/seke19paper_41.pdf)
-* N. Chondamrongkul, J. Sun. *Software evolutionary architecture: Automated planning for functional changes.* Science of Computer Programming 230 (2023) 102978. [Link](https://www.sciencedirect.com/science/article/abs/pii/S0167642323000606)
-* N. Ford, R. Parsons, P. Kua. *Building Evolutionary Architectures.* O'Reilly, 2017. [Link](https://www.oreilly.com/library/view/building-evolutionary-architectures/9781491986356/)
-* A. Daosabah, H. Guermah, M. Nassar. *User's intention and context as pertinent factors for optimal web service composition.* SOCA 18 (2024) 33–66. [Link](https://link.springer.com/article/10.1007/s11761-023-00380-w)
-* R. M. Amadio et al. *Certified Complexity (CerCo).* FOPARA 2013, LNCS 8552, Springer 2014. [Link](https://link.springer.com/chapter/10.1007/978-3-319-12466-7_1)
-* G. Bergami. *Towards automating microservices orchestration through data-driven evolutionary architectures.* SOCA 18 (2024) 1–12. [Link](https://link.springer.com/article/10.1007/s11761-024-00387-x)
+<a id="ref-amadio2014"></a>\[1\] Roberto M. Amadio, Nicolas Ayache, François Bobot, Jaap P. Boender, Brian Campbell, Ilias Garnier, Antoine Madet, James McKinna, Dominic P. Mulligan, Mauro Piccolo, Randy Pollack, Yann Régis-Gianas, Claudio Sacerdoti Coen, Ian Stark, and Paolo Tranquilli. 2014. Certified Complexity (CerCo). In *Foundational and Practical Aspects of Resource Analysis (FOPARA 2013)* (Lecture Notes in Computer Science, Vol. 8552). Springer, Cham, 1–18. https://doi.org/10.1007/978-3-319-12466-7_1
+
+<a id="ref-bergami2024"></a>\[2\] Giacomo Bergami. 2024. Towards automating microservices orchestration through data-driven evolutionary architectures. *Service Oriented Computing and Applications* 18 (2024), 1–12. https://doi.org/10.1007/s11761-024-00387-x
+
+<a id="ref-chandler2023"></a>\[3\] Christopher Chandler, Alice Miller, Bernd Porr, and Giulia Lafratta. 2023. Model Checking for Closed-Loop Robot Reactive Planning. In *Proceedings of the Fifth International Workshop on Formal Methods for Autonomous Systems (FMAS 2023)* (Electronic Proceedings in Theoretical Computer Science, Vol. 395). 77–94. https://doi.org/10.4204/EPTCS.395.6
+
+<a id="ref-chondamrongkul2023"></a>\[4\] Nacha Chondamrongkul and Jing Sun. 2023. Software evolutionary architecture: Automated planning for functional changes. *Science of Computer Programming* 230 (2023), 102978. https://doi.org/10.1016/j.scico.2023.102978
+
+<a id="ref-chondamrongkul2019"></a>\[5\] Nacha Chondamrongkul, Jing Sun, and Ian Warren. 2019. PAT approach to Architecture Behavioural Verification. In *Proceedings of the 31st International Conference on Software Engineering and Knowledge Engineering* (SEKE 2019). https://doi.org/10.18293/SEKE2019-041
+
+<a id="ref-daosabah2024"></a>\[6\] Abdelmajid Daosabah, Hatim Guermah, and Mahmoud Nassar. 2024. User's intention and context as pertinent factors for optimal web service composition. *Service Oriented Computing and Applications* 18, 1 (2024), 33–66. https://doi.org/10.1007/s11761-023-00380-w
+
+<a id="ref-doshi2026"></a>\[7\] Aarya Doshi, Yining Hong, Congying Xu, Eunsuk Kang, Alexandros Kapravelos, and Christian Kästner. 2026. Towards Verifiably Safe Tool Use for LLM Agents. In *2026 IEEE/ACM 48th International Conference on Software Engineering: New Ideas and Emerging Results* (ICSE-NIER '26). ACM, New York, NY, USA. https://doi.org/10.1145/3786582.3786839
+
+<a id="ref-ford2017"></a>\[8\] Neal Ford, Rebecca Parsons, and Patrick Kua. 2017. *Building Evolutionary Architectures: Support Constant Change*. O'Reilly Media, Sebastopol, CA. https://www.oreilly.com/library/view/building-evolutionary-architectures/9781491986356/
+
+<a id="ref-kekatos2026"></a>\[9\] Nikolaos Kekatos, Stylianos Basagiannis, Marinelio Chintri, Alexios Lekidis, Tom Nianios, Ioannis Seitoglou, Anastasios Temperekidis, and Panagiotis Katsaros. 2026. Formal Runtime Verification for Tool-Using LLM Agents: An Offline Same-Benchmark Study on AgentDojo and STAC. In *8th Workshop on CPS&IoT Security and Privacy* (CPSIoTSec '26). ACM, New York, NY, USA. https://doi.org/10.1145/3847353.3847499
+
+<a id="ref-montesi2007"></a>\[10\] Fabrizio Montesi, Claudio Guidi, Roberto Lucchi, and Gianluigi Zavattaro. 2007. JOLIE: a Java Orchestration Language Interpreter Engine. *Electronic Notes in Theoretical Computer Science* 181 (2007), 19–33. https://doi.org/10.1016/j.entcs.2007.01.051
+
+<a id="ref-redmond2025"></a>\[11\] Patrick Redmond, Jonathan Castello, José Manuel Calderón Trilla, and Lindsey Kuper. 2025. Exploring the Theory and Practice of Concurrency in the Entity-Component-System Pattern. *Proceedings of the ACM on Programming Languages* 9, OOPSLA2, Article 272 (October 2025), 37 pages. https://doi.org/10.1145/3763050
+
+<a id="ref-tasnim2026"></a>\[12\] Anisha Tasnim and Tian Zhao. 2026. The Essence of Entity Component System. In *Proceedings of the 41st ACM/SIGAPP Symposium on Applied Computing* (SAC '26). ACM, New York, NY, USA. https://doi.org/10.1145/3748522.3779910
+
+<a id="ref-wells2012"></a>\[13\] Simon Wells and Chris A. Reed. 2012. A domain specific language for describing diverse systems of dialogue. *Journal of Applied Logic* 10, 4 (2012), 309–329. https://doi.org/10.1016/j.jal.2012.09.001

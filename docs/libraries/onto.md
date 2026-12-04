@@ -1,6 +1,6 @@
 # Ontologies, alignment and microservices
 
-A faithful C++ port of [simple-ontology-alignment](https://github.com/datagram-db/simple-ontology-alignment) (minimum-cost maximum-flow alignment of concepts and fields), checked against the Java original, with a corrected default mode; ontologies in its barbara syntax or in OWL/RDFS; bigram and ConceptNet Numberbatch similarities; and microservices on top of the components of [ambient](ambient.md): function headers as concepts, probes resolved by alignment, records passed across ontologies.
+A faithful C++ port of simple-ontology-alignment [[1](#ref-bergami2024soa)] (minimum-cost maximum-flow alignment of concepts and fields), checked against the Java original, with a corrected default mode; ontologies in its barbara syntax or in OWL/RDFS; bigram and ConceptNet Numberbatch similarities; and microservices on top of the components of [ambient](ambient.md): function headers as concepts, probes resolved by alignment, records passed across ontologies.
 
 | | |
 |---|---|
@@ -13,8 +13,8 @@ A faithful C++ port of [simple-ontology-alignment](https://github.com/datagram-d
 ## The alignment
 
 `include/onto/alignment.hpp` is a faithful C++ port of
-[datagram-db/simple-ontology-alignment](https://github.com/datagram-db/simple-ontology-alignment)
-(Giacomo Bergami, 2024). An ontology is a set of concepts with typed fields; a field holds
+simple-ontology-alignment
+[[1](#ref-bergami2024soa)]. An ontology is a set of concepts with typed fields; a field holds
 a native type or a reference to another concept, possibly as a `LIST`. `OntologyAlignment::run`
 works in four steps:
 
@@ -30,7 +30,7 @@ works in four steps:
 4. For every left concept, keep its cheapest right concept. The concept's cost is the name
    distance, plus the mean field cost, plus the number of unmatched fields.
 
-The first two steps are actually from the "[Kernels and Distances for Structured Data](https://link.springer.com/chapter/10.1007/978-3-540-68856-3_9)" chapter by Luc de Raedt. 
+The first two steps are from the "Kernels and Distances for Structured Data" chapter by Luc De Raedt [[2](#ref-deraedt2008)].
 
 Two modes (`AlignmentOptions::java_compat`):
 
@@ -76,7 +76,7 @@ Both modes keep these behaviours, which are deliberate:
   * object properties become concept references, `LIST` unless the property is functional.
 * *Similarities.*
   * The letter-bigram Dice similarity of the original (`DiceDistance`, which needs no data).
-  * ConceptNet Numberbatch (`Numberbatch`), read from a local plain or gzipped file, in the
+  * ConceptNet Numberbatch [[3](#ref-speer2017)] (`Numberbatch`), read from a local plain or gzipped file, in the
     English or the multilingual format. The original looks up a whole name in the
     vocabulary, so a multi-word name that is absent has no vector.
     `Numberbatch::Phrases::average` also averages the vectors of the name's words, and
@@ -135,3 +135,11 @@ auto deployed = arch.compile();            // mobile ambients, as for any archit
 ./build/services                 # microservices with ontologies: discovery by alignment, records
 ./build/data_mesh                # Fig. 1 of Bergami (SOCA 2024), five microservices + middleware
 ```
+
+## References
+
+<a id="ref-bergami2024soa"></a>\[1\] Giacomo Bergami. 2024. *simple-ontology-alignment*. Software, GitHub. https://github.com/datagram-db/simple-ontology-alignment
+
+<a id="ref-deraedt2008"></a>\[2\] Luc De Raedt. 2008. Kernels and Distances for Structured Data. In *Logical and Relational Learning*. Springer, Berlin, Heidelberg. https://doi.org/10.1007/978-3-540-68856-3_9
+
+<a id="ref-speer2017"></a>\[3\] Robyn Speer, Joshua Chin, and Catherine Havasi. 2017. ConceptNet 5.5: An Open Multilingual Graph of General Knowledge. In *Proceedings of the Thirty-First AAAI Conference on Artificial Intelligence* (AAAI '17). AAAI Press, 4444–4451.

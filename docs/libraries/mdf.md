@@ -172,7 +172,7 @@ an inexact result (e.g. `exp(-x) ≤ 1`) can't be proven; leave a little room.
 ## Program graphs: dataflow meets HML
 
 A While program is turned into an LTS of the HML library. This is its *program graph*
-(Nielson & Nielson, *[Formal Methods: An Appetizer](https://link.springer.com/book/10.1007/978-3-030-05156-3)*):
+(Nielson & Nielson [[1](#ref-nielson2019)]):
 
 * **States:** one per label (the program point before that block), plus an end state with no
   control transitions.
@@ -241,7 +241,7 @@ The project offers two versions of the analyses, side by side:
   This is checked by a regression test against an independent transliteration of the
   `.ma` files (see *Verification*).
 * **`mdf::fixed::` – the corrected analyses.** These are the textbook monotone frameworks
-  (Nielson, Nielson & Hankin, *Principles of Program Analysis*, ch. 2) on the same syntax
+  (Nielson, Nielson & Hankin [[2](#ref-nielson1999)], ch. 2) on the same syntax
   and programs. They use `std::set` lattices, real joins, structural equality and a proper
   ⊥/⊤, and they are solved with the naive or the worklist fixed-point algorithm (see
   *Corrected analyses*).
@@ -378,7 +378,7 @@ What the corrected version changes, relative to the quirks listed below:
 | `AExp_b` ignores sub-expressions under `¬` | included |
 | results are lists (order, duplicates) | `std::set` (ordered, no duplicates) |
 
-The corrected analyses are verified against the four worked examples of Nielson, Nielson & Hankin
+The corrected analyses are verified against the four worked examples of Nielson, Nielson & Hankin [[2](#ref-nielson1999)]
 (§2.1: AE, RD, VB, LV). Two of these are the `profe_1` and `profe_2` programs of the original library.
 
 #### What `compare` shows
@@ -451,3 +451,9 @@ out in `dataflow.ma`, `AEan.ma`, `RDan.ma`, `VBEan.ma`, `LVan.ma` and `all_lib.m
   and on every example program the naive and worklist algorithms must agree
   (`compare_runs` ctest).
 * The whole test suite runs clean under AddressSanitizer and UndefinedBehaviorSanitizer.
+
+## References
+
+<a id="ref-nielson2019"></a>\[1\] Flemming Nielson and Hanne Riis Nielson. 2019. *Formal Methods: An Appetizer*. Springer, Cham. https://doi.org/10.1007/978-3-030-05156-3
+
+<a id="ref-nielson1999"></a>\[2\] Flemming Nielson, Hanne Riis Nielson, and Chris Hankin. 1999. *Principles of Program Analysis*. Springer, Berlin, Heidelberg.

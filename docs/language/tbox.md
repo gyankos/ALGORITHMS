@@ -50,7 +50,7 @@ A program's data is finite, so the question is whether some interpretation with 
 individuals satisfies the axioms. Each question is encoded in propositional logic (one variable
 per individual and atomic concept, per pair of individuals and role, per individual, value and
 data role; Tseitin variables for subconcepts; sequential counters for number restrictions) and
-solved with CaDiCaL. A model found proves the TBox finitely satisfiable; none up to the bound
+solved with CaDiCaL [[1](#ref-biere2024)]. A model found proves the TBox finitely satisfiable; none up to the bound
 is reported as just that. Witnesses are subset-minimal:
 
 ```
@@ -81,3 +81,7 @@ The TBox says what each entity is made of:
 entails "Door" sub some "Components" . "OnWall";
 entails "Stairs" sub atleast 3 "Components";
 ```
+
+## References
+
+<a id="ref-biere2024"></a>\[1\] Armin Biere, Tobias Faller, Katalin Fazekas, Mathias Fleury, Nils Froleyks, and Florian Pollitt. 2024. CaDiCaL 2.0. In *Computer Aided Verification (CAV 2024)* (Lecture Notes in Computer Science, Vol. 14681). Springer, Cham, 133–152. https://doi.org/10.1007/978-3-031-65627-9_7

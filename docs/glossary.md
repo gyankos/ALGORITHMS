@@ -15,7 +15,7 @@ flow over the pairs of fields, costed by the distance between their names.
 
 **Ambient (mobile).** A named place that contains processes and other ambients, and can move or be
 opened. Here a location, a client and the messenger of a call are each an ambient (Cardelli and
-Gordon's calculus, in a finite-control fragment). [ambient](libraries/ambient.md).
+Gordon's calculus [[2](#ref-cardelli1998)], in a finite-control fragment [[3](#ref-charatonik2002)]). [ambient](libraries/ambient.md).
 
 **Atomic region, transaction.** Steps that happen as one: nobody sees the state in between. Here an
 `atomic` block, or a region of locks the tool adds against a race, becomes one Multi-CCS transaction.
@@ -26,7 +26,7 @@ visible steps, possibly after invisible ones that change nothing visible. Checki
 smaller of two such systems gives the same answer. Here: divergence-preserving, by signature
 refinement. [Verification](language/verification.md#for-every-value-of-the-clients-parameters).
 
-**CerCo.** *Certified Complexity*: costs measured on the compiled code and lifted back to the source,
+**CerCo.** *Certified Complexity* [[1](#ref-amadio2014)]: costs measured on the compiled code and lifted back to the source,
 so the source gets a bound proven to hold for the program that actually runs.
 [Costs](language/costs.md).
 
@@ -78,7 +78,7 @@ run that ends. [Requirements](language/requirements.md#declare-clauses).
 **LTS (labelled transition system).** The states a system can be in, and its steps between them,
 each labelled by what it does. What the logic is checked on. [hml](libraries/hml.md).
 
-**Multi-CCS.** A process calculus (Gorrieri and Versari) where a sequence of actions can be made one
+**Multi-CCS.** A process calculus (Gorrieri and Versari [[4](#ref-gorrieri2015)]) where a sequence of actions can be made one
 atomic transaction (a *strong prefix*). [ambient](libraries/ambient.md).
 
 **Ontology.** A schema: concepts with typed fields. [Ontologies](language/ontologies.md).
@@ -112,3 +112,13 @@ that fast. [Christine](language/christine.md#certified-cost-cerco-on-christine-�
 
 **While.** The small imperative language of the services' code: assignments, `if`, `while`, calls.
 [Architecture](language/architecture.md#the-while-language).
+
+## References
+
+<a id="ref-amadio2014"></a>\[1\] Roberto M. Amadio, Nicolas Ayache, François Bobot, Jaap P. Boender, Brian Campbell, Ilias Garnier, Antoine Madet, James McKinna, Dominic P. Mulligan, Mauro Piccolo, Randy Pollack, Yann Régis-Gianas, Claudio Sacerdoti Coen, Ian Stark, and Paolo Tranquilli. 2014. Certified Complexity (CerCo). In *Foundational and Practical Aspects of Resource Analysis (FOPARA 2013)* (Lecture Notes in Computer Science, Vol. 8552). Springer, Cham, 1–18. https://doi.org/10.1007/978-3-319-12466-7_1
+
+<a id="ref-cardelli1998"></a>\[2\] Luca Cardelli and Andrew D. Gordon. 1998. Mobile Ambients. In *Foundations of Software Science and Computation Structures (FoSSaCS '98)* (Lecture Notes in Computer Science, Vol. 1378). Springer, Berlin, Heidelberg, 140–155.
+
+<a id="ref-charatonik2002"></a>\[3\] Witold Charatonik, Andrew D. Gordon, and Jean-Marc Talbot. 2002. Finite-Control Mobile Ambients. In *Programming Languages and Systems (ESOP 2002)* (Lecture Notes in Computer Science, Vol. 2305). Springer, Berlin, Heidelberg, 295–313. https://doi.org/10.1007/3-540-45927-8_21
+
+<a id="ref-gorrieri2015"></a>\[4\] Roberto Gorrieri and Cristian Versari. 2015. *Introduction to Concurrency Theory: Transition Systems and CCS*. Springer, Cham. https://doi.org/10.1007/978-3-319-21491-7

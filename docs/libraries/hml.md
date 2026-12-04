@@ -28,9 +28,7 @@ How the orchestration language uses it is in [Requirements](../language/requirem
   equations solved by least and greatest fixed points (`solve_system`, `inv`, `pos`, `even`,
   `safe`).
 
-Suggested reading:
-
-* R. Gorrieri, C. Versari. "[Introduction to Concurrency Theory. Transition Systems and CCS](https://link.springer.com/book/10.1007/978-3-319-21491-7)" Texts in Theoretical Computer Science. An EATCS Series, Springer 2015, ISBN 978-3-319-21490-0, pp. 1-321
+Suggested reading: Gorrieri and Versari's *Introduction to Concurrency Theory* [[1](#ref-gorrieri2015)].
 
 ### Changes made when merging
 
@@ -54,3 +52,7 @@ Additions: `inv`/`pos`/`even`/`safe` take an optional action set (default: all a
 before), and `build_graph` takes an optional log stream (default `std::cout`, as before).
 Recursive CCS definitions are `shared_ptr` cycles and are not freed. LeakSanitizer reports
 them, but they do not affect results.
+
+## References
+
+<a id="ref-gorrieri2015"></a>\[1\] Roberto Gorrieri and Cristian Versari. 2015. *Introduction to Concurrency Theory: Transition Systems and CCS*. Springer, Cham. https://doi.org/10.1007/978-3-319-21491-7

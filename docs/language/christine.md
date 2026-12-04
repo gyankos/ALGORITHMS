@@ -98,7 +98,7 @@ A total function has a bound in its arguments that is **tight**: Θ of the worst
 arguments' measures (value, bit length, size, height). By the cases of the Master theorem:
 
 * structural recursion, one call per activation (lists, Peano numbers): size + 1 activations;
-* divide and conquer on disjoint parts (trees, Akra–Bazzi): at most (size + 1)·(height + 1);
+* divide and conquer on disjoint parts (trees, Akra–Bazzi [[1](#ref-akra1998)]): at most (size + 1)·(height + 1);
 * subtract and conquer with a ≥ 2 calls on the same part: Θ(aⁿ).
 
 Where no polynomial or exponential form exists but the contract bounds the arguments, the worst
@@ -118,7 +118,7 @@ depend on the arguments (a record accessor: 3 blocks) needs none of them.
 
 ## Proving in the IDE, as in Matita
 
-The IDE's **Christine** tab is an interactive prover in the manner of Matita (see the
+The IDE's **Christine** tab is an interactive prover in the manner of Matita [[2](#ref-asperti2014)] (see the
 [IDE walkthrough](../ide.md#christine)):
 
 * the module's script in an editor of its own, kept in sync with the file;
@@ -165,3 +165,9 @@ private function size_ge(t : tree) -> INTEGER
 
 The port, its faithful and corrected modes, the kernel's positivity and guardedness checks, the
 tactics and the REPL are described in the [christine library](../libraries/christine.md).
+
+## References
+
+<a id="ref-akra1998"></a>\[1\] Mohamad Akra and Louay Bazzi. 1998. On the solution of linear recurrence equations. *Computational Optimization and Applications* 10, 2 (1998), 195–210. https://doi.org/10.1023/A:1018373005182
+
+<a id="ref-asperti2014"></a>\[2\] Andrea Asperti, Wilmer Ricciotti, and Claudio Sacerdoti Coen. 2014. Matita Tutorial. *Journal of Formalized Reasoning* 7, 2 (2014), 91–199. https://doi.org/10.6092/issn.1972-5787/4651

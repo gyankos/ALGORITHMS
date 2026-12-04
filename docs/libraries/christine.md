@@ -1,6 +1,6 @@
 # Christine: a theorem prover (CoC + CIC)
 
-A C++ port of the whole of [Christine](https://github.com/groupoid/christine) 0.3.11 (Groupoid Infinity, DHARMA License): the lexer and layout, the parser of its Coq 6.3 syntax, the desugaring, the type checker of its calculus of inductive constructions (CoC + CIC), the tactics, the module loader, and the REPL. Its use from the orchestration language (functions and theorems called from the services, records as ontologies, certified Θ bounds, the Matita-style proof tab) is in the language guide: [Christine](../language/christine.md).
+A C++ port of the whole of Christine [[3](#ref-christine)] 0.3.11 (Groupoid Infinity, DHARMA License): the lexer and layout, the parser of its Coq 6.3 syntax, the desugaring, the type checker of its calculus of inductive constructions (CoC + CIC), the tactics, the module loader, and the REPL. Its use from the orchestration language (functions and theorems called from the services, records as ontologies, certified Θ bounds, the Matita-style proof tab) is in the language guide: [Christine](../language/christine.md).
 
 | | |
 |---|---|
@@ -34,11 +34,11 @@ were only accepted because of them):
 
 Also added: the tactics `change` (Matita's `change with`), `elim`, `unfold`; the kernel checks of
 Asperti, Ricciotti, Sacerdoti Coen, Tassi, *A compact kernel for the calculus of inductive
-constructions* (Sadhana 2009): strict positivity of the constructors (§6.2) and *guarded by
+constructions* [[2](#ref-asperti2009)]: strict positivity of the constructors (§6.2) and *guarded by
 destructors* (§6.3: every recursive call on a variable taken apart from the same parameter).
 With them a definition is total, and a proof computes: `plus_comm 2 3`, `mult_plus_distr_l 2 1 1`
 reduce to `eq_refl`.  `christine/corrected/test/Matita/Tutorial.christine` checks the examples of
-the Matita tutorial (Asperti, Ricciotti, Sacerdoti Coen, JFR 2014): `opposite`, `add_comm`,
+the Matita tutorial [[1](#ref-asperti2014)]: `opposite`, `add_comm`,
 `sym_eq`, `trans_eq`, `eq_f` by `eq_ind`, Leibniz's equality `∀P. P x → P y` equivalent to `eq`,
 `not_eq_O_S` by strong elimination.
 
@@ -53,3 +53,11 @@ as a COtt small-step semantics (δ, ζ, β, μ, ι, ν, κ); `:trace e` in the R
 * `christine/expected`: the corrected outputs; `christine/corrected`: the original's test proofs accepted only because of its bugs, corrected;
 * `christine/corrected/test/Matita/Tutorial.christine`: the examples of the Matita tutorial;
 * `christine_tests` (ctest) runs all of them.
+
+## References
+
+<a id="ref-asperti2014"></a>\[1\] Andrea Asperti, Wilmer Ricciotti, and Claudio Sacerdoti Coen. 2014. Matita Tutorial. *Journal of Formalized Reasoning* 7, 2 (2014), 91–199. https://doi.org/10.6092/issn.1972-5787/4651
+
+<a id="ref-asperti2009"></a>\[2\] Andrea Asperti, Wilmer Ricciotti, Claudio Sacerdoti Coen, and Enrico Tassi. 2009. A compact kernel for the calculus of inductive constructions. *Sadhana* 34, 1 (2009), 71–144. https://doi.org/10.1007/s12046-009-0003-3
+
+<a id="ref-christine"></a>\[3\] Groupoid Infinity. 2015–2026. *Christine*. Software, GitHub. https://github.com/groupoid/christine

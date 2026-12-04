@@ -14,13 +14,13 @@ libraries; each letter of the name is one of them, or one part of the
 
 | | Stands for | Library | In the language |
 |---|---|---|---|
-| **A** | **A**lignment of ontologies: minimum-cost maximum-flow alignment of concepts and fields, a faithful port of simple-ontology-alignment | [onto](docs/libraries/onto.md) | [Ontologies](docs/language/ontologies.md) |
+| **A** | **A**lignment of ontologies: minimum-cost maximum-flow alignment of concepts and fields, a faithful port of simple-ontology-alignment [[3](#ref-bergami2024soa)] | [onto](docs/libraries/onto.md) | [Ontologies](docs/language/ontologies.md) |
 | **L** | **L**abelled transition systems: CCS, finite-control mobile ambients with Multi-CCS, fresh-register automata | [ccs](docs/libraries/ccs.md), [ambient](docs/libraries/ambient.md), [fra](docs/libraries/fra.md) | [Verification](docs/language/verification.md) |
 | **G** | **G**alois connections: lattices, fixpoints, the interval domain of the contracts | [lattice](docs/libraries/lattice.md), [mdf](docs/libraries/mdf.md#interval-contracts) | [Data](docs/language/data.md#contracts-and-invariants) |
 | **O** | **O**rchestration and microservice composition: services with ontologies, probes, records across schemas, RPC by messenger ambients | [onto](docs/libraries/onto.md), [ambient](docs/libraries/ambient.md), [spec](docs/libraries/spec.md) | [Architecture](docs/language/architecture.md) |
-| **R** | **R**untime complexity: CerCo's labelling approach, certified bounds and fees | [ambient](docs/libraries/ambient.md#costs-and-dead-code) | [Costs](docs/language/costs.md) |
+| **R** | **R**untime complexity: CerCo's labelling approach [[1](#ref-amadio2014)], certified bounds and fees | [ambient](docs/libraries/ambient.md#costs-and-dead-code) | [Costs](docs/language/costs.md) |
 | **I** | **I**nference of complexity on small-step semantics: tight Θ bounds of Christine's block machine | [christine](docs/libraries/christine.md), [spec](docs/libraries/spec.md) | [Christine](docs/language/christine.md#certified-cost-cerco-on-christine-θ) |
-| **t** | **t**heorem proving: a port of the Christine prover (CoC + CIC), its functions and theorems in the services | [christine](docs/libraries/christine.md) | [Christine](docs/language/christine.md) |
+| **t** | **t**heorem proving: a port of the Christine prover [[5](#ref-christine)] (CoC + CIC), its functions and theorems in the services | [christine](docs/libraries/christine.md) | [Christine](docs/language/christine.md) |
 | **H** | **H**ennessy–Milner Logic with recursion: the model checker of everything else | [hml](docs/libraries/hml.md) | [Requirements](docs/language/requirements.md) |
 | **M** | **M**onotone frameworks: the Matita Dataflow Library, faithful and corrected; While, numbers, safe mathematics | [mdf](docs/libraries/mdf.md) | [Data](docs/language/data.md), [Verification](docs/language/verification.md) |
 | **S** | **S**mall-step operational semantics through COtt | [operational_semantics](docs/libraries/operational_semantics.md) | [Christine](docs/language/christine.md) (the block machine), [Verification](docs/language/verification.md) |
@@ -53,7 +53,7 @@ JOLIE, DGDL, Wright#, evolution planning, evolutionary architectures, intention-
 composition and CerCo.
 
 It realises most of the design-time programme of G. Bergami, *Towards automating microservices
-orchestration through data-driven evolutionary architectures* (SOCA 18, 2024), whose data mesh is
+orchestration through data-driven evolutionary architectures* (SOCA 18, 2024) [[2](#ref-bergami2024)], whose data mesh is
 one of the examples. It grew from the merge of several projects: the Matita Dataflow Library
 (2013), *theory_of_concurrent_systems* (CCS and HML), COtt (small-step semantics in C++),
 simple-ontology-alignment (Java), and a port of the Christine prover.
@@ -129,7 +129,7 @@ FORMALLOGIC_BUILD=build-py python3 tools/ide/server.py --root examples/specs
 
 ![The IDE: the runs of the orders example](docs/images/ide_runs.png)
 
-**Generate CAF (C++)** (or `orchestrate SPEC --caf DIR`) writes a CMake project: one actor per
+**Generate CAF (C++)** (or `orchestrate SPEC --caf DIR`) writes a CMake project on the C++ Actor Framework [[4](#ref-charousset2016)]: one actor per
 location, a control terminal comparing each call's steps with its certified bound, runnable
 locally, with actors in one process, or distributed over nodes. The [IDE walkthrough](docs/ide.md)
 goes through every tab and the three ways to run.
@@ -163,6 +163,18 @@ Issues and pull requests are welcome on GitHub. Before a pull request, build and
 `python3 tools/ide/test_ide.py` for the IDE). A new feature of the language needs its grammar rule
 in `grammar/Orchestration.g4` (checked by `grammar_conformance`), an example, and a section in the
 [language guide](docs/language/README.md); its examples are certified by the tests.
+
+## References
+
+<a id="ref-amadio2014"></a>\[1\] Roberto M. Amadio, Nicolas Ayache, François Bobot, Jaap P. Boender, Brian Campbell, Ilias Garnier, Antoine Madet, James McKinna, Dominic P. Mulligan, Mauro Piccolo, Randy Pollack, Yann Régis-Gianas, Claudio Sacerdoti Coen, Ian Stark, and Paolo Tranquilli. 2014. Certified Complexity (CerCo). In *Foundational and Practical Aspects of Resource Analysis (FOPARA 2013)* (Lecture Notes in Computer Science, Vol. 8552). Springer, Cham, 1–18. https://doi.org/10.1007/978-3-319-12466-7_1
+
+<a id="ref-bergami2024"></a>\[2\] Giacomo Bergami. 2024. Towards automating microservices orchestration through data-driven evolutionary architectures. *Service Oriented Computing and Applications* 18 (2024), 1–12. https://doi.org/10.1007/s11761-024-00387-x
+
+<a id="ref-bergami2024soa"></a>\[3\] Giacomo Bergami. 2024. *simple-ontology-alignment*. Software, GitHub. https://github.com/datagram-db/simple-ontology-alignment
+
+<a id="ref-charousset2016"></a>\[4\] Dominik Charousset, Raphael Hiesgen, and Thomas C. Schmidt. 2016. Revisiting actor programming in C++. *Computer Languages, Systems & Structures* 45 (2016), 105–131.
+
+<a id="ref-christine"></a>\[5\] Groupoid Infinity. 2015–2026. *Christine*. Software, GitHub. https://github.com/groupoid/christine
 
 ## License
 

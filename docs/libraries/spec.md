@@ -17,7 +17,7 @@ The implementation of the orchestration language: its parser, the driver that de
 | `spec.hpp` | The abstract syntax (`Specification`, `Service`, `FunctionDecl`, `Statement`, `Expr`, `Cond`, `Hml`, `TypeDecl`, …), `parse`, `parse_file`, `expand` (`@inject`), `resolve_data`, `infer_ontologies`, `run` and its `Report` |
 | `declare.hpp` | The Declare templates in LTLf, their translation into HML, the graph of a formula and its traces |
 | `polyhedra.hpp` | Convex polyhedra over the rationals (Fourier–Motzkin), the abstract domain of the data correlations |
-| `tbox.hpp` | The SROIQ-like TBox: finite model finding with CaDiCaL, entailments, witnesses, the ontology a TBox describes |
+| `tbox.hpp` | The SROIQ-like TBox: finite model finding with CaDiCaL [[1](#ref-biere2024)], entailments, witnesses, the ontology a TBox describes |
 | `generate.hpp` | Code generation: While bodies from the requirements (`gen::synthesise`, its `Decision`s and `Failure`s) |
 | `place.hpp` | Placement: activities aligned with the services (`place::rank`, `place::apply`) |
 | `symbolic.hpp` | Parametric verification: the runs for every value of the clients' parameters, the fold and the quotient |
@@ -46,3 +46,7 @@ exit status: 0 certified, 1 not correct, 2 syntax or usage error
 | `grammar_conformance` | `tests/spec/check_grammar.sh`: the ANTLR 4.9.2 grammar parses every example and rejects a bad one |
 | `guide_examples` | every example of the language guide (`examples/guide`) is certified |
 | `caf_projects`, `caf_actors` (label `slow`) | `tests/test_caf.sh`: every example generated, built and run, locally and through actors, answering as simulated and within its certified bound |
+
+## References
+
+<a id="ref-biere2024"></a>\[1\] Armin Biere, Tobias Faller, Katalin Fazekas, Mathias Fleury, Nils Froleyks, and Florian Pollitt. 2024. CaDiCaL 2.0. In *Computer Aided Verification (CAV 2024)* (Lecture Notes in Computer Science, Vol. 14681). Springer, Cham, 133–152. https://doi.org/10.1007/978-3-031-65627-9_7

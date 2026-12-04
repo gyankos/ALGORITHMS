@@ -1,6 +1,6 @@
 # Mobile ambients, Multi-CCS and components
 
-Finite-control mobile ambients with Multi-CCS strong prefixes (atomic transactions), registers interpreted FRA-style, and components after Wright#: While functions with interval contracts deployed in ambients, with race detection, automatic locks, RPC by messenger ambients, deadlock checks at deployment, CerCo cost labels and dead-code elimination. This is what an orchestration specification compiles to.
+Finite-control mobile ambients with Multi-CCS strong prefixes (atomic transactions), registers interpreted FRA-style, and components after Wright# [[3](#ref-chondamrongkul2019)]: While functions with interval contracts deployed in ambients, with race detection, automatic locks, RPC by messenger ambients, deadlock checks at deployment, CerCo cost labels and dead-code elimination. This is what an orchestration specification compiles to.
 
 | | |
 |---|---|
@@ -16,11 +16,11 @@ Three layers, each usable on its own: [fresh-register automata](fra.md) (a libra
 
 `include/ambient/process.hpp`, `calculus.hpp`.
 
-* *Ambients.* `n[P]` with the capabilities `in n`, `out n` and `open n`, as in [Charatonik,
-  Gordon & Talbot (ESOP 2002)](https://link.springer.com/chapter/10.1007/3-540-45927-8_21). `finite_control` checks a sufficient syntactic discipline
+* *Ambients.* `n[P]` with the capabilities `in n`, `out n` and `open n`, as in Charatonik,
+  Gordon & Talbot [[2](#ref-charatonik2002)]. `finite_control` checks a sufficient syntactic discipline
   (recursion never under `|`, nor inside an ambient that is never opened) and bounds the
   active ambients. This is *not* the paper's type system.
-* *Multi-CCS.* [Gorrieri & Versari](https://link.springer.com/chapter/10.1007/978-3-319-21491-7_6)'s calculus, with the SOS of [Moschese's thesis](https://amslaurea.unibo.it/id/eprint/3132/1/moschese_giovanni_tesi.pdf):
+* *Multi-CCS.* Gorrieri & Versari's calculus [[4](#ref-gorrieri2015)], with the SOS of Moschese's thesis [[5](#ref-moschese)]:
   * strong prefixes `⌊α⌋.P` make atomic transactions;
   * labels are sequences of actions, and `Sync` merges two sequences, cancelling at least one complementary pair;
   * communication is local to an ambient.
@@ -124,5 +124,17 @@ regions, and an input outside the contract that is refused before any RPC starts
 
 ## Costs and dead code
 
-* `cost.hpp`: the CerCo cost language (symbolic formulas over the inputs, `max`, `log`, `2^x`, big-O and Θ, substitution, finiteness) and the cost labels of the compiled system, lifted back to the source: see [Costs](../language/costs.md).
+* `cost.hpp`: the CerCo [[1](#ref-amadio2014)] cost language (symbolic formulas over the inputs, `max`, `log`, `2^x`, big-O and Θ, substitution, finiteness) and the cost labels of the compiled system, lifted back to the source: see [Costs](../language/costs.md).
 * `deadcode.hpp`: the code no client can reach, by a forward interprocedural abstract interpretation on intervals: see [Verification](../language/verification.md#dead-code-relative-to-the-clients-api).
+
+## References
+
+<a id="ref-amadio2014"></a>\[1\] Roberto M. Amadio, Nicolas Ayache, François Bobot, Jaap P. Boender, Brian Campbell, Ilias Garnier, Antoine Madet, James McKinna, Dominic P. Mulligan, Mauro Piccolo, Randy Pollack, Yann Régis-Gianas, Claudio Sacerdoti Coen, Ian Stark, and Paolo Tranquilli. 2014. Certified Complexity (CerCo). In *Foundational and Practical Aspects of Resource Analysis (FOPARA 2013)* (Lecture Notes in Computer Science, Vol. 8552). Springer, Cham, 1–18. https://doi.org/10.1007/978-3-319-12466-7_1
+
+<a id="ref-charatonik2002"></a>\[2\] Witold Charatonik, Andrew D. Gordon, and Jean-Marc Talbot. 2002. Finite-Control Mobile Ambients. In *Programming Languages and Systems (ESOP 2002)* (Lecture Notes in Computer Science, Vol. 2305). Springer, Berlin, Heidelberg, 295–313. https://doi.org/10.1007/3-540-45927-8_21
+
+<a id="ref-chondamrongkul2019"></a>\[3\] Nacha Chondamrongkul, Jing Sun, and Ian Warren. 2019. PAT approach to Architecture Behavioural Verification. In *Proceedings of the 31st International Conference on Software Engineering and Knowledge Engineering* (SEKE 2019). https://doi.org/10.18293/SEKE2019-041
+
+<a id="ref-gorrieri2015"></a>\[4\] Roberto Gorrieri and Cristian Versari. 2015. *Introduction to Concurrency Theory: Transition Systems and CCS*. Springer, Cham. https://doi.org/10.1007/978-3-319-21491-7
+
+<a id="ref-moschese"></a>\[5\] Giovanni Moschese. [n. d.]. *Tesi di laurea* (Multi-CCS). Alma Mater Studiorum – Università di Bologna, AMS Laurea. https://amslaurea.unibo.it/id/eprint/3132/1/moschese_giovanni_tesi.pdf
