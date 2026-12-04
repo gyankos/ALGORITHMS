@@ -198,3 +198,15 @@ dialog menu { display: flex; justify-content: flex-end; gap: 6px; padding: 0; ma
 #runs-run { margin: 6px 0; }
 .client-arg.invalid input, .client-arg.invalid small { color: #b00020; outline: 1px solid #b00020; }
 .client-arg input[type=number] { width: 100%; }
+
+/* the Chat tab */
+#view-chat.active { display: flex; flex-direction: column; }
+#chat-log { flex: 1; overflow: auto; padding: 12px; }
+.chat-msg { margin: 8px 0; padding: 8px 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); max-width: 920px; }
+.chat-msg.user { background: #eef3fd; border-color: #c9d8f5; margin-left: 80px; }
+.chat-msg pre { margin: 6px 0 0; white-space: pre-wrap; font-size: 12px; max-height: 320px; overflow: auto; }
+.chat-msg .meta { color: var(--muted); font-size: 12px; }
+.chat-msg .rejected { color: var(--warn); font-size: 12px; }
+#chat-form { display: flex; gap: 8px; align-items: flex-end; padding: 8px 12px; border-top: 1px solid var(--line); }
+#chat-input { flex: 1; font: inherit; resize: vertical; }
+.chat-edit { font-size: 12px; color: var(--muted); white-space: nowrap; }

@@ -50,6 +50,7 @@
       <button data-tab="latex" title="The compiled system in LaTeX: Multi-CCS with registers, the locations' and clients' ambients, the locks; hover an action for its statement, click it to go there, click a definition for its component">LaTeX</button>
       <button data-tab="parametric" title="Every function and client as a parametric automaton: registers with no value, transactions, loops as cycles">Parametric</button>
       <button data-tab="report">Report</button>
+      <button data-tab="chat" title="Describe the system in words: a model writes the specification, the grammar and the compiler check it, the IDE compiles it and draws its views">Chat</button>
     </nav>
     <div id="views">
       <div class="view active" id="view-editor"><div id="editor"></div></div>
@@ -145,6 +146,17 @@
         </div>
       </div>
       <div class="view" id="view-report"><pre id="report-text" class="placeholder">Compile (▶) to see the report.</pre></div>
+      <div class="view" id="view-chat">
+        <div id="chat-log"><div class="placeholder">Describe the system you want, in words: what it is made of, what each part does, the
+          limits of its data, what must never (or always) happen. The answer is a specification, checked by the grammar and the compiler,
+          opened in the editor and compiled: its views are in the other tabs. Ask for changes in the next message.</div></div>
+        <form id="chat-form">
+          <label class="chat-edit"><input type="checkbox" id="chat-current" checked> change the file open</label>
+          <textarea id="chat-input" rows="3" placeholder="e.g. A bank moves money between Alice and Bob; balances never go negative; every transfer is audited."></textarea>
+          <button id="chat-send" class="primary" type="submit">Send</button>
+          <span id="chat-backend" class="hint"></span>
+        </form>
+      </div>
     </div>
   </section>
 </div>
@@ -183,5 +195,6 @@
 <script src="/static/views.js"></script>
 <script src="/static/runs.js"></script>
 <script src="/static/prover.js"></script>
+<script src="/static/chat.js"></script>
 </body>
 </html>

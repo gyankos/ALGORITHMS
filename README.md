@@ -131,6 +131,11 @@ FORMALLOGIC_BUILD=build-py python3 tools/ide/server.py --root examples/specs
 # open http://127.0.0.1:8765/?file=orders.orch&compile=1
 ```
 
+The IDE's Chat tab writes specifications from a description in words, checked by the grammar
+and the compiler: [tools/nl2orch](tools/nl2orch/README.md) (the grammar in GBNF with
+natural-language annotations, training data from Markdown documents of use cases, fine-tuning,
+and the chat service).
+
 ![The IDE: the runs of the orders example](docs/images/ide_runs.png)
 
 **Generate CAF (C++)** (or `orchestrate SPEC --caf DIR`) writes a CMake project on the C++ Actor Framework [[4](#ref-charousset2016)]: one actor per

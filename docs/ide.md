@@ -171,6 +171,18 @@ function, its type, the extracted program, its certified bound and notes.
 The report of `orchestrate`: alignments, probes, verification, answers, certified costs, the users'
 computations and fees.
 
+
+## Chat
+
+Describe the system in words: what it is made of, what each part does, the limits of its data,
+what must never (or always) happen. A model writes the specification; the grammar (in GBNF,
+derived from the g4) and the compiler's parser check it, and the model corrects what they
+reject; the IDE opens it and compiles it, and the other tabs show the result. A new
+conversation writes `chat/<the first words>.orch` under the root folder; a follow-up message
+changes the file open, in its editor (Ctrl+Z undoes it). With no model configured, the answer
+is the nearest example (offline); to use a model (llama.cpp, vLLM, Ollama, or a fine-tuned one),
+see [tools/nl2orch](../tools/nl2orch/README.md).
+
 ## Generate CAF (C++)
 
 **Generate CAF (C++)** (or `orchestrate SPEC --caf DIR`) writes the deployed architecture as a C++

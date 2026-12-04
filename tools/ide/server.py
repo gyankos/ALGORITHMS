@@ -204,6 +204,27 @@ def plantuml(d: Diagram):
     return Response(r.stdout, media_type="image/svg+xml")
 
 
+# ---------------------------------------------------------------- the chat (tools/nl2orch/chat.py)
+# Natural language to the orchestration language: POST /api/chat writes the specification under
+# the root folder; the Chat tab opens and compiles it.  The model: NL2ORCH_BACKEND (retrieval,
+# offline, by default; openai with NL2ORCH_URL, NL2ORCH_MODEL, NL2ORCH_GRAMMAR_FIELD; local with
+# NL2ORCH_ADAPTER).
+sys.path.insert(0, str(REPO / "tools" / "nl2orch"))
+import chat as nl2orch  # noqa: E402
+
+_chat = None
+
+
+def _get_chat():
+    global _chat
+    if _chat is None:
+        _chat = nl2orch.from_environment()
+    return _chat
+
+
+app.include_router(nl2orch.router(_get_chat, lambda: ROOT, inside,
+                                  lambda path: fl.compile(path, {}, 200000, True, "")))
+
 app.mount("/vendor", StaticFiles(directory=str(HERE / "node_modules")), name="vendor")
 app.mount("/static", StaticFiles(directory=str(HERE / "static")), name="static")
 

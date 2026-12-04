@@ -1,0 +1,205 @@
+# The orchestration language, in GBNF (llama.cpp, XGrammar, Outlines), with natural-language annotations.
+# Generated from grammar/Orchestration.g4 and grammar/orchestration.nl.md by tools/nl2orch/g4_to_gbnf.py:
+# do not edit; edit those and run it.  # @nl: how a user says it; # @ask: a request, # @example: its answer (\n: a new line).
+
+# @doc: A whole specification: the architecture's name, then its declarations (locations, services, intents, properties, …), in any order.
+# @nl: Describe a system called {name} with {what it does}
+# @nl: Write the orchestration of {system}: {its parts}
+# @nl: I need a microservice architecture for {domain} where {requirement}
+# @ask: A shop whose orders service sells from a stock of 10 items, at most 5 at a time; the stock must never go negative, and a customer buys 2.
+# @example: architecture Shop;\nlocation Store { var stock : INTEGER = 10 in [0, 100] exact; }\nservice Orders at Store {\n  function buy(qty : INTEGER) -> INTEGER requires qty in [1, 5] exact; {\n    if (stock >= qty) { stock := stock - qty; }\n    return stock;\n  }\n}\nintent customer : Orders.buy(2);\nproperty never_negative : never { Store.stock < 0 };
+root ::= ws "architecture" sp ID ws ";" (ws declaration)* ws
+
+declaration ::= embedding | tariff | threshold | synchronisation | ontology | location | service | intent | pathways | property | equations | generate | tbox | concurrency | christine | type-decl
+christine ::= CHRISTINE-MODULE | "christine" ws STRING ws ";"
+concurrency ::= "concurrency" (sp "polyadic" | sp "interleaving") ws ";"
+# @doc: A data type: a tagged union of constructors with fields, or a tuple.
+# @nl: A {type} is either a {first} or a {second} with {fields}
+# @nl: A {name} is a pair of {first} and {second}
+# @ask: A shape is a circle with a radius or a rectangle with two sides.
+# @example: type Shape = | Circle(DOUBLE) | Rect(DOUBLE, DOUBLE);
+# @ask: A point is a pair of integers.
+# @example: type Point = (INTEGER * INTEGER);
+type-decl ::= "type" sp ID ws "=" ((ws "|")? ws ctor (ws "|" ws ctor)* | ws tuple-type) ws ";"
+
+ctor ::= ID (ws "(" ws type-ref (ws "," ws type-ref)* ws ")")?
+type-ref ::= native-type | ID | tuple-type
+tuple-type ::= "(" ws type-ref (ws "*" ws type-ref)+ ws ")"
+embedding ::= "embedding" (sp "bigram" | sp "numberbatch" ws STRING (ws "average")?) ws ";"
+# @doc: The fee of one certified step of computation: what a call costs, with its certified bound.
+# @nl: Each step costs {fee}
+# @nl: Charge {fee} per step of computation
+# @ask: Each step of computation costs a thousandth.
+# @example: tariff 0.001 per step;
+tariff ::= "tariff" sp number sp "per" sp "step" ws ";"
+
+threshold ::= "threshold" sp number ws ";"
+synchronisation ::= "synchronisation" (sp "automatic" | sp "none") ws ";"
+# @doc: The concepts of a domain and their fields, which services can use and which are aligned across services by meaning.
+# @nl: The data of {domain} has {concept} with {fields}
+# @nl: An ontology {name} with a concept {concept} whose fields are {fields}
+# @ask: A shop's orders have an id, a quantity and a customer's name.
+# @example: ontology "Shop" {\n  concept "Order" { "id": INTEGER "quantity": INTEGER "customer": STRING }\n}
+ontology ::= "ontology" ws STRING ws "{" (ws concept)* ws "}"
+
+concept ::= "concept" ws STRING ws "{" (ws field-decl)* ws "}"
+field-decl ::= STRING ws ":" (ws "LIST")? (sp native-type | sp "CONCEPT" ws STRING | sp ID)
+native-type ::= "STRING" | "DOUBLE" | "INTEGER" | "BOOLEAN" | "DATE" | "YEAR" | "MONTH" | "DAY" | "WEEK"
+# @doc: A place where services run and data lives (a machine, a data centre, a game world), with its variables.
+# @nl: There is a {place} holding {variables}
+# @nl: Put the data of {place} in a location {name}
+# @nl: {place} keeps track of {quantity}, from {low} to {high}
+# @ask: A bank holding the balances of Alice (100) and Bob (50), never negative.
+# @example: location Bank {\n  var alice : INTEGER = 100 in [0, inf) exact;\n  var bob : INTEGER = 50 in [0, inf) exact;\n}
+# @ask: A branch office with no data of its own.
+# @example: location Branch;
+location ::= "location" sp ID (ws "{" (ws variable)* ws "}" | ws ";")
+
+# @doc: A variable of a location: its type, its initial value, the interval it must stay in (an invariant, proven), and `exact` for exact numbers.
+# @nl: {name} is an integer starting at {value} that never goes below {low}
+# @nl: Keep {name} between {low} and {high}
+# @nl: {name} is a number from {low} to {high}, initially {value}
+# @ask: The stock is an integer from 0 to 100, starting at 10.
+# @example: var stock : INTEGER = 10 in [0, 100] exact;
+# @ask: The arm's heading is a number between -4 and 4, initially 0.
+# @example: var heading : DOUBLE = 0 in [-4, 4];
+variable ::= "var" sp ID ws ":" ws type-ref (ws "=" (ws number | ws data-value))? (sp "in" ws interval)? (sp "exact")? ws ";"
+
+data-value ::= ID ws "." ws ID (ws "(" ws data-arg (ws "," ws data-arg)* ws ")")? | "(" ws data-arg (ws "," ws data-arg)+ ws ")" | "(" ws ")"
+data-arg ::= number | data-value
+interval ::= ("[" | "(") ws bound ws "," ws bound (ws "]" | ws ")")
+bound ::= number | "-"? ws "inf"
+number ::= "-"? ws NUMBER
+# @doc: A microservice running at a location: its local variables and its functions.
+# @nl: A service {name} at {location} that can {operation}
+# @nl: {name} runs in {location} and offers {functions}
+# @nl: Add a {name} service to {location}
+# @ask: An audit service at the bank that counts the movements it is told about, of 1 to 200.
+# @example: service Audit at Bank {\n  function note(amount : INTEGER) -> INTEGER requires amount in [1, 200] exact; {\n    audited := audited + 1;\n    return audited;\n  }\n}
+service ::= "service" sp ID sp "at" sp ID (sp "ontology" ws STRING)? ws "{" (ws member)* ws "}"
+
+member ::= local | record | function
+local ::= "local" sp ID ws ":" ws type-ref ws ";"
+record ::= "record" sp ID ws ":" ws STRING ws ";"
+# @doc: A function of a service: its parameters, its result, its contract (`requires` on the parameters, `ensures` on the result, `bounds` on the locals), and its body.
+# @nl: {service} can {verb} given {parameters}, returning {result}
+# @nl: A function {name} that takes {parameter} between {low} and {high}
+# @nl: {name} must only accept {parameter} from {low} to {high}
+# @ask: Transfer an amount of 1 to 200 from Alice to Bob in one transaction, only if Alice has enough, and return what was moved.
+# @example: function transfer(amount : INTEGER) -> INTEGER\n  requires amount in [1, 200] exact;\n  ensures result in [0, inf);\n{\n  moved := 0;\n  atomic {\n    if (alice >= amount) { alice := alice - amount; bob := bob + amount; moved := amount; }\n  }\n  return moved;\n}
+# @ask: Hitting takes the team (1 or 2), records it as the team that shot, and returns it.
+# @example: function hit(team : INTEGER) -> INTEGER requires team in [1, 2] exact; {\n  shot_team := team;\n  return shot_team;\n}
+function ::= "function" sp ID ws "(" (ws parameters)? ws ")" (ws "->" ws type-ref)? (sp contract-item (ws contract-item)*)? (ws block | ws ";")
+
+parameters ::= parameter (ws "," ws parameter)*
+parameter ::= ID ws ":" (ws type-ref | ws "concept" ws STRING)
+contract-item ::= "requires" sp ID sp "in" ws interval (ws "exact")? ws ";" | "ensures" sp "result" sp "in" ws interval ws ";" | "bounds" sp ID sp "in" ws interval ws ";"
+block ::= "{" (ws statement)* ws "}"
+# @doc: One step of a function's body: an assignment, a call of another service, a test, a loop, a transaction (`atomic`), a return.
+# @nl: If {condition} then {action}
+# @nl: Call {service}.{function} with {argument} and keep the answer in {variable}
+# @nl: Do {actions} in one transaction, so nobody sees half of it
+# @nl: Repeat {action} while {condition}
+# @ask: If the enemy has more than 5 hit points, take the damage off them.
+# @example: if (enemy_hp > 5) { enemy_hp := enemy_hp - amount; }
+# @ask: Ask the collision service who was hit by team 1, and keep the answer.
+# @example: team := call Collision.hit(1);
+# @ask: Take the amount from Alice and give it to Bob in one transaction.
+# @example: atomic { alice := alice - amount; bob := bob + amount; }
+# @ask: Add up the numbers below n.
+# @example: while (i < n) { total := total + i; i := i + 1; }
+statement ::= "skip" ws ";" | target ws ":=" (ws expression | ws invocation) ws ";" | invocation ws ";" | "if" ws "(" ws condition ws ")" ws block (ws "else" ws block)? | "while" ws "(" ws condition ws ")" ws block | "atomic" ws block | "return" sp expression ws ";" | "match" sp expression ws "{" (ws match-arm)+ ws "}" | "unreachable" ws ";"
+
+match-arm ::= (ID ws "." ws ID (ws "(" ws ID (ws "," ws ID)* ws ")")? | "_") ws "=>" ws block
+target ::= ID (ws "." (ws ID | ws STRING | ws "result"))*
+invocation ::= "call" sp ID ws "." ws ID ws "(" (ws arguments)? ws ")" | "probe" ws STRING ws "(" (ws named-arguments)? ws ")"
+arguments ::= expression (ws "," ws expression)*
+named-arguments ::= named-argument (ws "," ws named-argument)*
+named-argument ::= ID ws "=" ws expression
+condition ::= conjunction (ws "||" ws conjunction)*
+conjunction ::= negation (ws "&&" ws negation)*
+negation ::= "!" ws negation | comparison
+comparison ::= "true" | "false" | expression (ws "<" | ws "<=" | ws "==" | ws "!=" | ws ">=" | ws ">") ws expression | expression sp "in" ws interval | expression sp "is" sp ID ws "." ws ID | "(" ws condition ws ")"
+expression ::= term ((ws "+" | ws "-") ws term)*
+term ::= factor ((ws "*" | ws "/") ws factor)*
+factor ::= ("-" ws factor | NUMBER | ID (ws "." ws ID)* ws "(" (ws arguments)? ws ")" | target | "(" ws expression ws ")" | "(" ws expression (ws "," ws expression)+ ws ")" | "(" ws ")") (ws "." ws NUMBER)*
+# @doc: A user (a client) asking a service's function with some data, and waiting for the answer: the use cases the verification runs.
+# @nl: A {user} asks {service} to {function} with {values}
+# @nl: The {user} calls {service}.{function}({values})
+# @nl: Suppose a {user} wants to {action}
+# @ask: A customer buys 2 items.
+# @example: intent customer : Orders.buy(2);
+# @ask: A player shoots with power 3.
+# @example: intent player : Game.shoot(3);
+intent ::= "intent" sp ID ws ":" ws ID (ws "." ws ID)? ws "(" (ws number (ws "," ws number)*)? ws ")" ws ";"
+
+# @doc: Which components may, must or must not talk to each other: required and forbidden links, disabled components, and calls that must lead to others.
+# @nl: {caller} must never call {callee} directly
+# @nl: {caller} must reach {callee}
+# @nl: Switch off {component}
+# @nl: Every call of {first} must lead to a call of {second}
+# @ask: Tellers must never note in the audit directly, customers must be able to buy, and every transfer must lead to an audit note.
+# @example: pathways {\n  forbid teller -> Audit.note;\n  require customer -> Orders.buy;\n  leadsto Accounts.transfer -> Audit.note;\n}
+pathways ::= "pathways" ws "{" (ws pathway)* ws "}"
+
+pathway ::= "require" sp endpoint ws "->" ws endpoint ws ";" | "forbid" sp endpoint ws "->" ws endpoint ws ";" | "disable" sp ID ws ";" | "leadsto" sp endpoint ws "->" ws endpoint ws ";"
+endpoint ::= ID (ws "." ws ID)?
+# @doc: A requirement on every run of the intents, checked by model checking: in plain words (`never`, `must_follow`, `must_precede`, `mutually_exclusive`, `must_happen`, `within_steps`), as a Declare template, or in Hennessy-Milner logic.
+# @nl: {action} must never happen when {condition}
+# @nl: {condition} must never hold
+# @nl: {first} must always come before {second}
+# @nl: After {first}, {second} must eventually follow
+# @nl: {goal} must happen within {n} steps
+# @nl: The system must never get stuck
+# @ask: The damage must never be applied when the shot did not come from team 1.
+# @example: property friendly_fire : never call Damage.apply where { World.shot_team != 1 };
+# @ask: The enemy's hit points must never be negative.
+# @example: property hp_never_negative : never { World.enemy_hp < 0 };
+# @ask: The collision must always be checked before any damage is applied.
+# @example: property hit_first : must_precede(call Collision.hit, call Damage.apply);
+# @ask: Every shot must get its answer.
+# @example: property answered : must_follow(call Game.shoot, return Game.shoot);
+# @ask: Within 60 steps the enemy must have lost some hit points.
+# @example: property quick : within_steps(60, { World.enemy_hp < 20 });
+# @ask: The system must never get stuck.
+# @example: property live : deadlockfree;
+property ::= "property" sp ID ws ":" (ws "deadlockfree" | ws hml) ws ";"
+
+hml ::= hml-and (sp "or" sp hml-and)*
+hml-and ::= hml-atom (sp "and" sp hml-atom)*
+hml-atom ::= "tt" | "ff" | "<" ws actions ws ">" ws hml-atom | "<->" ws hml-atom | "[" ws actions ws "]" ws hml-atom | ("always" | "possibly" | "eventually") sp hml-atom | "{" ws condition ws "}" | "never" (sp act | ws "{" ws condition ws "}") | "within_steps" ws "(" ws NUMBER ws "," ws hml ws ")" | ID ws "(" ws act (ws "," ws act)* (ws "," ws NUMBER)? ws ")" | ID | "(" ws hml ws ")"
+act ::= action-spec (sp "where" ws "{" ws condition ws "}")?
+# @doc: The structure of the data as a schema (types, fields with how many values, keys, disjoint types), checked by finite model finding.
+# @nl: Every {type} has exactly one {field}, which identifies it
+# @nl: A {type} is a kind of {parent}
+# @nl: Nothing is both a {a} and a {b}
+# @nl: Is there a model with a {type}?
+# @ask: Every entity has exactly one id, its key, and at least one component; players and enemies are entities, and nothing is both. Show me a model with a player.
+# @example: tbox bound 5 {\n  type Entity { id: Id [1..1] @key; components: Component [1..*]; }\n  type Player extends Entity;\n  type Enemy extends Entity;\n  disjoint type Player, Enemy;\n  witness Player;\n}
+tbox ::= "tbox" (sp "bound" sp NUMBER)? ws "{" (ws axiom)* ws "}"
+
+axiom ::= "type" sp schema-name (sp "extends" sp schema-name)? (ws "{" (ws schema-field)* ws "}" | ws ";") | "disjoint" sp "type" sp schema-name (ws "," ws schema-name)+ ws ";" | dl-concept sp "sub" sp dl-concept ws ";" | dl-concept sp "equiv" sp dl-concept ws ";" | "disjoint" sp dl-concept (ws "," ws dl-concept)+ ws ";" | "functional" sp dl-role ws ";" | "irreflexive" sp dl-role ws ";" | "disjointroles" sp dl-role ws "," ws dl-role ws ";" | dl-role (sp "then" sp dl-role)* sp "subrole" sp dl-role ws ";" | "key" ws STRING ws "(" ws dl-role (ws "," ws dl-role)* ws ")" ws ";" | "entails" sp dl-concept sp "sub" sp dl-concept ws ";" | "witness" sp dl-concept ws ";"
+schema-field ::= schema-name ws ":" (ws native-type | ws schema-name) (ws "[" ws NUMBER ws "." ws "." (ws NUMBER | ws "*") ws "]")? (ws "@" (ws "key" | ws ID))* ws ";"
+schema-name ::= ID | STRING
+dl-role ::= "inverse"? (ws STRING | sp ID)
+dl-concept ::= dl-and (sp "or" sp dl-and)*
+dl-and ::= dl-atom (sp "and" sp dl-atom)*
+dl-atom ::= "top" | "bottom" | STRING | native-type | ID | "not" sp dl-atom | ("some" | "only") sp dl-role ws "." ws dl-atom | ("atleast" | "atmost" | "exactly") sp NUMBER sp dl-role (ws "." ws dl-atom)? | "{" ws dl-literal (ws "," ws dl-literal)* ws "}" | "(" ws dl-concept ws ")"
+dl-literal ::= STRING | number
+# @doc: Mutually recursive formulas of the modal μ-calculus, as named equations (least fixpoints `mu`, greatest `nu`), which properties can mention.
+# @nl: Define {name} as {formula}, recursively
+# @ask: Safe means the enemy's hit points are never negative, now and after any step.
+# @example: equations game {\n  nu Safe = { World.enemy_hp >= 0 } and [-] Safe;\n}
+equations ::= "equations" sp ID ws "{" (ws equation)+ ws "}"
+
+equation ::= ("mu" | "nu") sp ID ws "=" ws hml ws ";"
+generate ::= "generate" sp ID sp "traces" sp NUMBER sp "length" ws "[" ws NUMBER ws "," ws NUMBER ws "]" ws ";"
+actions ::= "-" | action-spec (ws "," ws action-spec)*
+action-spec ::= "event" ws STRING | "call" sp endpoint | "return" sp endpoint | "link" sp endpoint ws "->" ws endpoint | "together" ws "(" ws action-spec (ws "," ws action-spec)+ ws ")" | "action" ws STRING
+CHRISTINE-MODULE ::= "christine" [ \t\r\n]* CHRISTINE-BRACES
+CHRISTINE-BRACES ::= "{" (CHRISTINE-BRACES | "(*" ([^*] | "*"+ [^*)])* "*"+ ")" | "\"" [^"]* "\"" | [^{}])* "}"
+ID ::= [a-zA-Z_] [a-zA-Z_0-9]*
+NUMBER ::= [0-9]+ ("." [0-9]+)?
+STRING ::= "\"" ([^"\\] | "\\" ["\\])* "\""
+ws ::= ("//" [^\r\n]* | "/*" ([^*] | "*"+ [^*/])* "*"+ "/" | [ \t\r\n])*
+sp ::= ("//" [^\r\n]* | "/*" ([^*] | "*"+ [^*/])* "*"+ "/" | [ \t\r\n]) ws

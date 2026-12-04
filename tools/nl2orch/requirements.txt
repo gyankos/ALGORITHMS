@@ -1,0 +1,8 @@
+# tools/nl2orch: the grammar, the data and the chat need only the standard library, with:
+fastapi>=0.110        # the chat service (and the IDE's Chat tab, through tools/ide/server.py)
+uvicorn>=0.29
+pydantic>=2
+pytest>=8             # the tests
+xgrammar>=0.1         # optional: the GBNF checked by the engine vLLM and SGLang use; the local backend
+openai>=1.30          # optional: the openai backend, and prepare_data.py --paraphrase
+# fine-tuning and the local backend (a GPU): torch transformers peft trl datasets bitsandbytes
