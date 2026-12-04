@@ -203,6 +203,7 @@ the parts that matter most are cross-checked against independent references.
 | No deadlock | the call graph (a busy component re-entered, or a cycle fed by two clients), then the runs | a component serving one invocation at a time; no lock held across a call |
 | The partial-order reduction keeps the verdicts | ample sets of one process, of steps on private registers raising no observed event; the cycle proviso by termination | every loop having a finite certified bound when the reduction of tests is on |
 | The cost bound | CerCo's labelling approach [[2](#ref-amadio2014)]: each construct's steps in the compiled system, lifted to the source | counter loops only; any other loop has no bound, and its function none |
+| The message bound | the same lifting, a remote call costing two messages (request, reply); checked against the arrivals of messengers on each client's runs | the network delivers every message; distributed time counted in message delays, not seconds |
 | A Christine function is total, its bound tight | the kernel's strict positivity and guardedness [[3](#ref-asperti2009)]; the cases of the Master theorem and Akra–Bazzi [[1](#ref-akra1998)] | the extraction preserving the computation (types and proofs erased) |
 | The TBox is consistent, its entailments hold | finite model finding with CaDiCaL [[4](#ref-biere2024)], up to N individuals | the propositional encoding; finite satisfiability (a model up to the bound) |
 

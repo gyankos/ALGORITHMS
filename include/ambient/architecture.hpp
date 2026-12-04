@@ -224,6 +224,12 @@ struct FunctionCost {
     double worst = 0;                ///< the maximum of the formula over the ranges (∞ if unbounded)
     std::string big_o;
     std::vector<std::string> notes;  ///< loops without a certified bound, …
+    /// The messages between locations (CerCo's lifting with another cost per label: a call to another
+    /// location is two messages, its request and its reply; every other construct none).  A computation
+    /// is sequential (a call waits for its reply), so these are also its distributed time in message delays.
+    cost::Cost messages;
+    double messages_worst = 0;
+    std::string messages_big_o;
 };
 
 struct Compiled {

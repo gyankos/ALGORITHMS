@@ -162,6 +162,14 @@ static void test_certified() {
         if (f.function == "Warehouse.take") take = f.big_o == "O(1)" && f.worst == 4;
     CHECK(take);
     CHECK(r.to_string().find("fee: 0.182") != std::string::npos);
+    // the messages between locations, by the same labels: a request and a reply per remote call
+    for (const auto& i : r.intents) {
+        CHECK(i.messages == "2·max(0, items) + 2" && i.messages_big_o == "O(items)");
+        CHECK(i.messages_worst == 22);                    // items = 10
+        CHECK(i.messages_measured_min == i.messages_measured_max);
+        CHECK(static_cast<double>(i.messages_measured_max) == i.messages_bound);  // exact here too
+    }
+    CHECK(r.intents[0].messages_bound == 10 && r.intents[1].messages_bound == 6);
 }
 
 static void test_refused() {

@@ -889,8 +889,13 @@ struct Compiler {
         Env known;               ///< registers with a known symbolic value
         std::set<nat> clobbered; ///< registers changed in a way not tracked
     };
-    std::map<std::string, cost::Cost> fn_costs;
+    /// What the labels count: the steps of the compiled system, or the messages between locations
+    /// (a call to another location: its request and its reply, two messengers that change location).
+    enum class Metric { steps, messages };
+    Metric metric = Metric::steps;
+    std::map<std::string, cost::Cost> fn_costs, fn_messages;
     std::map<std::string, std::vector<std::string>> cost_notes;
+    bool counting_messages() const { return metric == Metric::messages; }
 
     std::string var_name(nat x) const { return out.regs[x].name; }
 
@@ -1021,7 +1026,8 @@ struct Compiler {
                     }
                     if (known) extra = cost::subst(*s.bound, by);
                     else {
-                        cost_notes[where(c)].push_back("the arguments of " + amb::show(*s.value, out.regs.naming()) + " are not known symbolically");
+                        if (!counting_messages())
+                            cost_notes[where(c)].push_back("the arguments of " + amb::show(*s.value, out.regs.naming()) + " are not known symbolically");
                         extra = cost::infinite();
                     }
                 }
@@ -1031,6 +1037,8 @@ struct Compiler {
                 } else {
                     clobber(st, s.var);
                 }
+                // (a private function runs inside its service: no message)
+                if (counting_messages()) return cost::num(0);
                 return cost::add(cost::num(checked ? 2 : 1), extra);
             }
             case Stm::Kind::seq: {
@@ -1042,6 +1050,7 @@ struct Compiler {
                 Sym a = st, b = st;
                 const cost::Cost t = cost_of(s.kids[0], c, a), f = cost_of(s.kids[1], c, b);
                 clobber_writes(st, s);
+                if (counting_messages()) return cost::max(t, f);
                 return cost::add(cost::num(1), cost::max(t, f));
             }
             case Stm::Kind::loop: {
@@ -1060,6 +1069,11 @@ struct Compiler {
                 clobber_writes(inside, s.kids[0]);
                 const cost::Cost body = cost_of(s.kids[0], c, inside);
                 clobber_writes(st, s);
+                if (counting_messages()) {
+                    // a loop that sends nothing sends nothing, bounded or not
+                    if (body->kind == cost::Node::Kind::num && body->value == 0) return cost::num(0);
+                    return it ? cost::mul(*it, body) : cost::infinite();
+                }
                 if (!it) {
                     cost_notes[where(c)].push_back("no certified bound for the loop while " + amb::show(*s.cond, out.regs.naming()));
                     return cost::infinite();
@@ -1069,6 +1083,7 @@ struct Compiler {
             case Stm::Kind::atomic: {
                 const std::size_t n = lock_count(s, c);
                 const cost::Cost body = cost_of(s.kids[0], c, st);
+                if (counting_messages()) return body;  // (the locks are local)
                 // with no call and no loop, the locks and the body are one transaction: one step
                 if (n > 0 && !calls_or_loops(s.kids[0])) return cost::add(cost::num(1), cost::num(static_cast<double>(n)));
                 return n == 0 ? body : cost::add(cost::add(cost::num(1), body), cost::num(static_cast<double>(n)));
@@ -1081,13 +1096,14 @@ struct Compiler {
     /// The cost of a function's body, from the call received to the result sent.
     cost::Cost function_cost(const std::string& comp, const Function& g) {
         const std::string k = comp + "." + g.name;
-        if (auto it = fn_costs.find(k); it != fn_costs.end()) return it->second;
+        auto& memo = counting_messages() ? fn_messages : fn_costs;
+        if (auto it = memo.find(k); it != memo.end()) return it->second;
         const Ctx ctx{comp, &g, arch.component(comp).location};
         Sym st;
         cost::Cost body = cost_of(bodies.at(k), ctx, st);
         const std::optional<Expr>& r = results.at(k);
-        if (r && g.api.output && monitored(ctx, "result")) body = cost::add(body, cost::num(1));
-        fn_costs[k] = body;
+        if (!counting_messages() && r && g.api.output && monitored(ctx, "result")) body = cost::add(body, cost::num(1));
+        memo[k] = body;
         return body;
     }
 
@@ -1101,6 +1117,15 @@ struct Compiler {
         const double n = static_cast<double>(s.args.size());
         const double x = (s.result && g.result) ? 1 : 0;
         cost::Cost total;
+        if (counting_messages()) {
+            // another location: the request and the reply; the same location: a local handshake
+            total = d.location == c.location ? callee : cost::add(cost::num(2), callee);
+            if (s.result) clobber(st, *s.result);
+            for (nat y = 0; y < out.regs.size(); ++y)
+                if (out.regs[y].owner == c.location && out.regs[y].private_to.empty()) clobber(st, y);
+            if (c.fn && d.name == c.comp) clobber_writes(st, bodies.at(s.component + "." + s.function));
+            return total;
+        }
         if (c.fn && d.name == c.comp) total = cost::add(cost::add(cost::num(n), callee), cost::num(s.result ? 1 : 0));
         else if (d.location == c.location) total = cost::add(cost::add(cost::num(2), callee), cost::num(x));
         else total = cost::add(cost::add(cost::num(n + 9), callee), cost::num(x));
@@ -1149,6 +1174,14 @@ struct Compiler {
         return fc;
     }
 
+    void with_messages(FunctionCost& fc, cost::Cost m, const std::map<std::string, cost::Range>& all) {
+        fc.messages = m;
+        for (const auto& v : cost::vars(m))
+            if (auto it = all.find(v); it != all.end()) fc.ranges[v] = it->second;
+        fc.messages_worst = cost::finite(m) ? cost::bound(m, fc.ranges).hi : std::numeric_limits<double>::infinity();
+        fc.messages_big_o = cost::big_o(m);
+    }
+
     void costs() {
         const auto ranges = input_ranges();
         for (const Component& c : arch.components())
@@ -1156,6 +1189,12 @@ struct Compiler {
                 const cost::Cost fc = function_cost(c.name, f);
                 out.costs[c.name + "." + f.name] = finish_cost(fc, c.name + "." + f.name, ranges);
             }
+        // the same labels, counting the messages between locations (CerCo's lifting, another cost per label)
+        metric = Metric::messages;
+        for (const Component& c : arch.components())
+            for (const Function& f : c.functions)
+                with_messages(out.costs[c.name + "." + f.name], function_cost(c.name, f), ranges);
+        metric = Metric::steps;
         for (const Client& cl : arch.clients()) {
             const std::string amb = client_ambient(cl.name);
             const Ctx ctx{"", nullptr, amb};
@@ -1167,6 +1206,10 @@ struct Compiler {
             const cost::Cost total =
                 cost::add(cost::add(cost::num(static_cast<double>(cl.args.size())), call_cost(s, ctx, st)), cost::num(1));
             out.client_costs[cl.name] = finish_cost(total, amb, ranges);
+            metric = Metric::messages;
+            Sym sm;
+            with_messages(out.client_costs[cl.name], call_cost(s, ctx, sm), ranges);
+            metric = Metric::steps;
         }
     }
 

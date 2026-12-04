@@ -588,7 +588,7 @@ Value lts(const LtsExport& l, const Report& rep, const Specification& d) {
     // the CerCo costs of the functions, the steps of each intent
     Value costs = Value::object();
     for (const auto& f : rep.functions)
-        costs.set(f.function, Value::object().set("formula", f.formula).set("big_o", f.big_o).set("worst", f.worst));
+        costs.set(f.function, Value::object().set("formula", f.formula).set("big_o", f.big_o).set("worst", f.worst).set("messages", f.messages));
     // the services: their functions, locations and registers (the hypernodes)
     Value services = Value::array();
     for (const auto& sv : d.services) {
@@ -643,10 +643,17 @@ Value report(const Report& r) {
                          .set("measured_max", i.measured_max)
                          .set("fee", i.fee)
                          .set("fee_worst", i.fee_worst)
+                         .set("messages", i.messages)
+                         .set("messages_big_o", i.messages_big_o)
+                         .set("messages_worst", i.messages_worst)
+                         .set("messages_bound", i.messages_bound)
+                         .set("messages_measured_min", i.messages_measured_min)
+                         .set("messages_measured_max", i.messages_measured_max)
                          .set("outputs", strings(i.outputs)));
     Value functions = Value::array();
     for (const auto& f : r.functions)
-        functions.push(Value::object().set("function", f.function).set("formula", f.formula).set("big_o", f.big_o).set("worst", f.worst));
+        functions.push(Value::object().set("function", f.function).set("formula", f.formula).set("big_o", f.big_o).set("worst", f.worst)
+                           .set("messages", f.messages).set("messages_big_o", f.messages_big_o).set("messages_worst", f.messages_worst));
     Value tbox = Value::object().set("present", r.tbox.present).set("consistent", r.tbox.consistent).set("unsatisfiable", strings(r.tbox.unsatisfiable));
     Value ent = Value::array();
     for (const auto& [t, h] : r.tbox.entailments) ent.push(Value::object().set("text", t).set("holds", h));

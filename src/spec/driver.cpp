@@ -1195,7 +1195,18 @@ long step_weight(const std::string& label) {
     return w;
 }
 
-std::pair<std::size_t, std::size_t> run_lengths(const Graph& g) {
+/// A step's messages: 1 if a messenger enters a location (a request, or a reply, delivered), else 0.
+/// Their ambients are rq#k and rt#k (architecture.cpp, compile_call); the label is "[where: ]rq#k in L …".
+long message_weight(const std::string& label) {
+    const auto at = label.find(" in ");
+    if (at == std::string::npos) return 0;
+    const auto start = label.rfind(": ", at);
+    const std::string mover = label.substr(start == std::string::npos ? 0 : start + 2, at - (start == std::string::npos ? 0 : start + 2));
+    if (mover.size() < 4 || (mover.rfind("rq#", 0) != 0 && mover.rfind("rt#", 0) != 0)) return 0;
+    return std::all_of(mover.begin() + 3, mover.end(), [](char ch) { return std::isdigit(static_cast<unsigned char>(ch)); }) ? 1 : 0;
+}
+
+std::pair<std::size_t, std::size_t> run_lengths(const Graph& g, long (*weight)(const std::string&) = step_weight) {
     const std::size_t n = g.succ.size();
     std::vector<long> lo(n, -1), hi(n, -1);
     std::vector<int> mark(n, 0);
@@ -1209,7 +1220,7 @@ std::pair<std::size_t, std::size_t> run_lengths(const Graph& g) {
             long a = 1L << 60, b = 0;
             for (const auto& [l, d] : g.succ[q]) {
                 go(d);
-                const long w = step_weight(l);
+                const long w = weight(l);
                 a = std::min(a, lo[d] + w);
                 b = std::max(b, hi[d] + w);
             }
@@ -1351,14 +1362,30 @@ std::string Report::to_string() const {
         o << "  " << f.function << ": " << f.formula << "   " << f.big_o << ", at most " << fmt(f.worst) << "\n";
         for (const auto& n : f.notes) o << "      note: " << n << "\n";
     }
+    o << "\n== certified messages (between locations: a remote call's request and reply; the same labels)\n";
+    for (const auto& f : functions)
+        o << "  " << f.function << ": " << f.messages << "   " << f.messages_big_o << ", at most " << fmt(f.messages_worst) << "\n";
     o << "\n== the users' computations\n";
     for (const auto& i : intents) {
         o << "  " << i.intent << " -> " << i.entry << "\n";
         o << "      cost: " << i.formula << "   " << i.big_o << "\n";
         o << "      worst case over the contract: " << fmt(i.worst) << " steps\n";
         o << "      bound on this data: " << fmt(i.bound) << " steps; measured: " << i.measured_min << ".." << i.measured_max << "\n";
+        o << "      messages: " << i.messages << "   " << i.messages_big_o << "; worst case " << fmt(i.messages_worst)
+          << "; on this data " << fmt(i.messages_bound) << "; measured: " << i.messages_measured_min << ".." << i.messages_measured_max << "\n";
+        o << "      distributed time: " << i.messages << " message delays (sequential: a call waits for its reply); with a latency δ, at most "
+          << fmt(i.bound) << " steps + " << fmt(i.messages_bound) << "δ on this data\n";
         if (!tariff.empty())
             o << "      fee: " << fmt(i.fee) << " (" << tariff << " per step; at most " << fmt(i.fee_worst) << " for any data in the contract)\n";
+    }
+    if (intents.size() > 1) {
+        double m = 0, longest = 0;
+        for (const auto& i : intents) {
+            m += i.messages_bound;
+            longest = std::max(longest, i.messages_bound);
+        }
+        o << "  all the users together: at most " << fmt(m) << " messages; distributed time at least " << fmt(longest)
+          << " and at most " << fmt(m) << " message delays (the computations overlap, or wait for each other's locks)\n";
     }
     return o.str();
 }
@@ -2535,7 +2562,8 @@ Report run_checked(const Specification& spec, const RunOptions& opt) {
     // ---------------------------------------------------------------- certification
     for (const auto& [f, fc] : c.costs)
     {
-        rep.functions.push_back(FunctionCertificate{f, amb::cost::show(fc.formula), fc.big_o, fc.worst, fc.notes});
+        rep.functions.push_back(FunctionCertificate{f, amb::cost::show(fc.formula), fc.big_o, fc.worst, fc.notes,
+                                                    fc.messages ? amb::cost::show(fc.messages) : "0", fc.messages_big_o, fc.messages_worst});
         rep.function_costs[f] = fc.formula;
     }
     const double tariff = spec.tariff ? spec.tariff->to_double() : 0;
@@ -2556,6 +2584,12 @@ Report run_checked(const Specification& spec, const RunOptions& opt) {
                 for (std::size_t k = 0; k < cl.args.size(); ++k) env[c.regs[cl.args[k]].name] = intent->data[k].to_double();
             }
         ic.bound = amb::cost::eval(cc.formula, env);
+        if (cc.messages) {
+            ic.messages = amb::cost::show(cc.messages);
+            ic.messages_big_o = cc.messages_big_o;
+            ic.messages_worst = cc.messages_worst;
+            ic.messages_bound = amb::cost::eval(cc.messages, env);
+        }
         // shown in the entry function's parameter names (client_u.arg1 ↦ items)
         const FunctionDecl* entry = nullptr;
         for (const auto& sv : spec.services)
@@ -2567,7 +2601,7 @@ Report run_checked(const Specification& spec, const RunOptions& opt) {
                 for (std::size_t k = 0; k < cl.args.size() && k < entry->params.size(); ++k)
                     rename.emplace_back(c.regs[cl.args[k]].name, entry->params[k].name);
         std::sort(rename.begin(), rename.end(), [](const auto& a, const auto& b) { return a.first.size() > b.first.size(); });
-        for (auto* text : {&ic.formula, &ic.big_o})
+        for (auto* text : {&ic.formula, &ic.big_o, &ic.messages, &ic.messages_big_o})
             for (const auto& [from, to] : rename)
                 for (auto at = text->find(from); at != std::string::npos; at = text->find(from, at + to.size()))
                     text->replace(at, from.size(), to);
@@ -2585,9 +2619,19 @@ Report run_checked(const Specification& spec, const RunOptions& opt) {
             o.reduce_local_choices = std::all_of(c1.costs.begin(), c1.costs.end(), [](const auto& fc) { return amb::cost::finite(fc.second.formula); });
             return o;
         }());
-        const auto [lo, hi] = run_lengths(graph_of(g1));
+        const Graph gr1 = graph_of(g1);
+        const auto [lo, hi] = run_lengths(gr1);
         ic.measured_min = lo;
         ic.measured_max = hi;
+        // the messages of the run: its edges that deliver a request or a reply to another location
+        const auto [mlo, mhi] = run_lengths(gr1, message_weight);
+        ic.messages_measured_min = mlo;
+        ic.messages_measured_max = mhi;
+        if (static_cast<double>(mhi) > ic.messages_bound) {
+            rep.certified = false;
+            rep.errors.push_back("certification failed: " + ic.intent + " measured " + std::to_string(mhi) + " messages above the bound " +
+                                 fmt(ic.messages_bound));
+        }
         if (static_cast<double>(hi) > ic.bound) {
             rep.certified = false;
             rep.errors.push_back("certification failed: " + ic.intent + " measured " + std::to_string(hi) + " steps above the bound " +

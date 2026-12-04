@@ -30,7 +30,8 @@ generated from the requirements. The certified result is then compiled to C++ ac
   the runs, and also for every value of the clients' parameters: an orchestration that is wrong
   for some admissible input is refused before any input is given.
 * **A certified cost.** Every function and every client's computation has a symbolic bound on its
-  steps, its big-O, its worst case over the contract, and a fee.
+  steps, its big-O, its worst case over the contract, and a fee; and a bound on the messages it
+  sends between locations, which is also its distributed time in message delays.
 
 What each of these rests on, where a check is bounded or approximated, and what each part is
 tested against: [How far you can trust it](language/verification.md#how-far-you-can-trust-it).
@@ -202,6 +203,7 @@ ALGORItHMS implements most of the formal and design-time part of that programme:
 | LTLf (background, §3.3.2) | Declare clauses in LTLf, translated into HML |
 | Total languages (proposed, §4.2.1) | counter loops with certified bounds; Christine's totality checks (positivity, guardedness) |
 | Certified computational complexity (§4.2.1) | CerCo's labelling approach lifted to the specification; tight Θ for Christine |
+| Distributed complexity, e.g. the number of messages (§4.2.1) | the same lifting counting the messages between locations: each client's messages and distributed time in message delays, checked on its runs ([Costs](language/costs.md#messages-and-distributed-time)) |
 | A theorem prover with dependent types (proposed, §4.2.3) | Christine (CoC + CIC) in the services ([christine](libraries/christine.md)) |
 | The data mesh (Fig. 1) | [`data_mesh.orch`](../examples/specs/data_mesh.orch), and the C++ example `data_mesh` |
 
@@ -209,9 +211,6 @@ ALGORItHMS implements most of the formal and design-time part of that programme:
 
 * **Runtime evolution** (§3.2): the deployment is static. A generated project places its
   locations by `cluster.ini`; nothing monitors load or data freshness to migrate them.
-* **Distributed complexity** (§4.2.1 proposes certified estimates such as the number of
-  messages): the certified costs count the steps of the compiled system, not the messages exchanged
-  between nodes.
 * **Ontologies that evolve at run time** (§3.1): probes and record mappings are resolved at
   deployment; a schema that changes needs a new deployment.
 * **Data science pipelines and data integration middleware** (§4.1): the data lives in the

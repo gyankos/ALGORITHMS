@@ -516,6 +516,9 @@ struct FunctionCertificate {
     std::string formula, big_o;
     double worst = 0;
     std::vector<std::string> notes;
+    /// The messages between locations (two per call to another location), in the inputs
+    std::string messages, messages_big_o;
+    double messages_worst = 0;
 };
 
 struct IntentCertificate {
@@ -526,6 +529,13 @@ struct IntentCertificate {
     std::size_t measured_min = 0, measured_max = 0;  ///< steps of the run of this intent alone
     double fee = 0, fee_worst = 0;
     std::vector<std::string> outputs;  ///< the possible answers (all the intents together)
+    /// Distributed: the messages between locations (a call's request and reply, each a messenger
+    /// ambient entering another location).  The computation is sequential (a call waits for its
+    /// reply), so they are also its distributed time in message delays: with a latency δ per
+    /// message, it takes at most `formula` + δ·`messages` (steps plus delays).
+    std::string messages, messages_big_o;
+    double messages_worst = 0, messages_bound = 0;
+    std::size_t messages_measured_min = 0, messages_measured_max = 0;
 };
 
 /// The graph generated from a formula, and traces of it.

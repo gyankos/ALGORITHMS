@@ -2,7 +2,7 @@
 
 [← the guide](README.md) · previous: [Christine](christine.md) · next: [Verification](verification.md)
 
-**In short.** Every function and every client's request gets a guaranteed upper bound on the number of steps it takes, as a formula in its inputs ("18 × items + 19"), and, with a tariff, a price. The generated C++ counts the same steps, so you can compare each real run with its bound.
+**In short.** Every function and every client's request gets a guaranteed upper bound on the number of steps it takes, as a formula in its inputs ("18 × items + 19"), and, with a tariff, a price. It also gets a bound on the messages it sends across the network ("2 × items + 2"), which is its distributed time in network delays. The generated C++ counts the same steps, so you can compare each real run with its bound.
 
 When a specification is correct, every function and every client's whole computation gets a
 **certified cost**: a symbolic formula in its inputs for the number of steps of the compiled
@@ -22,6 +22,25 @@ costs back to the source:
   [Christine](christine.md#certified-cost-cerco-on-christine-θ));
 * an `atomic` region with no call and no loop is one transaction: one step, plus its unlocks.
 
+## Messages and distributed time
+
+The same lifting counts something else when each label is given another cost. Counting
+**messages between locations**, a call to a service at another location costs two (its request
+and its reply: in the compiled system, two messenger ambients that each enter another location);
+every other construct costs none, a call at the same location only what its callee sends. A test
+costs the most its branches send, a counter loop its bound times what its body sends, and a loop
+that sends nothing sends nothing, bounded or not.
+
+A computation is sequential: a call waits for its reply, so a message is never in flight while
+another of the same computation is. Its messages are therefore also its **distributed time**,
+counted in message delays; with a latency δ per message, a computation takes at most its steps
+plus δ times its messages. When several users run together, the system sends at most the sum of
+their messages, and takes between the longest of them and their sum in message delays (they
+overlap, or one waits for another's lock).
+
+Both counts are checked on the runs: the measured messages of a client are the edges of its run
+where a request or a reply arrives at another location, and they must not exceed the bound.
+
 ## The report
 
 For each client the report gives the bound for its data, the steps measured in the run of that
@@ -35,8 +54,13 @@ the highest fee any data within the contract could reach. From
       cost: 18·max(0, items) + 19   O(items)
       worst case over the contract: 199 steps
       bound on this data: 91 steps; measured: 91..91
+      messages: 2·max(0, items) + 2   O(items); worst case 22; on this data 10; measured: 10..10
+      distributed time: 2·max(0, items) + 2 message delays (sequential: a call waits for its reply); with a latency δ, at most 91 steps + 10δ on this data
       fee: 0.182 (0.002 per step; at most 0.398 for any data in the contract)
 ```
+
+Each of alice's items is one call from the till to the warehouse, at another location: two
+messages per item, and two more for alice's own request and its answer.
 
 From the [robotics example](data.md#use-case-robotics):
 
