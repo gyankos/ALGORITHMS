@@ -1,0 +1,30 @@
+// A declarative specification with a record: the rules speak of Store.put.item.Qty and
+// Store.put.item.Price, so the generator makes item a record parameter (concept "Item") and
+// Shop.order fills one, field by field, from its where-equalities before the call.  Neither
+// service declares an ontology: each one's is inferred from the fields its code reads and
+// writes, and the two are aligned as any.  Shop.order's API is declared (with its contract);
+// its body, and the whole of Store, are generated.
+architecture Orders;
+embedding bigram;
+
+location Front;
+service Shop at Front {
+  function order(qty : INTEGER, price : INTEGER) -> INTEGER
+    requires qty in [0, 10] exact;
+    requires price in [0, 100] exact;
+  ;
+}
+
+property initially : { Stock.units == 0 && Stock.value == 0 };
+property invariants : always { Stock.units in [0, 100] && Stock.value in [0, 10000] };
+
+intent buyer : Shop.order(3, 40);
+
+// an order puts its item in the store: the item's fields are the order's data
+property order_puts : Response(call Shop.order, call Store.put
+    where { Store.put.item.Qty == Shop.order.qty && Store.put.item.Price == Shop.order.price });
+// the store keeps count of the units and of their value; it answers the units it holds
+property put_keeps : always [return Store.put]
+    { Stock.units == old(Stock.units) + Store.put.item.Qty && Stock.value == old(Stock.value) + Store.put.item.Price
+      && Store.put.result == Stock.units };
+property order_result : always [return Shop.order] { Shop.order.result == Store.put.result };

@@ -1083,6 +1083,23 @@ static void test_inferred_ontologies() {
     const spec::Specification h = spec::parse(read("house_declarative.orch"));
     const auto syn = spec::gen::synthesise(h);
     CHECK(std::none_of(syn.spec.ontologies.begin(), syn.spec.ontologies.end(), [](const spec::OntologyDecl& o) { return o.inferred; }));
+    // declarative: S.f.p.F in the rules makes p a record parameter; the caller fills one and passes it
+    const auto o = spec::gen::synthesise(spec::parse(read("orders_declarative.orch")));
+    CHECK(o.failures.empty());
+    bool param = false, filled = false;
+    for (const auto& sv : o.spec.services)
+        for (const auto& f : sv.functions) {
+            for (const auto& p : f.params) param = param || (sv.name == "Store" && p.name == "item" && p.concept_name == std::string("Item"));
+            if (sv.name == "Shop") filled = std::any_of(sv.records.begin(), sv.records.end(), [](const auto& r) { return r.second == "Item"; });
+        }
+    CHECK(param && filled);
+    std::size_t inferred = 0;
+    for (const auto& on : o.spec.ontologies)
+        if (on.inferred && on.text.find("concept \"Item\" { \"Qty\": INTEGER \"Price\": INTEGER }") != std::string::npos) ++inferred;
+    CHECK(inferred == 2);
+    const auto ro = spec::run(spec::parse(read("orders_declarative.orch")));
+    if (!ro.certified) std::cerr << ro.to_string();
+    CHECK(ro.certified && ro.intents.size() == 1 && ro.intents[0].outputs == (std::vector<std::string>{"3"}));
 }
 
 int main() {

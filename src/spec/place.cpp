@@ -121,7 +121,8 @@ bool needs_placement(const Specification& s0) {
     bool any = false;
     Visitor v;
     v.endpoint = [&](std::string& e, bool) {
-        if (!e.empty() && !is_service(s, endpoint_head(e)) && !is_user(s, e)) any = true;
+        // (an activity is unqualified; S.f with S not yet a service is one the generator creates)
+        if (!e.empty() && e.find('.') == std::string::npos && !is_service(s, endpoint_head(e)) && !is_user(s, e)) any = true;
     };
     v.target = [](Target&) {};
     v.spec(s);

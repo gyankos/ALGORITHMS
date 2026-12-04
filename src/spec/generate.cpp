@@ -53,7 +53,7 @@ Expr number(const Q& q) {
 Expr var(const std::string& n) {
     Expr e;
     e.kind = Expr::Kind::target;
-    e.target = name_(n);
+    e.target = n.find('.') != std::string::npos && n[0] != '"' && n[0] != '@' ? qualified(n) : name_(n);  // (p.F: a field)
     return e;
 }
 Expr bin(char op, Expr a, Expr b) {
@@ -78,7 +78,7 @@ Cond conj(std::vector<Cond> cs) {
 Statement assign(const std::string& x, Expr e) {
     Statement s;
     s.kind = Statement::Kind::assign;
-    s.target = name_(x);
+    s.target = x.find('.') != std::string::npos && x[0] != '"' && x[0] != '@' ? qualified(x) : name_(x);  // (r.F: a field)
     s.value = std::move(e);
     return s;
 }
@@ -720,6 +720,38 @@ Synthesis synthesise(const Specification& in) {
         return nullptr;
     };
 
+    // ------------------------------------------------ the records the rules use: S.f.p.F (p a record of S.f)
+    // the fields of each, in order of mention; its concept: p capitalised (an ontology inferred
+    // for the service, as the fields its code reads and writes -- these)
+    std::map<std::string, std::vector<std::string>> fields_of;  // "S.f.p" ↦ its fields
+    {
+        std::function<void(const Expr&)> ex = [&](const Expr& x) {
+            if (x.kind == Expr::Kind::target && x.target.path.size() == 4 && x.target.path[2] != "result") {
+                auto& v = fields_of[x.target.path[0] + "." + x.target.path[1] + "." + x.target.path[2]];
+                if (std::find(v.begin(), v.end(), x.target.path[3]) == v.end()) v.push_back(x.target.path[3]);
+            }
+            for (const auto& k : x.kids) ex(k);
+        };
+        std::function<void(const Cond&)> cd = [&](const Cond& c) {
+            for (const auto& x : c.sides) ex(x);
+            for (const auto& k : c.kids) cd(k);
+        };
+        for (const auto& a : r.attached) cd(a.cond);
+        std::function<void(const Hml&)> hm = [&](const Hml& h) {
+            if (h.kind == Hml::Kind::data) cd(h.data);
+            for (const auto& a : h.args)
+                if (a.where) cd(*a.where);
+            for (const auto& k : h.kids) hm(k);
+        };
+        for (const auto& p : s.properties)
+            if (!p.deadlockfree) hm(p.formula);
+    }
+    auto concept_of = [](const std::string& p) {
+        std::string c = p;
+        if (!c.empty()) c[0] = static_cast<char>(std::toupper(static_cast<unsigned char>(c[0])));
+        return c;
+    };
+
     // ------------------------------------------------ the functions to create (and their services)
     std::set<std::string> to_generate;
     for (const auto& sv : s.services)
@@ -770,6 +802,10 @@ Synthesis synthesise(const Specification& in) {
         std::vector<std::string> params;
         bool result = false;
         std::function<void(const Expr&)> scan = [&](const Expr& x) {
+            if (x.kind == Expr::Kind::target && x.target.path.size() == 4 && x.target.path[0] == endpoint_service(e) &&
+                x.target.path[1] == f.name && x.target.path[2] != "result" &&
+                std::find(params.begin(), params.end(), x.target.path[2]) == params.end())
+                params.push_back(x.target.path[2]);  // a record (its fields: fields_of)
             if (x.kind == Expr::Kind::target && x.target.path.size() == 3 && x.target.path[0] == endpoint_service(e) &&
                 x.target.path[1] == f.name) {
                 if (x.target.path[2] == "result") result = true;
@@ -782,7 +818,9 @@ Synthesis synthesise(const Specification& in) {
             for (const auto& k : c.kids) scan_c(k);
         };
         for (const auto& a : r.attached) scan_c(a.cond);
-        for (const auto& p : params) f.params.push_back(Parameter{p, onto::NativeType::INTEGER, std::nullopt});
+        for (const auto& p : params)
+            f.params.push_back(Parameter{p, onto::NativeType::INTEGER,
+                                         fields_of.contains(e + "." + p) ? std::optional<std::string>(concept_of(p)) : std::nullopt});
         for (const auto& i : s.intents)  // a user's data: as many parameters as values
             if (i.service + "." + i.function == e)
                 while (f.params.size() < i.data.size()) f.params.push_back(Parameter{"arg" + std::to_string(f.params.size() + 1), onto::NativeType::INTEGER, std::nullopt});
@@ -888,7 +926,11 @@ Synthesis synthesise(const Specification& in) {
         std::set<std::string> shared;  // the location's variables (qualified)
         // what the function sees: qualified name ↦ its name in the body
         std::map<std::string, std::string> rename;
-        for (const auto& p : f.params) rename[e + "." + p.name] = p.name;
+        for (const auto& p : f.params) {
+            rename[e + "." + p.name] = p.name;
+            if (p.concept_name && fields_of.contains(e + "." + p.name))
+                for (const auto& F : fields_of.at(e + "." + p.name)) rename[e + "." + p.name + "." + F] = p.name + "." + F;
+        }
         for (const auto& [n, t] : sv.locals) rename[sv.name + "." + n] = n;
         if (loc)
             for (const auto& v : loc->variables) {
@@ -1014,12 +1056,73 @@ Synthesis synthesise(const Specification& in) {
             // old(x) on a call: x as the caller saw it at its own call -- a guard on it is not racy
             for (const auto& v : P.vars()) ghost(v);
             std::set<std::string> own;  // the callee's parameters and result
-            for (const auto& p : g.params) own.insert(c + "." + p.name);
+            for (const auto& p : g.params) {
+                own.insert(c + "." + p.name);
+                if (fields_of.contains(c + "." + p.name))
+                    for (const auto& F : fields_of.at(c + "." + p.name)) own.insert(c + "." + p.name + "." + F);
+            }
             own.insert(c + ".result");
             // the arguments
             std::vector<Expr> args;
+            std::vector<Statement> fill;  // the records passed: filled field by field before the call
+            // one argument: q's value from what the caller sees (an equality, a point, a bound), nullopt if none
+            auto solve_for = [&](const std::string& q) -> std::optional<Expr> {
+                std::set<std::string> drop;
+                for (const auto& v : P.vars())
+                    if (v != q && !rename.contains(v)) drop.insert(v);
+                const Polyhedron Pq = P.forget(drop);
+                std::optional<Expr> arg;
+                for (const auto& eq : equalities(Pq))
+                    if (eq.coef.contains(q) && !arg) arg = expression(solve(eq, q), rename);
+                if (!arg && Pq.vars() == std::set<std::string>{q})
+                    if (auto pt = Pq.point()) arg = number(pt->at(q));
+                return arg;
+            };
             for (const auto& p : g.params) {
                 const std::string q = c + "." + p.name;
+                if (p.concept_name && fields_of.contains(q)) {
+                    // a record: the caller's own record of that name passed on, or a local one filled
+                    std::optional<Expr> whole;
+                    for (const auto& fp : f.params)
+                        if (fp.name == p.name && fp.concept_name) whole = var(fp.name);
+                    std::string rec;
+                    if (!whole) {
+                        rec = f.name + "_" + p.name + std::to_string(++k);
+                        sv.records.emplace_back(rec, *p.concept_name);
+                    }
+                    for (const auto& F : fields_of.at(q)) {
+                        if (whole) break;
+                        std::optional<Expr> v = solve_for(q + "." + F);
+                        if (!v && rename.contains(e + "." + p.name + "." + F)) v = var(rename.at(e + "." + p.name + "." + F));
+                        Decision d;
+                        d.in = ref;
+                        d.callee = cref;
+                        d.target = qualified(p.name + "." + F);
+                        d.from = P;
+                        if (!v) {
+                            if (fixed) {
+                                ActionSpec a;
+                                a.kind = ActionSpec::Kind::call;
+                                a.text = c;
+                                out.failures.push_back(Failure{Failure::Kind::fixed_api, ref, a, std::nullopt, qualified(p.name + "." + F)});
+                                v = number(Q());
+                            } else {  // an input of the caller
+                                std::string n = p.name + "_" + F;
+                                while (std::any_of(f.params.begin(), f.params.end(), [&](const Parameter& x) { return x.name == n; })) n += "_";
+                                f.params.push_back(Parameter{n, onto::NativeType::INTEGER, std::nullopt});
+                                rename[e + "." + n] = n;
+                                v = var(n);
+                                d.kind = Decision::Kind::input;
+                            }
+                        }
+                        if (d.kind != Decision::Kind::input) d.kind = Decision::Kind::argument;
+                        d.expr = *v;
+                        out.decisions.push_back(d);
+                        fill.push_back(assign(rec + "." + F, *v));
+                    }
+                    args.push_back(whole ? *whole : var(rec));
+                    continue;
+                }
                 std::set<std::string> drop;
                 for (const auto& v : P.vars())
                     if (v != q && !rename.contains(v)) drop.insert(v);
@@ -1119,6 +1222,7 @@ Synthesis synthesise(const Specification& in) {
                 last_result = keep;
             }
             Statement invoke = call(keep, endpoint_service(c), endpoint_function(c), args);
+            body.insert(body.end(), fill.begin(), fill.end());
             if (!guard) {
                 body.push_back(invoke);
             } else if (!on_shared) {
