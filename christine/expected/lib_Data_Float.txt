@@ -1,0 +1,10 @@
+Running Christine tests...
+⚙ Testing christine/lib/Data/Float.christine... 
+✓ OK (Data.Float)
+
+────────────────────────────────────────
+Test Summary:
+  Total:     1
+  Success:   1
+  Failures:  0
+────────────────────────────────────────

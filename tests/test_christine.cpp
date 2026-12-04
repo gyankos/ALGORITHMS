@@ -8,6 +8,12 @@
 //  * the COtt head reduction: its normal forms are convertible to `reduce`'s.
 // GNU GPL v3 or later (see COPYING).
 #include <filesystem>
+#include <bit>
+#include <cfenv>
+#include <cmath>
+#include <limits>
+#include <cstdint>
+#include <chrono>
 #include <fstream>
 #include <iostream>
 #include <sstream>
@@ -158,6 +164,111 @@ void test_evaluator() {
         agree += same;
     }
     std::cout << "  the evaluator and the reducer: " << agree << " normal forms the same\n";
+}
+
+/// Data.Float computes what the processor computes: binary32 and binary64, the four rounding
+/// modes the processor has, add, sub, mul, div, sqrt, fma and the comparisons, bit for bit (a
+/// NaN must give a NaN)
+template <class F, class U>
+void float_against_cpu(const char* fmt, const Env& env, int samples) {
+    auto bin = [](U v) {
+        std::string s = "BZ";
+        std::vector<int> bits;
+        for (; v; v >>= 1) bits.push_back(static_cast<int>(v & 1));
+        for (auto it = bits.rbegin(); it != bits.rend(); ++it) s = std::string(*it ? "(B1 " : "(B0 ") + s + ")";
+        return s;
+    };
+    auto value = [](const T& t, bool& ok) {
+        U v = 0;
+        int k = 0;
+        for (T x = t; ok; ++k) {
+            if (!is(x, Node::K::Constr) || k > 100000) { ok = false; break; }
+            if (x->index == 1) break;
+            if (x->index == 3) {
+                if (k >= static_cast<int>(8 * sizeof(U))) { ok = false; break; }  // (leading zeros are fine)
+                v |= U{1} << k;
+            }
+            x = x->args.empty() ? nullptr : x->args.back();
+        }
+        return v;
+    };
+    auto eval = [&](const std::string& e, bool& ok) -> T {
+        auto parsed = parse_expression(layout(std::get<std::vector<Token>>(lex(e))));
+        if (!parsed.ok) { ok = false; return nullptr; }
+        try {
+            const auto t0 = std::chrono::steady_clock::now();
+            T r = normalize(env, desugar_expression(parsed.expr, env));
+            const double secs = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+            if (secs > 0.5) std::cerr << "  slow (" << secs << " s): " << e.substr(0, 60) << "\n";
+            return r;
+        } catch (const Crash& c) {
+            std::cerr << "  " << c.what() << ": " << e.substr(0, 60) << "\n";
+            ok = false;
+            return nullptr;
+        }
+    };
+    std::vector<F> xs = {F(0), -F(0), F(1), F(-1), F(0.1), F(3), F(1) / F(3), std::numeric_limits<F>::min(), std::numeric_limits<F>::denorm_min(),
+                         -std::numeric_limits<F>::denorm_min(), std::numeric_limits<F>::max(), -std::numeric_limits<F>::max(),
+                         std::numeric_limits<F>::infinity(), -std::numeric_limits<F>::infinity(), std::numeric_limits<F>::quiet_NaN(),
+                         F(1) + std::numeric_limits<F>::epsilon()};
+    unsigned seed = 12345;
+    auto rnd = [&]() { seed = seed * 1664525u + 1013904223u; return seed; };
+    while (static_cast<int>(xs.size()) < samples) {
+        U u = 0;
+        for (unsigned i = 0; i < sizeof(U) / 4; ++i) u = (u << 16 << 16) | rnd();
+        xs.push_back(std::bit_cast<F>(u));
+        xs.push_back(std::ldexp(F(static_cast<int>(rnd() % 20001) - 10000) / F(997), static_cast<int>(rnd() % 40) - 20));
+    }
+    const char* modes[] = {"RNE", "RTP", "RTN", "RTZ"};
+    const int cpu[] = {FE_TONEAREST, FE_UPWARD, FE_DOWNWARD, FE_TOWARDZERO};
+    auto same = [](F c, U got) { return std::isnan(c) ? std::isnan(std::bit_cast<F>(got)) : std::bit_cast<U>(c) == got; };
+    int checked = 0, wrong = 0;
+    const std::string f = std::string(" ") + fmt + " ";
+    for (int mi = 0; mi < 4; ++mi) {
+        const std::string m = modes[mi];
+        for (std::size_t i = 0; i < xs.size(); ++i) {
+            const F x = xs[i], y = xs[(i * 7 + 3 + static_cast<std::size_t>(mi)) % xs.size()], w = xs[(i * 13 + 5) % xs.size()];
+            const std::string bx = "(of_bits" + f + bin(std::bit_cast<U>(x)) + ")", by = "(of_bits" + f + bin(std::bit_cast<U>(y)) + ")",
+                              bw = "(of_bits" + f + bin(std::bit_cast<U>(w)) + ")";
+            std::fesetround(cpu[mi]);
+            volatile F vx = x, vy = y, vw = w;
+            const F want[] = {vx + vy, vx - vy, vx * vy, vx / vy, std::sqrt(vx), std::fma(vx, vy, vw)};
+            std::fesetround(FE_TONEAREST);
+            const std::string exprs[] = {"fadd" + f + m + " " + bx + " " + by, "fsub" + f + m + " " + bx + " " + by, "fmul" + f + m + " " + bx + " " + by,
+                                         "fdiv" + f + m + " " + bx + " " + by, "fsqrt" + f + m + " " + bx, "ffma" + f + m + " " + bx + " " + by + " " + bw};
+            for (int k = 0; k < 6; ++k) {
+                bool ok = true;
+                const U got = value(eval("to_bits" + f + "(" + exprs[k] + ")", ok), ok);
+                const bool good = ok && same(want[k], got);
+                if (!good && ++wrong <= 5)
+                    std::cerr << "  " << fmt << " " << exprs[k].substr(0, 6) << " " << m << ": " << std::hexfloat << x << ", " << y << ", " << w << " -> "
+                              << std::bit_cast<F>(got) << " (" << (ok ? "" : "not computed, ") << "the processor: " << want[k] << ")" << std::defaultfloat << "\n";
+                ++checked;
+            }
+            if (mi == 0) {
+                const bool want_c[] = {x < y, x <= y, x == y};
+                const char* cmp[] = {"flt", "fle", "feq"};
+                for (int k = 0; k < 3; ++k) {
+                    bool ok = true;
+                    const T r = eval(std::string(cmp[k]) + " " + bx + " " + by, ok);
+                    const bool got = ok && is(r, Node::K::Constr) && r->index == 2;
+                    if (got != want_c[k] && ++wrong <= 5) std::cerr << "  " << cmp[k] << " " << x << ", " << y << "\n";
+                    ++checked;
+                }
+            }
+        }
+    }
+    check(wrong == 0, std::string("Data.Float ") + fmt + " computes what the processor computes");
+    std::cout << "  Data.Float " << fmt << ": " << checked << " operations, " << checked - wrong << " bit for bit as the processor\n";
+}
+
+void test_float() {
+    std::string out;
+    Compiled c = compile_module("Module FloatCheck.\nImport Data.Bin.\nImport Data.Z.\nImport Data.Float.\n", out);
+    check(c.ok, "a module importing Data.Float");
+    if (!c.ok) return;
+    float_against_cpu<double, std::uint64_t>("binary64", c.env, 40);
+    float_against_cpu<float, std::uint32_t>("binary32", c.env, 40);
 }
 
 /// The recursive definitions of the prelude compute what Coq computes (not so in the original)
@@ -347,6 +458,7 @@ int main(int argc, char** argv) {
         test_golden(false);
         test_corrected();
         test_evaluator();
+        with_big_stack([] { test_float(); });
         test_soundness();
         test_typechecker();
         test_repl();

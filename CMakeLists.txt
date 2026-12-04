@@ -243,6 +243,7 @@ if(MDF_BUILD_TESTS)
 
   add_executable(christine_tests tests/test_christine.cpp)
   target_link_libraries(christine_tests PRIVATE christine_lib)
+  target_compile_options(christine_tests PRIVATE -frounding-math -ffp-contract=off)
   add_test(NAME christine_tests COMMAND christine_tests ${CMAKE_CURRENT_SOURCE_DIR}/christine)
   add_executable(christine_spec_tests tests/test_christine_spec.cpp)
   target_link_libraries(christine_spec_tests PRIVATE spec_lib)

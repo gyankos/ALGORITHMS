@@ -1,0 +1,10 @@
+Running Christine tests...
+⚙ Testing christine/lib/Data/Z.christine... 
+✓ OK (Data.Z)
+
+────────────────────────────────────────
+Test Summary:
+  Total:     1
+  Success:   1
+  Failures:  0
+────────────────────────────────────────

@@ -1,0 +1,148 @@
+(* Binary integers for Christine: a sign and a binary magnitude (Data.Bin), zero either way.
+   The exponents of floating-point numbers, and the machine's integers before their width.
+   Functions are prefixed z (zadd, zmul, ...): the names of Data.Bin stay free. *)
+
+Module Data.Z.
+
+Import Coq.
+Import Data.Bin.
+
+Inductive z : Set :=
+| Zpos : bin -> z
+| Zneg : bin -> z.
+
+Definition zzero : z := Zpos BZ.
+
+Definition zopp (a : z) : z :=
+  match a with
+  | Zpos x => Zneg x
+  | Zneg x => Zpos x
+  end.
+
+(* x - y, as an integer *)
+Definition zdiff (x : bin) (y : bin) : z :=
+  match compare x y with
+  | Lt => Zneg (sub y x)
+  | Eq => Zpos BZ
+  | Gt => Zpos (sub x y)
+  end.
+
+Definition zadd (a : z) (b : z) : z :=
+  match a with
+  | Zpos x => match b with
+    | Zpos y => Zpos (add x y)
+    | Zneg y => zdiff x y
+    end
+  | Zneg x => match b with
+    | Zpos y => zdiff y x
+    | Zneg y => Zneg (add x y)
+    end
+  end.
+
+Definition zsub (a : z) (b : z) : z := zadd a (zopp b).
+
+Definition zmul (a : z) (b : z) : z :=
+  match a with
+  | Zpos x => match b with
+    | Zpos y => Zpos (mul x y)
+    | Zneg y => Zneg (mul x y)
+    end
+  | Zneg x => match b with
+    | Zpos y => Zneg (mul x y)
+    | Zneg y => Zpos (mul x y)
+    end
+  end.
+
+Definition zcompare (a : z) (b : z) : order :=
+  match a with
+  | Zpos x => match b with
+    | Zpos y => compare x y
+    | Zneg y => match andb (is_zero x) (is_zero y) with
+      | true => Eq
+      | false => Gt
+      end
+    end
+  | Zneg x => match b with
+    | Zpos y => match andb (is_zero x) (is_zero y) with
+      | true => Eq
+      | false => Lt
+      end
+    | Zneg y => compare y x
+    end
+  end.
+
+Definition zltb (a : z) (b : z) : bool :=
+  match zcompare a b with
+  | Lt => true
+  | Eq => false
+  | Gt => false
+  end.
+
+Definition zleb (a : z) (b : z) : bool :=
+  match zcompare a b with
+  | Lt => true
+  | Eq => true
+  | Gt => false
+  end.
+
+Definition zmax (a : z) (b : z) : z :=
+  match zleb a b with
+  | true => b
+  | false => a
+  end.
+
+Definition zmin (a : z) (b : z) : z :=
+  match zleb a b with
+  | true => a
+  | false => b
+  end.
+
+Definition zsucc (a : z) : z := zadd a (Zpos (B1 BZ)).
+
+(* the magnitude of a non-negative integer (0 for a negative one) *)
+Definition ztobin (a : z) : bin :=
+  match a with
+  | Zpos x => x
+  | Zneg x => BZ
+  end.
+
+Definition zis_pos (a : z) : bool :=
+  match a with
+  | Zpos x => negb (is_zero x)
+  | Zneg x => false
+  end.
+
+Definition zis_even (a : z) : bool :=
+  match a with
+  | Zpos x => negb (is_odd x)
+  | Zneg x => negb (is_odd x)
+  end.
+
+(* a / 2, for an even a *)
+Definition zhalf (a : z) : z :=
+  match a with
+  | Zpos x => Zpos (half x)
+  | Zneg x => Zneg (half x)
+  end.
+
+(* ---------------------------------------------------------------- proofs *)
+
+Theorem zopp_involutive : forall (a : z), eq z (zopp (zopp a)) a.
+Proof.
+intros a. destruct a. reflexivity. reflexivity.
+Qed.
+
+Theorem zadd_comm : forall (a b : z), eq z (zadd a b) (zadd b a).
+Proof.
+intros a b. destruct a. destruct b.
+ simpl. rewrite add_comm. reflexivity.
+ reflexivity.
+ destruct b.
+ reflexivity.
+ simpl. rewrite add_comm. reflexivity.
+Qed.
+
+Theorem zmul_comm_signs : forall (x y : bin), eq z (zmul (Zneg x) (Zneg y)) (Zpos (mul x y)).
+Proof.
+intros x y. reflexivity.
+Qed.

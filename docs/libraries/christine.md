@@ -58,6 +58,24 @@ significant bit first, with addition, subtraction, multiplication, division, squ
 shifts and comparison, all structurally recursive; proofs that `to_nat` maps the successor to
 Peano's and that addition commutes; and computed theorems on 53-bit numbers.
 
+**Integers and floating point.** `Data.Z`: integers as a sign and a binary magnitude (proved:
+negation is an involution, addition commutes). `Data.Float`: IEEE-754 binary floating point in
+any binary format (`binary32`, `binary64` defined), with the five rounding modes (`RNE`, `RNA`,
+`RTP`, `RTN`, `RTZ`): `fadd`, `fsub`, `fmul`, `fdiv`, `fsqrt`, `ffma`, `flt`, `fle`, `feq`, `fneg`,
+`fabs`, and the interchange format (`of_bits`, `to_bits`). Each operation is defined as the
+standard defines it — the exact result, rounded once — a quotient and a square root carrying a
+sticky bit two bits below the precision, which decides the rounding exactly; results are kept
+canonical, so equal values are equal terms. It is the specification and it computes:
+`tests/test_christine.cpp` checks 2,160 operations against the processor, bit for bit, in binary32
+and binary64 and the four modes the processor has (that comparison caught a fused multiply-add
+that rounded the product first: a tiny product must still decide the last bit). Proved: `fneg` is
+an involution, `|−x| = |x|`, NaN absorbs and is unordered; computed: `0.1 + 0.2 ≠ 0.3`,
+`√2·√2 ≠ 2`, `√4 = 2`, and the fused multiply-add's case, all to nearest.
+
+A module's global names are resolved where it is imported (as in the original): a module using
+`Data.Float` imports `Data.Bin` and `Data.Z` too, and the three avoid the prelude's names
+(`bleb`, not `leb`, which is the prelude's on Peano numbers).
+
 **COtt.** `christine::HeadReduction` (`include/christine/semantics.hpp`) is the head reduction
 as a COtt small-step semantics (δ, ζ, β, μ, ι, ν, κ); `:trace e` in the REPL prints its steps.
 

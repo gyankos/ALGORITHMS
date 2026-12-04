@@ -1,0 +1,570 @@
+(* IEEE-754 binary floating point for Christine: binary32, binary64, or any binary format.
+
+   A float is a signed zero, a signed infinity, NaN, or a finite value (-1)^s * m * 2^e, with m
+   and e binary (Data.Bin, Data.Z).  Every operation is defined as the standard defines it: the
+   exact result (an exact rational: a exact_sum or a product is exact in binary; a quotient and a square
+   root are computed to two bits beyond the precision with a sticky bit, which decides the
+   rounding exactly), rounded once, in one of the five rounding modes.  So the definitions are the
+   specification; they compute (through the kernel's evaluator, and in the services, extracted),
+   and tests/test_christine.cpp checks them against the processor, bit for bit.
+
+   A finite result is kept canonical: its significand has the full precision (normal), or its
+   exponent is the least one (subnormal), so two equal values are the same term.
+
+   Names are prefixed f (fadd, fmul, ...): the names of Data.Bin and Data.Z stay free. *)
+
+Module Data.Float.
+
+Import Coq.
+Import Data.Bin.
+Import Data.Z.
+
+Inductive mode : Set :=
+| RNE : mode
+| RNA : mode
+| RTP : mode
+| RTN : mode
+| RTZ : mode.
+
+(* a binary format: the precision (significand bits, the hidden one included), the width of the
+   exponent field, the bias (the largest exponent) *)
+Inductive format : Set :=
+| Fmt : bin -> bin -> bin -> format.
+
+Inductive float : Set :=
+| FZero : bool -> float
+| FInf : bool -> float
+| FNaN : float
+| FFin : bool -> bin -> z -> float.
+
+(* 24 = 11000b, 8, 127 = 1111111b *)
+Definition binary32 : format := Fmt (B0 (B0 (B0 (B1 (B1 BZ))))) (B0 (B0 (B0 (B1 BZ)))) (B1 (B1 (B1 (B1 (B1 (B1 (B1 BZ))))))).
+
+(* 53 = 110101b, 11 = 1011b, 1023 = 1111111111b *)
+Definition binary64 : format := Fmt (B1 (B0 (B1 (B0 (B1 (B1 BZ)))))) (B1 (B1 (B0 (B1 BZ)))) (B1 (B1 (B1 (B1 (B1 (B1 (B1 (B1 (B1 (B1 BZ)))))))))).
+
+Definition prec (f : format) : bin :=
+  match f with
+  | Fmt p w b => p
+  end.
+
+Definition width (f : format) : bin :=
+  match f with
+  | Fmt p w b => w
+  end.
+
+Definition bias (f : format) : bin :=
+  match f with
+  | Fmt p w b => b
+  end.
+
+(* the exponent of the least subnormal's bit: 2 - bias - p *)
+Definition emin (f : format) : z := zsub (Zpos (B0 (B1 BZ))) (Zpos (add (bias f) (prec f))).
+
+Definition beq (a : bool) (b : bool) : bool :=
+  match a with
+  | true => b
+  | false => negb b
+  end.
+
+(* ---------------------------------------------------------------- rounding *)
+
+(* the largest finite value *)
+Definition fmax (f : format) (s : bool) : float := FFin s (pred (pow2 (prec f))) (zsub (Zpos (bias f)) (Zpos (pred (prec f)))).
+
+Definition overflow (f : format) (m : mode) (s : bool) : float :=
+  match m with
+  | RNE => FInf s
+  | RNA => FInf s
+  | RTZ => fmax f s
+  | RTP => match s with
+    | true => fmax f true
+    | false => FInf false
+    end
+  | RTN => match s with
+    | true => FInf true
+    | false => fmax f false
+    end
+  end.
+
+(* round up the magnitude? the discarded part compared with half an ulp, the last bit kept *)
+Definition round_up (m : mode) (s : bool) (vs_half : order) (exact : bool) (odd : bool) : bool :=
+  match m with
+  | RNE => match vs_half with
+    | Lt => false
+    | Eq => odd
+    | Gt => true
+    end
+  | RNA => match vs_half with
+    | Lt => false
+    | Eq => true
+    | Gt => true
+    end
+  | RTP => andb (negb exact) (negb s)
+  | RTN => andb (negb exact) s
+  | RTZ => false
+  end.
+
+(* a value that needs no more rounding: zero, overflow, or the canonical finite value *)
+Definition finish (f : format) (m : mode) (s : bool) (q : bin) (e : z) : float :=
+  match is_zero q with
+  | true => FZero s
+  | false =>
+    match zltb (Zpos (bias f)) (zsub (zadd e (Zpos (size q))) (Zpos (B1 BZ))) with
+    | true => overflow f m s
+    | false =>
+      FFin s (shiftl q (ztobin (zmin (Zpos (sub (prec f) (size q))) (zsub e (emin f)))))
+             (zsub e (zmin (Zpos (sub (prec f) (size q))) (zsub e (emin f))))
+    end
+  end.
+
+(* after an increment: 2^p is p + 1 bits, halved exactly *)
+Definition renormalise (f : format) (m : mode) (s : bool) (q : bin) (e : z) : float :=
+  match bltb (prec f) (size q) with
+  | true => finish f m s (half q) (zsucc e)
+  | false => finish f m s q e
+  end.
+
+(* (-1)^s mant 2^e, d > 0 bits dropped *)
+Definition round_shift (f : format) (m : mode) (s : bool) (mant : bin) (e : z) (d : bin) : float :=
+  renormalise f m s
+    (match round_up m s (compare (sub mant (shiftl (shiftr mant d) d)) (shiftl (B1 BZ) (pred d)))
+                       (is_zero (sub mant (shiftl (shiftr mant d) d))) (is_odd (shiftr mant d)) with
+     | true => succ (shiftr mant d)
+     | false => shiftr mant d
+     end)
+    (zadd e (Zpos d)).
+
+(* the float nearest (in the mode) to the exact (-1)^s mant 2^e *)
+Definition round (f : format) (m : mode) (s : bool) (mant : bin) (e : z) : float :=
+  match zis_pos (zmax (zsub (Zpos (size mant)) (Zpos (prec f))) (zsub (emin f) e)) with
+  | true => round_shift f m s mant e (ztobin (zmax (zsub (Zpos (size mant)) (Zpos (prec f))) (zsub (emin f) e)))
+  | false => finish f m s mant e
+  end.
+
+(* ---------------------------------------------------------------- sign *)
+
+Definition fneg (x : float) : float :=
+  match x with
+  | FZero s => FZero (negb s)
+  | FInf s => FInf (negb s)
+  | FNaN => FNaN
+  | FFin s m e => FFin (negb s) m e
+  end.
+
+Definition fabs (x : float) : float :=
+  match x with
+  | FZero s => FZero false
+  | FInf s => FInf false
+  | FNaN => FNaN
+  | FFin s m e => FFin false m e
+  end.
+
+(* ---------------------------------------------------------------- addition *)
+
+(* the sign of an exact zero exact_sum of two non-zero values: -0 when rounding down, +0 otherwise *)
+Definition zero_sum (m : mode) : bool :=
+  match m with
+  | RTN => true
+  | RNE => false
+  | RNA => false
+  | RTP => false
+  | RTZ => false
+  end.
+
+(* the exact exact_sum of (-1)^a mx 2^ex and (-1)^b my 2^ey, rounded *)
+Definition exact_sum (f : format) (m : mode) (a : bool) (mx : bin) (ex : z) (b : bool) (my : bin) (ey : z) : float :=
+  match beq a b with
+  | true => round f m a (add (shiftl mx (ztobin (zsub ex (zmin ex ey)))) (shiftl my (ztobin (zsub ey (zmin ex ey))))) (zmin ex ey)
+  | false =>
+    match compare (shiftl mx (ztobin (zsub ex (zmin ex ey)))) (shiftl my (ztobin (zsub ey (zmin ex ey)))) with
+    | Eq => FZero (zero_sum m)
+    | Gt => round f m a (sub (shiftl mx (ztobin (zsub ex (zmin ex ey)))) (shiftl my (ztobin (zsub ey (zmin ex ey))))) (zmin ex ey)
+    | Lt => round f m b (sub (shiftl my (ztobin (zsub ey (zmin ex ey)))) (shiftl mx (ztobin (zsub ex (zmin ex ey))))) (zmin ex ey)
+    end
+  end.
+
+Definition fadd (f : format) (m : mode) (x : float) (y : float) : float :=
+  match x with
+  | FNaN => FNaN
+  | FInf a => match y with
+    | FNaN => FNaN
+    | FInf b => match beq a b with
+      | true => FInf a
+      | false => FNaN
+      end
+    | FZero b => FInf a
+    | FFin b my ey => FInf a
+    end
+  | FZero a => match y with
+    | FNaN => FNaN
+    | FInf b => FInf b
+    | FZero b => match beq a b with
+      | true => FZero a
+      | false => FZero (zero_sum m)
+      end
+    | FFin b my ey => y
+    end
+  | FFin a mx ex => match y with
+    | FNaN => FNaN
+    | FInf b => FInf b
+    | FZero b => x
+    | FFin b my ey => exact_sum f m a mx ex b my ey
+    end
+  end.
+
+Definition fsub (f : format) (m : mode) (x : float) (y : float) : float := fadd f m x (fneg y).
+
+(* ---------------------------------------------------------------- multiplication, division *)
+
+Definition xorb (a : bool) (b : bool) : bool := negb (beq a b).
+
+Definition fmul (f : format) (m : mode) (x : float) (y : float) : float :=
+  match x with
+  | FNaN => FNaN
+  | FInf a => match y with
+    | FNaN => FNaN
+    | FInf b => FInf (xorb a b)
+    | FZero b => FNaN
+    | FFin b my ey => FInf (xorb a b)
+    end
+  | FZero a => match y with
+    | FNaN => FNaN
+    | FInf b => FNaN
+    | FZero b => FZero (xorb a b)
+    | FFin b my ey => FZero (xorb a b)
+    end
+  | FFin a mx ex => match y with
+    | FNaN => FNaN
+    | FInf b => FInf (xorb a b)
+    | FZero b => FZero (xorb a b)
+    | FFin b my ey => round f m (xorb a b) (mul mx my) (zadd ex ey)
+    end
+  end.
+
+(* q with a sticky bit below it: 2q, or 2q + 1 when the remainder is not zero *)
+Definition sticky (q : bin) (r : bin) : bin :=
+  match is_zero r with
+  | true => B0 q
+  | false => B1 q
+  end.
+
+(* mx 2^ex / my 2^ey: the quotient of mx 2^k by my has at least p + 2 bits *)
+Definition quotient (f : format) (m : mode) (s : bool) (mx : bin) (ex : z) (my : bin) (ey : z) : float :=
+  round f m s
+    (sticky (div (shiftl mx (add (prec f) (add (B1 (B1 BZ)) (size my)))) my)
+            (modulo (shiftl mx (add (prec f) (add (B1 (B1 BZ)) (size my)))) my))
+    (zsub (zsub (zsub ex ey) (Zpos (add (prec f) (add (B1 (B1 BZ)) (size my))))) (Zpos (B1 BZ))).
+
+Definition fdiv (f : format) (m : mode) (x : float) (y : float) : float :=
+  match x with
+  | FNaN => FNaN
+  | FInf a => match y with
+    | FNaN => FNaN
+    | FInf b => FNaN
+    | FZero b => FInf (xorb a b)
+    | FFin b my ey => FInf (xorb a b)
+    end
+  | FZero a => match y with
+    | FNaN => FNaN
+    | FInf b => FZero (xorb a b)
+    | FZero b => FNaN
+    | FFin b my ey => FZero (xorb a b)
+    end
+  | FFin a mx ex => match y with
+    | FNaN => FNaN
+    | FInf b => FZero (xorb a b)
+    | FZero b => FInf (xorb a b)
+    | FFin b my ey => quotient f m (xorb a b) mx ex my ey
+    end
+  end.
+
+(* ---------------------------------------------------------------- square root *)
+
+(* the shift: 2p + 6 bits, plus one when the exponent would be odd *)
+Definition root_shift (f : format) (e : z) : bin :=
+  match zis_even (zsub e (Zpos (B0 (add (prec f) (B1 (B1 BZ)))))) with
+  | true => B0 (add (prec f) (B1 (B1 BZ)))
+  | false => B1 (add (prec f) (B1 (B1 BZ)))
+  end.
+
+Definition root (f : format) (m : mode) (mx : bin) (ex : z) : float :=
+  round f m false
+    (sticky (first (sqrtrem (shiftl mx (root_shift f ex)))) (second (sqrtrem (shiftl mx (root_shift f ex)))))
+    (zsub (zhalf (zsub ex (Zpos (root_shift f ex)))) (Zpos (B1 BZ))).
+
+Definition fsqrt (f : format) (m : mode) (x : float) : float :=
+  match x with
+  | FNaN => FNaN
+  | FInf s => match s with
+    | true => FNaN
+    | false => FInf false
+    end
+  | FZero s => FZero s
+  | FFin s mx ex => match s with
+    | true => FNaN
+    | false => root f m mx ex
+    end
+  end.
+
+(* ---------------------------------------------------------------- fused multiply-add *)
+
+(* a b + c when a b is not finite (NaN, infinite, or an exact zero): fmul gives it exactly *)
+Definition fma_special (f : format) (m : mode) (a : float) (b : float) (c : float) : float :=
+  match fmul f m a b with
+  | FNaN => FNaN
+  | FInf s => match c with
+    | FNaN => FNaN
+    | FInf t => match beq s t with
+      | true => FInf s
+      | false => FNaN
+      end
+    | FZero t => FInf s
+    | FFin t mc ec => FInf s
+    end
+  | FZero s => fadd f m (FZero s) c
+  | FFin s mp ep => FNaN
+  end.
+
+(* (-1)^s mp 2^ep + c, the product exact (not rounded: a tiny product still decides the last bit) *)
+Definition fma_finite (f : format) (m : mode) (s : bool) (mp : bin) (ep : z) (c : float) : float :=
+  match c with
+  | FNaN => FNaN
+  | FInf t => FInf t
+  | FZero t => round f m s mp ep
+  | FFin t mc ec => exact_sum f m s mp ep t mc ec
+  end.
+
+(* a b + c, rounded once *)
+Definition ffma (f : format) (m : mode) (a : float) (b : float) (c : float) : float :=
+  match a with
+  | FFin sa ma ea => match b with
+    | FFin sb mb eb => fma_finite f m (xorb sa sb) (mul ma mb) (zadd ea eb) c
+    | FZero sb => fma_special f m a b c
+    | FInf sb => fma_special f m a b c
+    | FNaN => FNaN
+    end
+  | FZero sa => fma_special f m a b c
+  | FInf sa => fma_special f m a b c
+  | FNaN => FNaN
+  end.
+
+(* ---------------------------------------------------------------- comparison *)
+
+(* the order of two magnitudes m1 2^e1, m2 2^e2 *)
+Definition magnitude (m1 : bin) (e1 : z) (m2 : bin) (e2 : z) : order :=
+  compare (shiftl m1 (ztobin (zsub e1 (zmin e1 e2)))) (shiftl m2 (ztobin (zsub e2 (zmin e1 e2)))).
+
+Definition flip (o : order) : order :=
+  match o with
+  | Lt => Gt
+  | Eq => Eq
+  | Gt => Lt
+  end.
+
+(* the order of two numbers (NaN excepted): a sign, and a magnitude: zero, finite, infinite *)
+Inductive key : Set :=
+| KZero : key
+| KFin : bin -> z -> key
+| KInf : key.
+
+Definition key_order (a : key) (b : key) : order :=
+  match a with
+  | KZero => match b with
+    | KZero => Eq
+    | KFin m e => Lt
+    | KInf => Lt
+    end
+  | KFin m1 e1 => match b with
+    | KZero => Gt
+    | KFin m2 e2 => magnitude m1 e1 m2 e2
+    | KInf => Lt
+    end
+  | KInf => match b with
+    | KZero => Gt
+    | KFin m e => Gt
+    | KInf => Eq
+    end
+  end.
+
+Definition signed_order (sa : bool) (ka : key) (sb : bool) (kb : key) : order :=
+  match ka with
+  | KZero => match kb with
+    | KZero => Eq
+    | KFin m e => match sb with | true => Gt | false => Lt end
+    | KInf => match sb with | true => Gt | false => Lt end
+    end
+  | KFin m1 e1 => match beq sa sb with
+    | true => match sa with | true => flip (key_order ka kb) | false => key_order ka kb end
+    | false => match sa with | true => Lt | false => Gt end
+    end
+  | KInf => match beq sa sb with
+    | true => match sa with | true => flip (key_order ka kb) | false => key_order ka kb end
+    | false => match kb with
+      | KZero => match sa with | true => Lt | false => Gt end
+      | KFin m e => match sa with | true => Lt | false => Gt end
+      | KInf => match sa with | true => Lt | false => Gt end
+      end
+    end
+  end.
+
+Definition sign_of (x : float) : bool :=
+  match x with
+  | FZero s => s
+  | FInf s => s
+  | FNaN => false
+  | FFin s m e => s
+  end.
+
+Definition key_of (x : float) : key :=
+  match x with
+  | FZero s => KZero
+  | FInf s => KInf
+  | FNaN => KZero
+  | FFin s m e => KFin m e
+  end.
+
+Definition is_nan (x : float) : bool :=
+  match x with
+  | FNaN => true
+  | FZero s => false
+  | FInf s => false
+  | FFin s m e => false
+  end.
+
+(* x < y, x <= y, x == y as IEEE-754 says: false when either is NaN; -0 == +0 *)
+Definition flt (x : float) (y : float) : bool :=
+  match orb (is_nan x) (is_nan y) with
+  | true => false
+  | false => match signed_order (sign_of x) (key_of x) (sign_of y) (key_of y) with
+    | Lt => true
+    | Eq => false
+    | Gt => false
+    end
+  end.
+
+Definition fle (x : float) (y : float) : bool :=
+  match orb (is_nan x) (is_nan y) with
+  | true => false
+  | false => match signed_order (sign_of x) (key_of x) (sign_of y) (key_of y) with
+    | Lt => true
+    | Eq => true
+    | Gt => false
+    end
+  end.
+
+Definition feq (x : float) (y : float) : bool :=
+  match orb (is_nan x) (is_nan y) with
+  | true => false
+  | false => match signed_order (sign_of x) (key_of x) (sign_of y) (key_of y) with
+    | Lt => false
+    | Eq => true
+    | Gt => false
+    end
+  end.
+
+(* ---------------------------------------------------------------- the interchange format: bits *)
+
+Definition frac_bits (f : format) : bin := pred (prec f).
+
+Definition of_bits (f : format) (bits : bin) : float :=
+  match eqb (modulo (shiftr bits (frac_bits f)) (pow2 (width f))) (pred (pow2 (width f))) with
+  | true => match is_zero (modulo bits (pow2 (frac_bits f))) with
+    | true => FInf (negb (is_zero (shiftr bits (add (frac_bits f) (width f)))))
+    | false => FNaN
+    end
+  | false => match is_zero (modulo (shiftr bits (frac_bits f)) (pow2 (width f))) with
+    | true => match is_zero (modulo bits (pow2 (frac_bits f))) with
+      | true => FZero (negb (is_zero (shiftr bits (add (frac_bits f) (width f)))))
+      | false => FFin (negb (is_zero (shiftr bits (add (frac_bits f) (width f))))) (norm (modulo bits (pow2 (frac_bits f)))) (emin f)
+      end
+    | false => FFin (negb (is_zero (shiftr bits (add (frac_bits f) (width f)))))
+                    (norm (add (modulo bits (pow2 (frac_bits f))) (pow2 (frac_bits f))))
+                    (zsub (Zpos (modulo (shiftr bits (frac_bits f)) (pow2 (width f)))) (Zpos (add (bias f) (frac_bits f))))
+    end
+  end.
+
+Definition sign_bit (f : format) (s : bool) : bin :=
+  match s with
+  | true => pow2 (add (frac_bits f) (width f))
+  | false => BZ
+  end.
+
+(* NaN: the quiet NaN of the processors, sign 0 *)
+Definition to_bits (f : format) (x : float) : bin :=
+  match x with
+  | FNaN => add (shiftl (pred (pow2 (width f))) (frac_bits f)) (pow2 (pred (frac_bits f)))
+  | FInf s => add (sign_bit f s) (shiftl (pred (pow2 (width f))) (frac_bits f))
+  | FZero s => sign_bit f s
+  | FFin s m e => match eqb (size m) (prec f) with
+    | true => add (sign_bit f s) (add (shiftl (ztobin (zadd e (Zpos (add (bias f) (frac_bits f))))) (frac_bits f)) (sub m (pow2 (frac_bits f))))
+    | false => add (sign_bit f s) m
+    end
+  end.
+
+(* ---------------------------------------------------------------- proofs *)
+
+Theorem negb_involutive : forall (b : bool), eq bool (negb (negb b)) b.
+Proof.
+intros b. destruct b. reflexivity. reflexivity.
+Qed.
+
+Theorem fneg_involutive : forall (x : float), eq float (fneg (fneg x)) x.
+Proof.
+intros x. destruct x.
+ simpl. rewrite negb_involutive. reflexivity.
+ simpl. rewrite negb_involutive. reflexivity.
+ reflexivity.
+ simpl. rewrite negb_involutive. reflexivity.
+Qed.
+
+Theorem fabs_fneg : forall (x : float), eq float (fabs (fneg x)) (fabs x).
+Proof.
+intros x. destruct x. reflexivity. reflexivity. reflexivity. reflexivity.
+Qed.
+
+Theorem nan_absorbs_add : forall (f : format) (m : mode) (x : float), eq float (fadd f m FNaN x) FNaN.
+Proof.
+intros f m x. reflexivity.
+Qed.
+
+Theorem nan_is_unordered : forall (x : float), eq bool (fle FNaN x) false.
+Proof.
+intros x. reflexivity.
+Qed.
+
+(* the product is not rounded first: 1/3 times the least subnormal, minus 1, toward zero, is the
+   float just above -1 (rounding the product first would give 0, and then -1) *)
+Theorem fma_tiny_product : eq bool
+  (feq (ffma binary64 RTZ (fdiv binary64 RNE (FFin false (B1 BZ) (Zpos BZ)) (FFin false (B1 (B1 BZ)) (Zpos BZ)))
+                          (FFin false (B1 BZ) (emin binary64)) (FFin true (B1 BZ) (Zpos BZ)))
+       (fneg (fsub binary64 RNE (FFin false (B1 BZ) (Zpos BZ)) (FFin false (B1 BZ) (Zneg (B1 (B0 (B1 (B0 (B1 (B1 BZ)))))))))))
+  true.
+Proof.
+reflexivity.
+Qed.
+
+(* 0.1 + 0.2 is not 0.3 in binary64 (to nearest): it is the float after 0.3 *)
+Theorem tenth_plus_fifth : eq bool
+  (feq (fadd binary64 RNE (fdiv binary64 RNE (FFin false (B1 BZ) (Zpos BZ)) (FFin false (B0 (B1 (B0 (B1 BZ)))) (Zpos BZ)))
+                          (fdiv binary64 RNE (FFin false (B0 (B1 BZ)) (Zpos BZ)) (FFin false (B0 (B1 (B0 (B1 BZ)))) (Zpos BZ))))
+       (fdiv binary64 RNE (FFin false (B1 (B1 BZ)) (Zpos BZ)) (FFin false (B0 (B1 (B0 (B1 BZ)))) (Zpos BZ))))
+  false.
+Proof.
+reflexivity.
+Qed.
+
+(* the square root of 2, squared, is not 2 (to nearest); the square root of 4 is 2 exactly *)
+Theorem sqrt_two_squared : eq bool
+  (feq (fmul binary64 RNE (fsqrt binary64 RNE (FFin false (B0 (B1 BZ)) (Zpos BZ))) (fsqrt binary64 RNE (FFin false (B0 (B1 BZ)) (Zpos BZ))))
+       (FFin false (B0 (B1 BZ)) (Zpos BZ)))
+  false.
+Proof.
+reflexivity.
+Qed.
+
+Theorem sqrt_four : eq bool (feq (fsqrt binary64 RNE (FFin false (B1 BZ) (Zpos (B0 (B1 BZ))))) (FFin false (B1 BZ) (Zpos (B1 BZ)))) true.
+Proof.
+reflexivity.
+Qed.
+
