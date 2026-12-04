@@ -24,6 +24,7 @@ add_library(matita_dataflow
   src/mdf/fixed.cpp
   src/mdf/numeric.cpp
   src/mdf/safe_math.cpp
+  src/mdf/data.cpp
   src/mdf/eval.cpp
   src/mdf/interval.cpp
   src/mdf/contract.cpp)

@@ -349,7 +349,9 @@ Value blocks(const Specification& s, const Source& src, const Report& rep, std::
         if (d.polyadic) h << "concurrency polyadic;\n";
         block("architecture", d.name, h.str(), false, Value::array());
     }
-    for (const auto& o : d.ontologies) block("ontology", o.name, "ontology " + o.text, false, own("ontology", o.name));
+    for (const auto& t : d.types)
+        if (t.christine.empty()) block("type", t.name, t.to_string(), false, own("type", t.name));
+    for (const auto& o : d.ontologies) block("ontology", o.name, "ontology " + (o.written.empty() ? o.text : o.written), false, own("ontology", o.name));
     for (const auto& x : s.declarations)
         if (x.kind == "tbox") block("tbox", "tbox", src.text.substr(x.begin, x.end - x.begin), false, Value::array().push(origin(x)));
     // the locations: declared, or derived from the rules (their variables, initial values, invariants)
@@ -678,6 +680,7 @@ Value report(const Report& r) {
                            .set("type", f.type)
                            .set("ir", f.ir)
                            .set("code", f.code)
+                           .set("structured", f.structured)
                            .set("cost", f.cost)
                            .set("big_o", f.big_o)
                            .set("theorem", f.theorem)

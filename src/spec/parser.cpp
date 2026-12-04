@@ -7,8 +7,11 @@
 #include <sstream>
 
 #include <filesystem>
+#include <functional>
+#include <map>
 #include <algorithm>
 #include "spec/spec.hpp"
+#include "mdf/data.hpp"
 
 namespace spec {
 
@@ -46,7 +49,7 @@ const std::set<std::string> keywords = {
     "or", "and", "event", "action", "link", "equations", "mu", "nu", "generate", "traces", "length", "where",
     "tbox", "bound", "sub", "equiv", "disjoint", "functional", "irreflexive", "disjointroles", "subrole", "then", "key",
     "entails", "witness", "top", "bottom", "not", "some", "only", "atleast", "atmost", "exactly", "inverse",
-    "concurrency", "polyadic", "interleaving", "together", "christine"};
+    "concurrency", "polyadic", "interleaving", "together", "christine", "type", "match", "is", "unreachable"};
 
 /// The Declare templates (Bergami, GRADES-NDA 2023, Table 1; Poly-DECLARE, ComSIS, Fig. 1b).
 const std::set<std::string> templates = {
@@ -69,7 +72,7 @@ std::vector<Token> lex(const std::string& src) {
             }
         }
     };
-    static const char* multi[] = {"<->", ":=", "->", "<=", ">=", "==", "!=", "&&", "||"};
+    static const char* multi[] = {"<->", ":=", "->", "<=", ">=", "==", "=>", "!=", "&&", "||"};
     while (i < src.size()) {
         const char c = src[i];
         if (std::isspace(static_cast<unsigned char>(c))) {
@@ -166,7 +169,7 @@ std::vector<Token> lex(const std::string& src) {
                     break;
                 }
             if (!found) {
-                if (std::string("{}()[];:,.=<>+-*/!").find(c) == std::string::npos)
+                if (std::string("{}()[];:,.=<>+-*/!|_").find(c) == std::string::npos)
                     throw ParseError(line, col, std::string("unexpected character '") + c + "'", i);
                 t.text = std::string(1, c);
                 advance(1);
@@ -181,6 +184,10 @@ std::vector<Token> lex(const std::string& src) {
 
 // ---------------------------------------------------------------- the parser
 
+}  // namespace
+void resolve_data(Specification& s);
+namespace {
+
 class Parser {
 public:
     Parser(const std::string& src) : src_(src), toks_(lex(src)) {}
@@ -193,6 +200,8 @@ public:
         s.name = id();
         expect(";");
         while (!at_end()) declaration(s);
+        for (auto& [k, v] : field_types_) s.field_datatypes[k] = v;
+        spec::resolve_data(s);
         return s;
     }
 
@@ -203,6 +212,10 @@ private:
     std::vector<Declaration>* decls_ = nullptr;
     std::string ontology_;  ///< the ontology being parsed
     std::string concept_name_;
+    Service* service_ = nullptr;  ///< the service being parsed (a match's variables are its locals)
+    std::vector<std::pair<std::size_t, std::size_t>> data_fields_;  ///< in the ontology being parsed: data types, as STRING
+    std::map<std::string, std::string> field_types_;
+    int matches_ = 0;
 
     /// Record a declaration from `begin` (an offset) to the last token read.
     void note(const std::string& kind, const std::string& name, std::size_t begin) {
@@ -305,6 +318,11 @@ private:
             s.christine.push_back(m);
             note("christine", m.file.empty() ? "christine" : m.file, b);
         }
+        else if (is("type")) {
+            const std::size_t b = peek().begin;
+            s.types.push_back(type_decl());
+            note("type", s.types.back().name, b);
+        }
         else if (accept("concurrency")) {
             // concurrency : 'concurrency' ('polyadic' | 'interleaving') ';' ;
             if (accept("polyadic")) s.polyadic = true;
@@ -337,10 +355,19 @@ private:
         OntologyDecl o;
         o.name = string();
         ontology_ = o.name;
+        data_fields_.clear();
         expect("{");
         while (is("concept")) concept_();
         const Token& close = expect("}");
-        o.text = src_.substr(begin, close.end - begin);
+        // (its fields of a data type: STRING to the ontology's parser)
+        o.text.clear();
+        std::size_t at = begin;
+        for (const auto& [b, e] : data_fields_) {
+            o.text += src_.substr(at, b - at) + "STRING";
+            at = e;
+        }
+        o.text += src_.substr(at, close.end - at);
+        o.written = src_.substr(begin, close.end - begin);
         note("ontology", o.name, whole);
         return o;
     }
@@ -361,7 +388,12 @@ private:
         expect(":");
         accept("LIST");
         if (accept("CONCEPT")) string();
-        else native_type();
+        else if (is_id() && !onto::native_type(peek().text)) {
+            // a data type: to the ontology an opaque STRING (its alignment), to the records its values
+            const Token& t = toks_[p_++];
+            data_fields_.emplace_back(t.begin, t.end);
+            field_types_[ontology_ + "/" + concept_name_ + "." + n] = t.text;
+        } else native_type();
         note("field", ontology_ + "/" + concept_name_ + "." + n, b);
     }
     // nativeType : 'STRING' | 'DOUBLE' | 'INTEGER' | 'BOOLEAN' | 'DATE' | 'YEAR' | 'MONTH' | 'DAY' | 'WEEK' ;
@@ -369,6 +401,64 @@ private:
         static const std::set<std::string> names = {"STRING", "DOUBLE", "INTEGER", "BOOLEAN", "DATE", "YEAR", "MONTH", "DAY", "WEEK"};
         if (peek().kind != Token::Kind::id || !names.contains(peek().text)) fail("expected a native type");
         return *onto::native_type(toks_[p_++].text);
+    }
+
+    // typeRef : nativeType | ID | '(' typeRef ('*' typeRef)+ ')' ;   (a data type: a structured value)
+    std::pair<onto::NativeType, std::string> type_ref() {
+        if (peek().kind == Token::Kind::id && onto::native_type(peek().text) && !is("(")) {
+            static const std::set<std::string> names = {"STRING", "DOUBLE", "INTEGER", "BOOLEAN", "DATE", "YEAR", "MONTH", "DAY", "WEEK"};
+            if (names.contains(peek().text)) return {native_type(), ""};
+        }
+        if (accept("(")) {
+            std::string t = "(";
+            do {
+                const auto [n, d] = type_ref();
+                t += (t.size() > 1 ? " * " : "") + (d.empty() ? std::string(onto::to_string(n)) : d);
+            } while (accept("*"));
+            expect(")");
+            return {onto::NativeType::STRING, t + ")"};
+        }
+        if (is_id()) return {onto::NativeType::STRING, id()};
+        fail("expected a type (a native type, a data type, or a tuple type)");
+    }
+    // typeDecl : 'type' ID '=' ( ctor ('|' ctor)* | typeRef ) ';' ;   ctor : ID ('(' typeRef (',' typeRef)* ')')? ;
+    TypeDecl type_decl() {
+        TypeDecl t;
+        t.line = expect("type").line;
+        t.name = id();
+        expect("=");
+        if (is("(")) {
+            const auto [n, d] = type_ref();
+            // a tuple type: its components
+            std::string inner = d.substr(1, d.size() - 2);
+            std::size_t from = 0;
+            int depth = 0;
+            for (std::size_t i = 0; i <= inner.size(); ++i) {
+                if (i < inner.size() && inner[i] == '(') ++depth;
+                if (i < inner.size() && inner[i] == ')') --depth;
+                if (i == inner.size() || (depth == 0 && inner.compare(i, 3, " * ") == 0)) {
+                    t.tuple.push_back(inner.substr(from, i - from));
+                    from = i + 3;
+                }
+            }
+            (void)n;
+        } else {
+            accept("|");
+            do {
+                TypeDecl::Ctor c;
+                c.name = id();
+                if (accept("(")) {
+                    do {
+                        const auto [n, d] = type_ref();
+                        c.payload.push_back(d.empty() ? std::string(onto::to_string(n)) : d);
+                    } while (accept(","));
+                    expect(")");
+                }
+                t.ctors.push_back(c);
+            } while (accept("|"));
+        }
+        expect(";");
+        return t;
     }
 
     // location : 'location' ID ('{' variable* '}' | ';') ;
@@ -397,8 +487,26 @@ private:
         Variable v;
         v.name = id();
         expect(":");
-        v.type = native_type();
-        if (accept("=")) v.init = number();
+        std::tie(v.type, v.datatype) = type_ref();
+        if (accept("=")) {
+            if (v.datatype.empty() || peek().kind == Token::Kind::number || is("-")) v.init = number();
+            else {
+                // a structured value: its text up to 'in', 'exact' or ';'
+                const std::size_t b = peek().begin;
+                int depth = 0;
+                while (!at_end() && !(depth == 0 && (is(";") || is("in") || is("exact")))) {
+                    if (is("(")) ++depth;
+                    if (is(")")) --depth;
+                    ++p_;
+                }
+                v.init_data = src_.substr(b, toks_[p_ - 1].end - b);
+                try {
+                    (void)mdf::parse_value(v.init_data);
+                } catch (const std::exception&) {
+                    fail("expected a value of " + v.datatype);
+                }
+            }
+        }
         if (accept("in")) v.range = interval();
         v.exact = accept("exact");
         expect(";");
@@ -445,6 +553,7 @@ private:
         const std::size_t sb = peek().begin;
         expect("service");
         Service s;
+        service_ = &s;
         s.name = id();
         expect("at");
         s.location = id();
@@ -456,7 +565,9 @@ private:
                 // local : 'local' ID ':' nativeType ';' ;
                 std::string n = id();
                 expect(":");
-                s.locals.emplace_back(n, native_type());
+                const auto [t, d] = type_ref();
+                s.locals.emplace_back(n, t);
+                if (!d.empty()) s.local_datatypes[n] = d;
                 expect(";");
                 note("local", s.name + "." + n, mb);
             } else if (accept("record")) {
@@ -476,6 +587,7 @@ private:
         s.close = peek().begin;
         expect("}");
         note("service", s.name, sb);
+        service_ = nullptr;
         return s;
     }
 
@@ -494,12 +606,16 @@ private:
                 p.name = id();
                 expect(":");
                 if (accept("concept")) p.concept_name = string();
-                else p.type = native_type();
+                else std::tie(p.type, p.datatype) = type_ref();
                 f.params.push_back(p);
             } while (accept(","));
         }
         expect(")");
-        if (accept("->")) f.result_type = native_type();
+        if (accept("->")) {
+            const auto [t, d] = type_ref();
+            f.result_type = t;
+            f.result_datatype = d;
+        }
         while (is("requires") || is("ensures") || is("bounds")) f.contract.push_back(contract_item());
         if (is(";")) {  // no body: to be generated
             f.has_body = false;
@@ -571,6 +687,15 @@ private:
         } else if (accept("atomic")) {
             s.kind = Statement::Kind::atomic;
             s.body = block();
+        } else if (is("match")) {
+            return match_statement();
+        } else if (accept("unreachable")) {
+            // a trap: an inadmissible step (an impossible case)
+            expect(";");
+            s.kind = Statement::Kind::assign;
+            s.target = Target{"_unreachable", std::nullopt, {"_unreachable"}};
+            declare_local("_unreachable", "");
+            s.value = builtin(mdf::data::trap(), {}, s.line);
         } else if (accept("return")) {
             s.kind = Statement::Kind::ret;
             s.value = expression();
@@ -591,12 +716,107 @@ private:
         }
         return s;
     }
-    // target : ID ('.' (ID | STRING | 'result'))* ;
+    // match : 'match' expression '{' arm+ '}' ;   arm : ( ID '.' ID ('(' pattern (',' pattern)* ')')? | '_' ) '=>' block ;
+    // pattern : ID | '_' -- desugared: if (e is T.C) { x := e.0; y := e.1; … } else if … else { _'s block }
+    Statement match_statement() {
+        const int line = expect("match").line;
+        const Expr scrutinee = expression();
+        expect("{");
+        struct Arm {
+            std::string tag;  // "" the wildcard
+            std::vector<std::string> vars;
+            std::vector<Statement> body;
+            int line;
+        };
+        std::vector<Arm> arms;
+        while (!is("}")) {
+            Arm a;
+            a.line = peek().line;
+            if (is("_") || (is_id() && peek().text == "_")) {
+                ++p_;
+            } else {
+                a.tag = id();
+                expect(".");
+                a.tag += "." + id();
+                if (accept("(")) {
+                    do a.vars.push_back(id());
+                    while (accept(","));
+                    expect(")");
+                }
+            }
+            expect("=>");
+            a.body = block();
+            arms.push_back(std::move(a));
+        }
+        expect("}");
+        ++matches_;
+        // the arms, from the last: each an if, the next one its else
+        std::vector<Statement> rest;
+        for (auto it = arms.rbegin(); it != arms.rend(); ++it) {
+            if (it->tag.empty()) {
+                rest = it->body;
+                continue;
+            }
+            Statement s;
+            s.kind = Statement::Kind::ite;
+            s.line = it->line;
+            Cond c{Cond::Kind::compare, "==", {builtin(mdf::data::test(it->tag), {scrutinee}, it->line), number_expr(1)}, {}, {}};
+            s.cond = c;
+            for (std::size_t i = 0; i < it->vars.size(); ++i) {
+                if (it->vars[i] == "_") continue;
+                declare_local(it->vars[i], "");
+                Statement b;
+                b.kind = Statement::Kind::assign;
+                b.line = it->line;
+                b.target = Target{it->vars[i], std::nullopt, {it->vars[i]}};
+                b.value = builtin(mdf::data::project(i), {scrutinee}, it->line);
+                s.body.push_back(b);
+            }
+            for (auto& b : it->body) s.body.push_back(b);
+            s.otherwise = rest;
+            rest = {s};
+        }
+        if (rest.size() == 1) return rest[0];
+        Statement s;  // (only a wildcard)
+        s.kind = Statement::Kind::ite;
+        s.line = line;
+        s.cond = Cond{Cond::Kind::tt, "", {}, {}, {}};
+        s.body = rest;
+        return s;
+    }
+    /// a builtin of the structured values applied to its arguments
+    static Expr builtin(std::shared_ptr<const mdf::Extern> x, std::vector<Expr> args, int line) {
+        Expr e;
+        e.kind = Expr::Kind::apply;
+        e.target.name = x->name;
+        e.target.path = {x->name};
+        e.kids = std::move(args);
+        e.ext = std::move(x);
+        e.line = line;
+        return e;
+    }
+    static Expr number_expr(long v) {
+        Expr e;
+        e.kind = Expr::Kind::number;
+        e.value = Rational(mdf::BigInt(static_cast<long long>(v)));
+        return e;
+    }
+    /// a variable a match binds: a local of the service (declared if it is not)
+    void declare_local(const std::string& n, const std::string& datatype) {
+        if (!service_) return;
+        for (const auto& [m, t] : service_->locals)
+            if (m == n) return;
+        service_->locals.emplace_back(n, onto::NativeType::STRING);
+        service_->local_datatypes[n] = datatype.empty() ? "any" : datatype;
+    }
+
+    // target : ID ('.' (ID | STRING | 'result'))* ;   (a '.' followed by a number: a projection, not a field)
     Target target() {
         Target t;
         t.name = id();
         t.path.push_back(t.name);
-        while (accept(".")) t.path.push_back(peek().kind == Token::Kind::string ? string() : accept("result") ? std::string("result") : id());
+        while (is(".") && peek(1).kind != Token::Kind::number && accept("."))
+            t.path.push_back(peek().kind == Token::Kind::string ? string() : accept("result") ? std::string("result") : id());
         if (t.path.size() > 1) t.field = t.path[1];
         return t;
     }
@@ -674,6 +894,14 @@ private:
             p_ = save;
         }
         Cond c{Cond::Kind::compare, "", {expression()}, {}, {}};
+        if (accept("is")) {
+            // e is Type.Ctor: the tag of a structured value
+            std::string tag = id();
+            expect(".");
+            tag += "." + id();
+            const int line = c.sides[0].line;
+            return Cond{Cond::Kind::compare, "==", {builtin(mdf::data::test(tag), {c.sides[0]}, line), number_expr(1)}, {}, {}};
+        }
         if (accept("in")) {
             c.kind = Cond::Kind::member;
             c.range = interval();
@@ -729,10 +957,37 @@ private:
             e.kind = Expr::Kind::target;
             e.target = target();
         } else if (accept("(")) {
+            // (e), a tuple (e1, …, en), the unit ()
+            if (accept(")")) return projections(builtin(mdf::data::construct("", 0), {}, e.line));
             e = expression();
+            if (is(",")) {
+                std::vector<Expr> xs{e};
+                while (accept(",")) xs.push_back(expression());
+                expect(")");
+                const std::size_t n = xs.size();
+                auto x = mdf::data::construct("", n);
+                return projections(builtin(x, std::move(xs), e.line));
+            }
             expect(")");
         } else {
             fail("expected an expression");
+        }
+        return projections(e);
+    }
+    /// e.i …: projections (from 0) of a tuple or of a tagged value's payload ("e.0.1" lexes 0.1)
+    Expr projections(Expr e) {
+        while (is(".") && peek(1).kind == Token::Kind::number) {
+            ++p_;
+            const std::string n = toks_[p_++].text;
+            std::size_t from = 0;
+            while (from <= n.size()) {
+                const auto dot = n.find('.', from);
+                const std::string part = n.substr(from, dot == std::string::npos ? std::string::npos : dot - from);
+                if (part.empty() || part.find_first_not_of("0123456789") != std::string::npos) fail("expected a field's index (0, 1, …)");
+                e = builtin(mdf::data::project(std::stoul(part)), {e}, e.line);
+                if (dot == std::string::npos) break;
+                from = dot + 1;
+            }
         }
         return e;
     }
@@ -1129,6 +1384,129 @@ private:
 };
 
 }  // namespace
+
+/// The constructors of the data types, once all are declared: T.C(…) (parsed as a call) and
+/// T.C (parsed as a name) are constructions
+void resolve_data(Specification& s) {
+    std::map<std::string, std::size_t> arity;
+    for (const auto& t : s.types)
+        for (const auto& c : t.ctors) arity[t.name + "." + c.name] = c.payload.size();
+    // T.C with T a declared tagged union and C none of its constructors: refused where written
+    auto unknown = [&](const std::string& tag, int line) {
+        const auto dot = tag.find('.');
+        if (dot == std::string::npos) return;
+        for (const auto& t : s.types) {
+            if (t.name != tag.substr(0, dot) || t.ctors.empty()) continue;
+            std::string known;
+            for (const auto& c : t.ctors) known += (known.empty() ? "" : ", ") + c.name;
+            throw ParseError(line, 1, t.name + " has no constructor " + tag.substr(dot + 1) + " (its constructors: " + known + ")");
+        }
+    };
+    std::function<void(Expr&)> ex = [&](Expr& e) {
+        for (auto& k : e.kids) ex(k);
+        // e is T.C, a match's arm: a constructor of T
+        if (e.kind == Expr::Kind::apply && e.ext && e.ext->builtin == mdf::Extern::Builtin::test && !arity.contains(e.ext->tag)) unknown(e.ext->tag, e.line);
+        if (e.kind == Expr::Kind::apply && !e.ext) {
+            if (arity.find(e.target.name) == arity.end()) unknown(e.target.name, e.line);
+            if (auto it = arity.find(e.target.name); it != arity.end()) {
+                if (it->second != e.kids.size())
+                    throw ParseError(e.line, 1, e.target.name + " takes " + std::to_string(it->second) + " field(s), given " + std::to_string(e.kids.size()));
+                e.ext = mdf::data::construct(e.target.name, e.kids.size());
+            }
+        } else if (e.kind == Expr::Kind::target && e.target.path.size() == 2) {
+            const std::string tag = e.target.path[0] + "." + e.target.path[1];
+            if (arity.find(tag) == arity.end()) unknown(tag, e.line);
+            if (auto it = arity.find(tag); it != arity.end()) {
+                if (it->second != 0) throw ParseError(e.line, 1, tag + " takes " + std::to_string(it->second) + " field(s): write " + tag + "(…)");
+                Expr c;
+                c.kind = Expr::Kind::apply;
+                c.ext = mdf::data::construct(tag, 0);
+                c.target.name = tag;
+                c.target.path = {tag};
+                c.line = e.line;
+                e = c;
+            }
+        }
+    };
+    std::function<void(Cond&)> cx = [&](Cond& c) {
+        for (auto& e : c.sides) ex(e);
+        for (auto& k : c.kids) cx(k);
+    };
+    std::function<void(std::vector<Statement>&)> sx = [&](std::vector<Statement>& ss) {
+        for (auto& st : ss) {
+            ex(st.value);
+            cx(st.cond);
+            if (st.invocation) {
+                for (auto& a : st.invocation->args) ex(a);
+                for (auto& [n, a] : st.invocation->named) ex(a);
+            }
+            sx(st.body);
+            sx(st.otherwise);
+        }
+    };
+    std::function<void(Hml&)> hx = [&](Hml& h) {
+        if (h.kind == Hml::Kind::data) cx(h.data);
+        for (auto& d : h.args)
+            if (d.where) cx(*d.where);
+        for (auto& k : h.kids) hx(k);
+    };
+    for (auto& sv : s.services)
+        for (auto& f : sv.functions) sx(f.body);
+    for (auto& p : s.properties)
+        if (!p.deadlockfree) hx(p.formula);
+    for (auto& e : s.equations) hx(e.body);
+
+    // arithmetic on a structured value: refused where it is written (not a number)
+    for (const auto& sv : s.services)
+        for (const auto& f : sv.functions) {
+            std::map<std::string, std::string> typed;  // the names of data values in scope ↦ their type
+            for (const auto& l : s.locations)
+                if (l.name == sv.location)
+                    for (const auto& v : l.variables)
+                        if (!v.datatype.empty()) typed[v.name] = v.datatype;
+            for (const auto& [n, t] : sv.local_datatypes)
+                if (t != "any") typed[n] = t;  // (a match's field: its type unknown here)
+            for (const auto& [n, t] : sv.locals)
+                if (!sv.local_datatypes.contains(n)) typed.erase(n);
+            for (const auto& p : f.params) {
+                if (!p.datatype.empty()) typed[p.name] = p.datatype;
+                else typed.erase(p.name);
+            }
+            auto type_of = [&](const Expr& e) -> std::string {
+                if (e.kind == Expr::Kind::target && e.target.path.size() <= 1)
+                    if (auto it = typed.find(e.target.name); it != typed.end()) return it->second;
+                if (e.kind == Expr::Kind::apply && e.ext && e.ext->builtin == mdf::Extern::Builtin::construct)
+                    return e.ext->tag.empty() ? std::string("a tuple") : e.ext->tag.substr(0, e.ext->tag.find('.'));
+                return "";
+            };
+            std::function<void(const Expr&)> ax = [&](const Expr& e) {
+                if (e.kind == Expr::Kind::binary || e.kind == Expr::Kind::neg)
+                    for (const auto& k : e.kids)
+                        if (const std::string t = type_of(k); !t.empty())
+                            throw ParseError(e.line ? e.line : k.line, 1,
+                                             "arithmetic on " + to_string(k) + ", a value of the data type " + t + " (not a number: match on it, or project a field)");
+                for (const auto& k : e.kids) ax(k);
+            };
+            std::function<void(const Cond&)> acx = [&](const Cond& c) {
+                for (const auto& e : c.sides) ax(e);
+                for (const auto& k : c.kids) acx(k);
+            };
+            std::function<void(const std::vector<Statement>&)> asx = [&](const std::vector<Statement>& ss) {
+                for (const auto& st : ss) {
+                    ax(st.value);
+                    acx(st.cond);
+                    if (st.invocation) {
+                        for (const auto& a : st.invocation->args) ax(a);
+                        for (const auto& [n, a] : st.invocation->named) ax(a);
+                    }
+                    asx(st.body);
+                    asx(st.otherwise);
+                }
+            };
+            asx(f.body);
+        }
+}
+
 
 Specification parse(const std::string& text) { return Parser(text).specification(); }
 

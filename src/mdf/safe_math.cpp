@@ -290,6 +290,10 @@ const std::vector<Fn>& all_fns() {
 }
 
 int compare_tolerant(const Number& a, const Number& b, const MathConfig& cfg) {
+    if (a.is_data() || b.is_data()) {  // structured values: by structure (== and != are what matter)
+        const auto c = a <=> b;
+        return c < 0 ? -1 : (c > 0 ? 1 : 0);
+    }
     if (a.is_exact() && b.is_exact()) {
         const auto c = *a.exact() <=> *b.exact();
         return c < 0 ? -1 : (c > 0 ? 1 : 0);
@@ -306,6 +310,8 @@ Number e_value() { return Number::real(2.71828182845904523536); }
 Safe apply(Fn f, const std::vector<Number>& a, const MathConfig& cfg) {
     if (static_cast<int>(a.size()) != fn_arity(f))
         throw std::invalid_argument(std::string("wrong number of arguments for ") + fn_name(f));
+    for (const Number& v : a)
+        if (v.is_data()) return Safe{Number(0), 0, std::string(fn_name(f)) + " of a structured value (" + v.to_string() + "): not a number"};
     const Number& x = a[0];
     const bool x0 = x.is_exact() && x.is_zero();                              // exact 0
     const bool x1 = x.is_exact() && Number::compare(x, Number(1)) == 0;       // exact 1

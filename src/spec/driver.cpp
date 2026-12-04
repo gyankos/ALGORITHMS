@@ -36,6 +36,7 @@
 #include "hml/LTS.h"
 #include "hml/semantics.h"
 #include "hml/system.h"
+#include "mdf/data.hpp"
 #include "mdf/safe_math.hpp"
 #include "onto/services.hpp"
 #include "onto/similarity.hpp"
@@ -89,12 +90,35 @@ std::string to_string(const Expr& e) {
         case Expr::Kind::neg: return "-" + to_string(e.kids[0]);
         case Expr::Kind::binary: return "(" + to_string(e.kids[0]) + " " + e.op + " " + to_string(e.kids[1]) + ")";
         case Expr::Kind::apply: {
+            if (e.ext && e.ext->builtin != mdf::Extern::Builtin::none) {
+                std::vector<std::string> as;
+                for (const auto& k : e.kids) as.push_back(to_string(k));
+                return mdf::data::show(*e.ext, as);
+            }
             std::string a;
             for (const auto& k : e.kids) a += (a.empty() ? "" : ", ") + to_string(k);
             return e.target.name + "(" + a + ")";
         }
     }
     return "";
+}
+
+std::string TypeDecl::to_string() const {
+    std::string s = "type " + name + " = ";
+    if (ctors.empty()) {
+        std::string t;
+        for (const auto& x : tuple) t += (t.empty() ? "" : " * ") + x;
+        return s + "(" + t + ");";
+    }
+    for (std::size_t i = 0; i < ctors.size(); ++i) {
+        s += (i ? " | " : "") + ctors[i].name;
+        if (!ctors[i].payload.empty()) {
+            std::string p;
+            for (const auto& x : ctors[i].payload) p += (p.empty() ? "" : ", ") + x;
+            s += "(" + p + ")";
+        }
+    }
+    return s + ";";
 }
 
 std::string to_string(const Cond& c) {
@@ -106,7 +130,11 @@ std::string to_string(const Cond& c) {
     switch (c.kind) {
         case Cond::Kind::tt: return "true";
         case Cond::Kind::ff: return "false";
-        case Cond::Kind::compare: return to_string(c.sides[0]) + " " + c.op + " " + to_string(c.sides[1]);
+        case Cond::Kind::compare:
+            if (c.op == "==" && c.sides.size() == 2 && c.sides[0].kind == Expr::Kind::apply && c.sides[0].ext &&
+                c.sides[0].ext->builtin == mdf::Extern::Builtin::test && !c.sides[0].kids.empty())
+                return to_string(c.sides[0].kids[0]) + " is " + c.sides[0].ext->tag;
+            return to_string(c.sides[0]) + " " + c.op + " " + to_string(c.sides[1]);
         case Cond::Kind::member: {
             // in the language's syntax: [a, b), inf for the infinite bounds
             const auto bound = [](const mdf::absint::Bound& b, bool lo) {
@@ -495,6 +523,7 @@ struct Builder {
             for (const auto& v : l.variables) {
                 std::optional<mdf::Number> init;
                 if (v.init) init = mdf::Number(*v.init);
+                if (!v.init_data.empty()) init = mdf::parse_value(v.init_data);
                 names.variables[l.name][v.name] = s->variable(l.name, v.name, init, v.range, v.type, v.exact);
             }
         }

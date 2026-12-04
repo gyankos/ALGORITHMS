@@ -62,6 +62,7 @@ struct Ind {
     struct Ctor {
         std::string name;
         std::vector<char> args;  ///< after the parameters: 'v' a value, 'r' recursive, 'e' erased
+        std::vector<int> fields; ///< per argument: the inductive of a value of a concrete inductive type, else -1
         std::size_t kept() const;
     };
     std::vector<Ctor> ctors;
@@ -98,6 +99,8 @@ struct Program {
     std::vector<Ind> inds;
     std::vector<Fun> funs;            ///< funs[0]: the entry (its parameters: the call's arguments)
     bool proposition = false;         ///< a theorem: the call returns 1
+    std::vector<int> param_inds;      ///< per parameter: its inductive (-1: none, or not concrete)
+    int result_ind = -1;              ///< the result's inductive (-1: none)
     std::vector<std::string> notes;
     std::string to_string() const;    ///< the IR, in a functional notation
 };
@@ -106,8 +109,22 @@ struct Program {
 /// arguments; throws std::invalid_argument with the reason it cannot be.
 Program extract(const christine::Env& env, const std::string& name, std::size_t arity);
 
+/// The program as structured, recursive While of a private function: a general inductive's values
+/// are Type.Ctor(…) taken apart by match, a Peano number a numeral (Succ k is k + 1), an enumeration
+/// its index; its functions call each other (recursion: certified terminating)
+std::string structured_while(const Program& p, const std::string& name);
+/// The same as C++ for the generated projects (orch::Number; a block counted per activation and per
+/// match -- no more than the machine's blocks the certificate bounds); `entry` names the wrapper
+std::string structured_cpp(const Program& p, const std::string& entry);
+
 /// The reference semantics (big-step, call by value): the result, and the activations.
 BigInt evaluate(const Program& p, const std::vector<BigInt>& args, std::size_t* calls = nullptr);
+
+/// The structured values of the services (mdf::Data, Type.Ctor tags) and the codes of a program's
+/// values: a general inductive's value is its code, a Peano number its numeral, an enumeration its
+/// index -- both ways (a field of a type parameter is a number)
+BigInt code_of(const Program& p, const mdf::Number& v);
+mdf::Number value_of(const Program& p, int ind, const BigInt& code);
 
 /// ⟨x, y⟩ and its inverse
 BigInt pair(const BigInt& x, const BigInt& y);

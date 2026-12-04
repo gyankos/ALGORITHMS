@@ -38,7 +38,7 @@ async def main(shots):
             b = await p.chromium.launch(**({"executable_path": chrome} if chrome else {}), args=["--no-sandbox"])
             pg = await b.new_page(viewport={"width": 1600, "height": 1000})
             errors = []
-            pg.on("pageerror", lambda e: errors.append(str(e) + " @ " + str(getattr(e, "stack", ""))[:600]) if str(e) != "Canceled" else None)  # (Monaco cancels its pending work)
+            pg.on("pageerror", lambda e: errors.append(str(e) + " @ " + str(getattr(e, "stack", ""))[:3000]) if str(e) != "Canceled" else None)  # (Monaco cancels its pending work)
             ready = "typeof ide !== 'undefined' && ide.outline && ide.outline.injections"
 
             async def shot(name):

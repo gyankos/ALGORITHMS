@@ -146,6 +146,12 @@ struct Extern {
     bool natural = true;  ///< its results are naturals (abstractly, [0, +inf))
     /// the cost of a call on these arguments (the steps of its own machine), added to the step's
     std::function<std::size_t(const std::vector<Number>&)> cost;
+    /// The operations on structured values (mdf/data.hpp) are externs too, of one step each:
+    /// construct Type.Ctor(…) or a tuple (…), project e.i, test e is Type.Ctor, trap (unreachable)
+    enum class Builtin { none, construct, project, test, trap };
+    Builtin builtin = Builtin::none;
+    std::string tag;        ///< construct, test: "Type.Ctor" ("" a tuple)
+    std::size_t index = 0;  ///< project
 };
 
 struct Expr::App {

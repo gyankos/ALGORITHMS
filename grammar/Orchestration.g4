@@ -23,6 +23,7 @@ declaration
     | ontology | location | service
     | intent | pathways | property
     | equations | generate | tbox | concurrency | christine
+    | typeDecl
     ;
 // An optional extension: a module of the Christine theorem prover (its own syntax, Coq 6.3), or
 // its file.  Its functions and proven theorems are called from the bodies of the services'
@@ -31,6 +32,17 @@ christine : CHRISTINE_MODULE | 'christine' STRING ';' ;
 // Poly-DECLARE: with `polyadic`, two steps of different threads that commute (both orders reach the
 // same configuration) also happen together, as one step labelled by both constituents
 concurrency : 'concurrency' ( 'polyadic' | 'interleaving' ) ';' ;
+
+// ---------------------------------------------------------------- data types (tagged unions and tuples)
+
+// A tagged union (its constructors: Type.Ctor, flattened tags) or a tuple type.  Usable in the
+// variables of locations, the locals, parameters and results of the services' functions, and the
+// fields of ontologies (an opaque STRING to the ontology's alignment, a structured value in records).
+// The general inductive types of a Christine module (list, tree, …) are data types too.
+typeDecl : 'type' ID '=' ( '|'? ctor ( '|' ctor )* | tupleType ) ';' ;
+ctor     : ID ( '(' typeRef ( ',' typeRef )* ')' )? ;
+typeRef  : nativeType | ID | tupleType ;
+tupleType: '(' typeRef ( '*' typeRef )+ ')' ;
 
 // ---------------------------------------------------------------- settings
 
@@ -43,14 +55,17 @@ synchronisation : 'synchronisation' ( 'automatic' | 'none' ) ';' ;
 
 ontology  : 'ontology' STRING '{' concept* '}' ;
 concept   : 'concept' STRING '{' fieldDecl* '}' ;
-fieldDecl : STRING ':' 'LIST'? ( nativeType | 'CONCEPT' STRING ) ;
+fieldDecl : STRING ':' 'LIST'? ( nativeType | 'CONCEPT' STRING | ID ) ;   // ID: a data type
 nativeType
     : 'STRING' | 'DOUBLE' | 'INTEGER' | 'BOOLEAN' | 'DATE' | 'YEAR' | 'MONTH' | 'DAY' | 'WEEK' ;
 
 // ---------------------------------------------------------------- locations (ambients) and their variables
 
 location : 'location' ID ( '{' variable* '}' | ';' ) ;
-variable : 'var' ID ':' nativeType ( '=' number )? ( 'in' interval )? 'exact'? ';' ;
+variable : 'var' ID ':' typeRef ( '=' ( number | dataValue ) )? ( 'in' interval )? 'exact'? ';' ;
+// the initial value of a variable of a data type: a constructor applied to values, or a tuple
+dataValue : ID '.' ID ( '(' dataArg ( ',' dataArg )* ')' )? | '(' dataArg ( ',' dataArg )+ ')' | '(' ')' ;
+dataArg   : number | dataValue ;
 
 interval : ( '[' | '(' ) bound ',' bound ( ']' | ')' ) ;
 bound    : number | '-'? 'inf' ;
@@ -60,12 +75,12 @@ number   : '-'? NUMBER ;
 
 service : 'service' ID 'at' ID ( 'ontology' STRING )? '{' member* '}' ;
 member  : local | record | function ;
-local   : 'local' ID ':' nativeType ';' ;
+local   : 'local' ID ':' typeRef ';' ;
 record  : 'record' ID ':' STRING ';' ;
 
-function     : 'function' ID '(' parameters? ')' ( '->' nativeType )? contractItem* ( block | ';' ) ;   // ';': the API only, the body generated
+function     : 'function' ID '(' parameters? ')' ( '->' typeRef )? contractItem* ( block | ';' ) ;   // ';': the API only, the body generated
 parameters   : parameter ( ',' parameter )* ;
-parameter    : ID ':' ( nativeType | 'concept' STRING ) ;
+parameter    : ID ':' ( typeRef | 'concept' STRING ) ;
 contractItem
     : 'requires' ID 'in' interval 'exact'? ';'
     | 'ensures' 'result' 'in' interval ';'
@@ -81,7 +96,10 @@ statement
     | 'while' '(' condition ')' block
     | 'atomic' block
     | 'return' expression ';'
+    | 'match' expression '{' matchArm+ '}'   // over the tags of a data type (an if-chain of `is` tests)
+    | 'unreachable' ';'                      // a trap: a case that cannot happen
     ;
+matchArm   : ( ID '.' ID ( '(' ID ( ',' ID )* ')' )? | '_' ) '=>' block ;   // binds the fields to locals
 target     : ID ( '.' ( ID | STRING | 'result' ) )* ;   // more than two parts, and user.result: in data conditions only
 invocation
     : 'call' ID '.' ID '(' arguments? ')'          // a direct call
@@ -98,12 +116,17 @@ comparison
     : 'true' | 'false'
     | expression ( '<' | '<=' | '==' | '!=' | '>=' | '>' ) expression
     | expression 'in' interval     // e in γ(I): the condition of the interval contracts (their Galois connection)
+    | expression 'is' ID '.' ID    // the tag test of a data value
     | '(' condition ')'
     ;
 
 expression : term ( ( '+' | '-' ) term )* ;
 term       : factor ( ( '*' | '/' ) factor )* ;
-factor     : '-' factor | NUMBER | ID ( '.' ID )* '(' arguments? ')' | target | '(' expression ')' ;   // a function of the language, or of a Christine module
+factor     : '-' factor | NUMBER | ID ( '.' ID )* '(' arguments? ')' | target | '(' expression ')'
+           | '(' expression ( ',' expression )+ ')' | '(' ')'      // a tuple, the unit
+           | factor '.' NUMBER ;                                   // a projection (from 0)
+// T.C(…) and T.C: the construction of a data value (ID '.' ID with or without arguments, resolved
+// against the declared types)   // a function of the language, or of a Christine module
 
 // ---------------------------------------------------------------- users' intents
 

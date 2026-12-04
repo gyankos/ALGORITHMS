@@ -427,10 +427,14 @@ const christineView = {
           `<div class="chr-meta">called from ${f.called_from.map(ui.esc).join(", ")} · certified: at most <b>${ui.esc(f.cost)}</b> blocks · ${ui.esc(f.big_o)}` +
           `${f.notes.length ? "<ul>" + f.notes.map(n => `<li>${ui.esc(n)}</li>`).join("") + "</ul>" : ""}</div>` +
           `<details><summary>the extracted program (first-order, types and proofs erased)</summary><pre class="chr-ir">${ui.esc(f.ir)}</pre></details>` +
-          `<pre class="chr-code"></pre>`;
-        const pre = sec.querySelector(".chr-code");
-        if (window.monaco) monaco.editor.colorize(f.code, "orchestration", {}).then(html => { pre.innerHTML = html; });
-        else pre.textContent = f.code;
+          `<pre class="chr-code"></pre>` +
+          `<details><summary>the same as the machine the certificate counts (one block per iteration)</summary><pre class="chr-code chr-machine"></pre></details>`;
+        const pre = sec.querySelector(".chr-code"), machine = sec.querySelector(".chr-machine");
+        const shown = f.structured || f.code;
+        if (window.monaco) {
+          monaco.editor.colorize(shown, "orchestration", {}).then(html => { pre.innerHTML = html; });
+          monaco.editor.colorize(f.code, "orchestration", {}).then(html => { machine.innerHTML = html; });
+        } else { pre.textContent = shown; machine.textContent = f.code; }
         d.appendChild(sec);
       }
       box.appendChild(d);

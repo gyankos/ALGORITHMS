@@ -150,7 +150,6 @@ struct Writer {
 
     void line(int depth, const std::string& s) { o << std::string(2 * static_cast<std::size_t>(depth), ' ') << s << "\n"; }
 
-    bool uses_codes = false;  // a general inductive matched: the helpers Code.fst, Code.snd
 
     static bool has_hole(const T& t) {
         if (!t) return false;
@@ -203,7 +202,6 @@ struct Writer {
             Writer inner{fn, params, {}, fresh};
             inner.stmts(body, depth + 1, ih);
             fresh = inner.fresh;
-            uses_codes = uses_codes || inner.uses_codes;
             std::string b = inner.o.str();
             if (names.size() >= 1) b = std::regex_replace(b, std::regex("\\b" + names[0] + "\\b"), k);
             if (names.size() >= 2) b = std::regex_replace(b, std::regex("\\b" + names[1] + "\\b"), ih);
@@ -214,9 +212,8 @@ struct Writer {
             else if (into != ih) line(depth, into + " := " + ih + ";");
             return;
         }
-        // any other elimination: on the value's code -- a Peano number its numeral, an enumeration its
-        // constructor's index, any other ⟨c, ⟨a1, ⟨…, ak⟩⟩⟩ (the compiled Christine code's) --, the
-        // induction hypotheses the recursive calls on the recursive arguments
+        // any other elimination: a match on the tags (Type.Ctor, a Peano number its numeral, an
+        // enumeration its index); the induction hypotheses the recursive calls on the recursive fields
         bool rec = false, nullary = true;
         for (const auto& c : ind->constrs)
             for (bool r : ctor_args(ind, c)) {
@@ -224,38 +221,21 @@ struct Writer {
                 nullary = false;
             }
         line(depth, std::string(rec ? "// by structural induction on " : "// by cases on ") + x + " (" + short_name(ind->name) + ")" + motive(t->a));
-        const std::string c = "c" + std::to_string(++fresh), r = "r" + std::to_string(fresh);
         const bool peano_like = peano(ind);
-        if (!nullary && !peano_like) {
-            uses_codes = true;
-            line(depth, c + " := Code.fst(" + x + ");");
-            line(depth, r + " := Code.snd(" + x + ");");
-        }
+        const bool general = !nullary && !peano_like;
+        if (general) line(depth, "match " + x + " {");
         for (std::size_t i = 0; i < ind->constrs.size() && i < t->args.size(); ++i) {
             const Constructor& con = ind->constrs[i];
             const std::vector<bool> args = ctor_args(ind, con);
             std::size_t binders = args.size();
             for (bool a : args) binders += a ? 1 : 0;
             const auto [names, body] = peel(t->args[i], binders);
-            const std::string test = nullary || peano_like ? x + " == " + std::to_string(peano_like ? (args.empty() ? 0 : 1) : static_cast<int>(i))
-                                                         : c + " == " + std::to_string(i);
-            const std::string cond = peano_like && !args.empty() ? x + " > 0" : test;
-            line(depth, std::string(i == 0 ? "if" : "} else if") + " (" + cond + ") {   // " + con.name);
-            // its arguments (as named in the proof), then its hypotheses
-            std::vector<std::string> hyps;
+            std::vector<std::string> fields, hyps;
             std::size_t at = 0;
-            std::string rest = r;
             for (std::size_t a = 0; a < args.size(); ++a) {
                 const std::string n = at < names.size() ? names[at] : "_";
                 ++at;
-                if (peano_like) line(depth + 1, n + " := " + x + " - 1;");
-                else if (a + 1 == args.size()) line(depth + 1, n + " := " + rest + ";");
-                else {
-                    line(depth + 1, n + " := Code.fst(" + rest + ");");
-                    const std::string next = r + "_" + std::to_string(a + 1);
-                    line(depth + 1, next + " := Code.snd(" + rest + ");");
-                    rest = next;
-                }
+                fields.push_back(n);
                 if (args[a]) {
                     const std::string h = at < names.size() ? names[at] : "_";
                     ++at;
@@ -270,25 +250,23 @@ struct Writer {
                     hyps.push_back(h + " := " + (fn.empty() ? "recurse" : fn) + "(" + call + ");");
                 }
             }
-            for (const auto& h : hyps) line(depth + 1, h + "   // the induction hypothesis");
-            stmts(body, depth + 1, into);
+            const int inner = general ? depth + 2 : depth + 1;
+            if (general) {
+                std::string fs;
+                for (const auto& f : fields) fs += (fs.empty() ? "" : ", ") + f;
+                line(depth + 1, short_name(ind->name) + "." + con.name + (fs.empty() ? "" : "(" + fs + ")") + " => {");
+            } else {
+                const std::string test = peano_like ? (args.empty() ? x + " == 0" : x + " > 0") : x + " == " + std::to_string(i);
+                line(depth, std::string(i == 0 ? "if" : "} else if") + " (" + test + ") {   // " + con.name);
+                if (peano_like && !fields.empty()) line(inner, fields[0] + " := " + x + " - 1;");
+            }
+            for (const auto& h : hyps) line(inner, h + "   // the induction hypothesis");
+            stmts(body, inner, into);
+            if (general) line(depth + 1, "}");
         }
         line(depth, "}");
     }
 };
-
-/// the codes' projections, in While: ⟨x, y⟩ = 2^K + 2·2^K·(L + 2^K·(x + 2^L·y)), L the bit length of
-/// x, K that of L (spec::chr::pair)
-const char* code_helpers() {
-    return "// the codes of the compiled Christine code: <x, y> = 2^K + 2*2^K*(L + 2^K*(x + 2^L*y)),\n"
-           "// L the bit length of x, K that of L\n"
-           "private function Code.fst(v : INTEGER) -> INTEGER\n{\n"
-           "  k := 1;\n  while (mod(idiv(v, k), 2) == 0) { k := k * 2; }\n"
-           "  w := idiv(v, 2 * k);\n  l := mod(w, k);\n  return mod(idiv(w, k), pow(2, l));\n}\n"
-           "private function Code.snd(v : INTEGER) -> INTEGER\n{\n"
-           "  k := 1;\n  while (mod(idiv(v, k), 2) == 0) { k := k * 2; }\n"
-           "  w := idiv(v, 2 * k);\n  l := mod(w, k);\n  return idiv(idiv(w, k), pow(2, l));\n}\n";
-}
 
 }  // namespace
 
@@ -313,18 +291,21 @@ std::string while_of_proof(const std::string& name, const T& type, const T& term
     }
     std::string ps, what;
     for (const auto& [n, t] : params) {
-        ps += (ps.empty() ? "" : ", ") + n + " : INTEGER";
+        // a number (nat, an enumeration) INTEGER; a data type by its name
+        std::string head = t.substr(0, t.find(' '));
+        while (!head.empty() && head.front() == '(') head.erase(0, 1);
+        const bool number = head == "nat" || head == "bool" || head.empty();
+        ps += (ps.empty() ? "" : ", ") + n + " : " + (number ? std::string("INTEGER") : head);
         what += (what.empty() ? "" : ", ") + n + " : " + t;
         w.params.push_back(n);
     }
     std::ostringstream head;
     head << "// " << name << " : forall " << (what.empty() ? "" : "(" + what + "), ") << type_text(ty) << "\n";
     head << "// its proof, as a program (Curry-Howard): a proof is the value 1 (a theorem compiled into a\n"
-         << "// service returns 1), each step's proof term a comment; the values are their codes\n";
+         << "// service returns 1), each step's proof term a comment; an induction hypothesis a recursive call\n";
     head << "private function " << name << "(" << ps << ") -> INTEGER\n{\n";
     w.stmts(body, 1, "");
     std::string out = head.str() + w.o.str() + "}\n";
-    if (w.uses_codes) out += code_helpers();
     return out;
 }
 

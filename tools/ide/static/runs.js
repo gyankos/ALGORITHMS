@@ -658,7 +658,7 @@ document.getElementById("rp-reset").onclick = () => runsView.replay && runsView.
 
 // ------------------------------------------------------------ the clients' use cases: a function, its arguments
 const clientsForm = {
-  /// the functions a client may call (every function of the deployed services), with their parameters' ranges
+  /// the functions of the deployed services (a client is offered those of the service it is connected to), with their parameters' ranges
   functions(c) {
     const out = [];
     for (const sv of (c.deployed && c.deployed.services) || [])
@@ -693,8 +693,16 @@ const clientsForm = {
       div.className = "client-form";
       div.dataset.client = i.name;
       const current = (i.service ? i.service + "." : "") + i.function;
+      // only what the client is connected to: the functions of the service its intent calls (its
+      // edges in the architecture), less those a pathway forbids it or disables
+      const pathways = (c.deployed && c.deployed.pathways) || [];
+      const service = n => n.split(".")[0];
+      const barred = f => pathways.some(w =>
+        (w.kind === "disable" && (w.to === service(f) || w.from === service(f) || w.text === "disable " + service(f))) ||
+        (w.kind === "forbid" && w.from === i.name && (w.to === f || w.to === service(f))));
+      const own = fs.filter(f => f.name === current || (i.service && service(f.name) === i.service && !barred(f.name)));
       div.innerHTML = `<div class="client-head"><b>${ui.esc(i.name)}</b> calls <select class="client-fn">` +
-        fs.map(f => `<option ${f.name === current ? "selected" : ""}>${ui.esc(f.name)}</option>`).join("") + `</select></div><div class="client-args"></div>`;
+        own.map(f => `<option ${f.name === current ? "selected" : ""}>${ui.esc(f.name)}</option>`).join("") + `</select></div><div class="client-args"></div>`;
       box.appendChild(div);
       const sel = div.querySelector(".client-fn");
       const args = div.querySelector(".client-args");

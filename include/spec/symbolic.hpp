@@ -27,9 +27,24 @@
 
 namespace spec::sym {
 
+/// A structured value in the registry (tuples, tagged unions): its tag and its fields, each a
+/// linear expression over the parameters or again a structured value
+struct SData;
+using SDataP = std::shared_ptr<const SData>;
+struct SVal {
+    poly::Linear lin;
+    SDataP data;  ///< set: a structured value
+    std::string to_string() const;
+};
+struct SData {
+    std::string tag;
+    std::vector<SVal> fields;
+};
+
 struct State {
     std::shared_ptr<const amb::Term> term;   ///< interned: one per control point
     std::map<amb::nat, poly::Linear> store;  ///< the registers with a value
+    std::map<amb::nat, SDataP> data;         ///< the registers with a structured value
     std::vector<poly::Constraint> pc;        ///< the path condition (a conjunction), over the parameters
     bool aborted = false;
     std::size_t ctrl = 0;                    ///< the control point (the term's number)

@@ -2,6 +2,10 @@
 // Original Matita code: Giacomo Bergami (c) 2013. GNU GPL v3 or later (see COPYING).
 #include "mdf/print.hpp"
 
+#include <sstream>
+
+#include "mdf/data.hpp"
+
 namespace mdf {
 
 // --------------------------------------------------------------------------- rendering
@@ -40,6 +44,11 @@ std::string to_source(const Expr& e) {
     if (auto p = std::get_if<Expr::Const>(&n)) return p->c == Constant::pi ? "pi" : "e";
     if (auto p = std::get_if<Expr::App>(&n)) {
         if (p->ext) {
+            if (p->ext->builtin != Extern::Builtin::none) {
+                std::vector<std::string> as;
+                for (const auto& a : p->args) as.push_back(to_source(a));
+                return data::show(*p->ext, as);
+            }
             std::string s = p->ext->name + "(";
             for (std::size_t k = 0; k < p->args.size(); ++k) s += (k ? "," : "") + to_source(p->args[k]);
             return s + ")";
@@ -109,6 +118,15 @@ std::ostream& operator<<(std::ostream& os, const Expr& e) {
     if (auto p = std::get_if<Expr::Const>(&n)) return os << (p->c == Constant::pi ? "\u03c0" : "e");
     if (auto p = std::get_if<Expr::App>(&n)) {
         if (p->ext) {
+            if (p->ext->builtin != Extern::Builtin::none) {
+                std::vector<std::string> as;
+                for (const auto& a : p->args) {
+                    std::ostringstream x;
+                    x << a;
+                    as.push_back(x.str());
+                }
+                return os << data::show(*p->ext, as);
+            }
             os << p->ext->name << '(';
             for (std::size_t k = 0; k < p->args.size(); ++k) os << (k ? ", " : "") << p->args[k];
             return os << ')';

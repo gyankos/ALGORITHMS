@@ -1,0 +1,44 @@
+// Data types: tagged unions (Type.Ctor tags) and tuples, in a location's variable, in the locals,
+// parameters and results of the functions, and in a field of an ontology (its records).
+architecture Shapes;
+type Shape = circle(INTEGER) | rect(INTEGER, INTEGER) | empty;
+type Point = (INTEGER * INTEGER);
+ontology "Drawing" { concept "Item" { "Form": Shape "Origin": Point "Colour": INTEGER } }
+location Canvas {
+  var drawn : INTEGER = 0 in [0, inf) exact;
+  var last : Shape = Shape.empty;
+}
+service Geometry at Canvas ontology "Drawing" {
+  record item : "Item";
+  local s : Shape;
+  local a : INTEGER;
+  local p : Point;
+  function make(k : INTEGER, w : INTEGER, h : INTEGER) -> Shape
+    requires k in [0, 2] exact;
+    requires w in [1, 10] exact;
+    requires h in [1, 10] exact;
+  {
+    if (k == 0) { s := Shape.circle(w); } else { if (k == 1) { s := Shape.rect(w, h); } else { s := Shape.empty; } }
+    return s;
+  }
+  function area(k : INTEGER, w : INTEGER, h : INTEGER) -> INTEGER
+    requires k in [0, 2] exact;
+    requires w in [1, 10] exact;
+    requires h in [1, 10] exact;
+  {
+    s := call Geometry.make(k, w, h);
+    p := (w, h);
+    item.Form := s;
+    item.Origin := p;
+    match s {
+      Shape.circle(r) => { a := 3 * r * r; }
+      Shape.rect(x, y) => { a := x * y + p.0 - p.0; }
+      _ => { a := 0; }
+    }
+    if (s is Shape.empty) { drawn := drawn; } else { drawn := drawn + 1; last := s; }
+    return a;
+  }
+}
+intent u : Geometry.area(1, 3, 4);
+intent v : Geometry.area(0, 2, 1);
+property drawn_counted : always { Canvas.drawn in [0, 2] };

@@ -40,6 +40,15 @@ def _load_module():
             break
     import formallogic  # noqa: E402  (after the path is set)
 
+    # a module built from older sources than this server: say so now, not at the first request
+    missing = [f for f in ("outline", "compile", "generate_caf", "keywords", "christine_step") if not hasattr(formallogic, f)]
+    if not missing and "intents" not in (formallogic.compile.__doc__ or ""):
+        missing.append("compile(..., intents)")
+    if missing:
+        sys.exit(
+            f"formallogic module {formallogic.__file__} is older than {Path(__file__).name} (missing: {', '.join(missing)}).\n"
+            f"Rebuild it: cmake --build {Path(formallogic.__file__).parent} --target formallogic"
+        )
     return formallogic
 
 

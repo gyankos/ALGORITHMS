@@ -134,6 +134,48 @@ namespace {
 
 std::string short_name(const std::string& n) { return n.substr(n.rfind('.') == std::string::npos ? 0 : n.rfind('.') + 1); }
 
+}  // namespace
+
+BigInt code_of(const Program& p, const mdf::Number& v) {
+    const mdf::Data* d = v.data();
+    if (!d) {
+        // a number: a natural (floor(max(0, x)))
+        if (v.sign() <= 0) return BigInt(0);
+        if (auto q = v.exact()) return q->floor();
+        return BigInt::parse(std::to_string(static_cast<long long>(std::floor(v.to_double()))));
+    }
+    const auto dot = d->tag.rfind('.');
+    const std::string type = dot == std::string::npos ? std::string() : d->tag.substr(0, dot), ctor = d->tag.substr(dot == std::string::npos ? 0 : dot + 1);
+    for (const auto& I : p.inds) {
+        if (short_name(I.name) != type && I.name != type) continue;
+        for (std::size_t c = 0; c < I.ctors.size(); ++c) {
+            if (I.ctors[c].name != ctor && short_name(I.ctors[c].name) != ctor) continue;
+            std::vector<BigInt> args;
+            for (const auto& f : d->fields) args.push_back(code_of(p, f));
+            return encode(I, static_cast<int>(c), args);
+        }
+    }
+    throw std::invalid_argument(d->tag + ": not a constructor of the Christine program's types");
+}
+
+mdf::Number value_of(const Program& p, int ind, const BigInt& code) {
+    if (ind < 0 || static_cast<std::size_t>(ind) >= p.inds.size()) return mdf::Number(code);
+    const Ind& I = p.inds[static_cast<std::size_t>(ind)];
+    if (I.enc != Ind::Enc::general) return mdf::Number(code);
+    const auto [c, args] = decode(I, code);
+    const auto& C = I.ctors[static_cast<std::size_t>(c)];
+    std::vector<mdf::Number> fields;
+    std::size_t k = 0;
+    for (std::size_t i = 0; i < C.args.size() && k < args.size(); ++i) {
+        if (C.args[i] == 'e') continue;
+        const int f = C.args[i] == 'r' ? ind : (i < C.fields.size() ? C.fields[i] : -1);
+        fields.push_back(value_of(p, f, args[k++]));
+    }
+    return mdf::make_data(short_name(I.name) + "." + short_name(C.name), fields);
+}
+
+namespace {
+
 bool is_prop_name(const std::string& n) {
     static const std::set<std::string> props = {"eq", "Eq", "le", "lt", "ge", "gt", "and", "or", "ex", "Exists", "True", "False",
                                                 "not", "iff", "Prop", "Path"};
@@ -207,6 +249,7 @@ public:
             T r = christine::is(t, NK::Pi) ? t : christine::reduce(env_, t);
             if (!christine::is(r, NK::Pi)) break;
             kinds.push_back(classify(r->a));
+            if (kinds.back() == 'v') p_.param_inds.push_back(concrete_ind(r->a));
             t = r->b;
         }
         const std::size_t values = static_cast<std::size_t>(std::count(kinds.begin(), kinds.end(), 'v'));
@@ -216,6 +259,7 @@ public:
             throw std::invalid_argument(name + " takes " + std::to_string(values) + " argument(s) (" + std::to_string(arity) + " given)");
         std::vector<std::string> params;
         for (std::size_t i = 0; i < values; ++i) params.push_back("a" + std::to_string(i));
+        if (!is_proposition(t)) p_.result_ind = concrete_ind(t);
         if (is_proposition(t)) {
             // a theorem: its statement holds for every argument; the proof is erased
             p_.proposition = true;
@@ -298,6 +342,25 @@ private:
 
     bool is_proposition(const T& concl) const { return classify(concl) == 'e' && !christine::is(concl, NK::Universe); }
 
+    std::set<std::string> visiting_;
+    /// the inductive of a type, when it is a concrete one (not a parameter, not a proposition)
+    int concrete_ind(const T& type) {
+        const T h = head_of(type);
+        IndP ind;
+        if (christine::is(h, NK::Inductive)) ind = h->ind;
+        else if (christine::is(h, NK::Var)) {
+            if (const IndP* x = env_.env.get(h->name)) ind = *x;
+            else
+                for (const auto& [n, i] : env_.env.map())
+                    if (christine::names_match(n, h->name)) {
+                        ind = i;
+                        break;
+                    }
+        }
+        if (!ind || is_prop_name(ind->name) || visiting_.contains(ind->name)) return -1;
+        return ind_index(ind);
+    }
+
     int ind_index(IndP ind) {
         if (ind->constrs_nil || ind->constrs.empty()) {
             if (const IndP* x = env_.env.get(ind->name)) ind = *x;
@@ -309,6 +372,7 @@ private:
                     }
         }
         if (auto it = inds_.find(ind->name); it != inds_.end()) return it->second;
+        visiting_.insert(ind->name);
         Ind I;
         I.name = ind->name;
         I.params = ind->params.size();
@@ -321,13 +385,16 @@ private:
                 const T h = head_of(t->a);
                 const bool rec = (christine::is(h, NK::Var) && christine::names_match(h->name, ind->name)) ||
                                  (christine::is(h, NK::Inductive) && christine::names_match(h->ind->name, ind->name));
-                if (rec) C.args.push_back('r');
-                else {
+                if (rec) {
+                    C.args.push_back('r');
+                    C.fields.push_back(-1);
+                } else {
                     const char k = classify(t->a);
                     if (k == 'f')
                         throw std::invalid_argument("the constructor " + c.name + " of " + ind->name +
                                                     " holds a function (a W-type): its values are not first-order data");
                     C.args.push_back(k == 'e' ? 'e' : 'v');
+                    C.fields.push_back(k == 'v' ? concrete_ind(t->a) : -1);
                 }
             }
             I.ctors.push_back(C);
@@ -339,6 +406,8 @@ private:
         else if (std::all_of(I.ctors.begin(), I.ctors.end(), [](const Ind::Ctor& c) { return c.kept() == 0; }))
             I.enc = Ind::Enc::enumeration;
         else I.enc = Ind::Enc::general;
+        visiting_.erase(ind->name);
+        if (auto it = inds_.find(ind->name); it != inds_.end()) return it->second;  // (reached again, below)
         p_.inds.push_back(I);
         inds_[ind->name] = static_cast<int>(p_.inds.size()) - 1;
         return inds_[ind->name];
@@ -736,6 +805,181 @@ std::string Program::to_string() const {
     }
     for (const auto& n : notes) out += "-- " + n + "\n";
     return out;
+}
+
+
+namespace {
+
+/// a function of the program, as an identifier
+std::string fun_ident(const Program& p, std::size_t i, const std::string& base) {
+    std::string b;
+    for (char c : base) b += (std::isalnum(static_cast<unsigned char>(c)) || c == '_' || c == '.') ? c : '_';
+    if (i == 0) return b;
+    std::string own;
+    for (char c : short_name(p.funs[i].name.substr(0, p.funs[i].name.find('['))))
+        own += (std::isalnum(static_cast<unsigned char>(c)) || c == '_') ? c : '_';
+    return b + "_" + own + std::to_string(i);
+}
+
+struct Printer {
+    const Program& p;
+    std::string base;
+    bool cpp = false;
+    std::ostringstream o;
+    int fresh = 0;
+    std::set<std::string> declared;  // (C++: the variables declared in the function)
+
+    std::string tag(int ind, int ctor) const {
+        const Ind& I = p.inds[static_cast<std::size_t>(ind)];
+        return short_name(I.name) + "." + short_name(I.ctors[static_cast<std::size_t>(ctor)].name);
+    }
+    std::string var(const std::string& v) const { return cpp ? "v_" + v : v; }
+    std::string num(const BigInt& v) const { return cpp ? "orch::num(\"" + v.to_string() + "\")" : v.to_string(); }
+    void line(int d, const std::string& s) { o << std::string(2 * static_cast<std::size_t>(d), ' ') << s << "\n"; }
+    void set(int d, const std::string& into, const std::string& v) {
+        if (into.empty()) line(d, "return " + v + ";");
+        else line(d, var(into) + " = " + v + ";");
+    }
+
+    std::string expr(const IExpr& e, int d) {
+        switch (e.k) {
+            case IExpr::K::var: return var(e.name);
+            case IExpr::K::num: return num(e.value);
+            case IExpr::K::unit: return cpp ? "Number(0)" : "0";
+            case IExpr::K::ctor: {
+                const Ind& I = p.inds[static_cast<std::size_t>(e.ind)];
+                std::vector<std::string> as;
+                for (const auto& a : e.args) as.push_back(expr(a, d));
+                switch (I.enc) {
+                    case Ind::Enc::peano:
+                        if (as.empty()) return cpp ? "Number(0)" : "0";
+                        return cpp ? "orch::ap(ctx, mdf::Fn::add, {" + as[0] + ", Number(1)}, \"\")" : "(" + as[0] + " + 1)";
+                    case Ind::Enc::enumeration: return cpp ? "Number(" + std::to_string(e.ctor) + ")" : std::to_string(e.ctor);
+                    case Ind::Enc::proposition: return cpp ? "Number(1)" : "1";
+                    case Ind::Enc::general: {
+                        std::string a;
+                        for (const auto& x : as) a += (a.empty() ? "" : ", ") + x;
+                        if (cpp) return "orch::make(\"" + tag(e.ind, e.ctor) + "\", {" + a + "})";
+                        return as.empty() ? tag(e.ind, e.ctor) : tag(e.ind, e.ctor) + "(" + a + ")";
+                    }
+                }
+                return "0";
+            }
+            case IExpr::K::call: {
+                std::string a;
+                for (const auto& x : e.args) a += (a.empty() ? "" : ", ") + expr(x, d);
+                if (cpp) return base + "_f" + std::to_string(e.fun) + "(ctx" + (a.empty() ? "" : ", " + a) + ")";
+                const std::string f = fun_ident(p, static_cast<std::size_t>(e.fun), base);
+                return f + "(" + a + ")";
+            }
+            default: {
+                // a match or a let inside an expression: computed first, into a fresh variable
+                const std::string t = "t" + std::to_string(++fresh);
+                if (cpp) line(d, "Number " + var(t) + " = Number(0);");
+                stmts(e, d, t);
+                return var(t);
+            }
+        }
+    }
+
+    void stmts(const IExpr& e, int d, const std::string& into) {
+        if (e.k == IExpr::K::let) {
+            const std::string v = expr(e.args[0], d);
+            if (cpp) line(d, "Number " + var(e.name) + " = " + v + ";");
+            else line(d, e.name + " := " + v + ";");
+            stmts(e.args[1], d, into);
+            return;
+        }
+        if (e.k != IExpr::K::match) {
+            set(d, into, expr(e, d));
+            return;
+        }
+        const Ind& I = p.inds[static_cast<std::size_t>(e.ind)];
+        const std::string x = expr(e.args[0], d);
+        if (cpp) line(d, "ctx.steps += 1;");
+        for (std::size_t b = 0; b < e.branches.size(); ++b) {
+            const Branch& br = e.branches[b];
+            const auto& C = I.ctors[static_cast<std::size_t>(br.ctor)];
+            std::string test;
+            std::vector<std::string> binds;  // var := the i-th field
+            switch (I.enc) {
+                case Ind::Enc::peano:
+                    test = br.vars.empty() ? (cpp ? "orch::cmp(" + x + ", Number(0), \"<=\")" : x + " == 0")
+                                           : (cpp ? "orch::cmp(" + x + ", Number(0), \">\")" : x + " > 0");
+                    if (!br.vars.empty()) binds.push_back(cpp ? "Number " + var(br.vars[0]) + " = orch::ap(ctx, mdf::Fn::sub, {" + x + ", Number(1)}, \"\");"
+                                                              : br.vars[0] + " := " + x + " - 1;");
+                    break;
+                case Ind::Enc::enumeration:
+                case Ind::Enc::proposition:
+                    test = cpp ? "orch::cmp(" + x + ", Number(" + std::to_string(br.ctor) + "), \"==\")" : x + " == " + std::to_string(br.ctor);
+                    break;
+                case Ind::Enc::general:
+                    test = cpp ? "orch::is(" + x + ", \"" + tag(e.ind, br.ctor) + "\")" : "";
+                    for (std::size_t i = 0; i < br.vars.size(); ++i)
+                        if (cpp) binds.push_back("Number " + var(br.vars[i]) + " = orch::proj(ctx, " + x + ", " + std::to_string(i) + ", \"\");");
+                    break;
+            }
+            if (!cpp && I.enc == Ind::Enc::general) {
+                if (b == 0) line(d, "match " + x + " {");
+                std::string vs;
+                for (const auto& v : br.vars) vs += (vs.empty() ? "" : ", ") + v;
+                line(d + 1, tag(e.ind, br.ctor) + (vs.empty() ? "" : "(" + vs + ")") + " => {");
+                stmts(br.body, d + 2, into);
+                line(d + 1, "}");
+                if (b + 1 == e.branches.size()) line(d, "}");
+                continue;
+            }
+            (void)C;
+            line(d, std::string(b == 0 ? "if" : "} else if") + " (" + test + ") {");
+            for (const auto& x2 : binds) line(d + 1, x2);
+            stmts(br.body, d + 1, into);
+            if (b + 1 == e.branches.size()) line(d, "}");
+        }
+    }
+};
+
+}  // namespace
+
+std::string structured_while(const Program& p, const std::string& name) {
+    Printer pr{p, name};
+    for (std::size_t i = 0; i < p.funs.size(); ++i) {
+        const Fun& f = p.funs[i];
+        std::string ps;
+        for (const auto& x : f.params) ps += (ps.empty() ? "" : ", ") + x;
+        pr.o << "private function " << fun_ident(p, i, name) << "(" << ps << ")" << (f.recursive ? "   // recursive" : "") << "\n{\n";
+        if (p.proposition && i == 0) pr.o << "  return 1;   // a proposition: its proof is erased\n";
+        else pr.stmts(f.body, 1, "");
+        pr.o << "}\n";
+    }
+    return pr.o.str();
+}
+
+std::string structured_cpp(const Program& p, const std::string& entry) {
+    Printer pr{p, entry, true};
+    // the functions, declared first (they may call each other)
+    for (std::size_t i = 0; i < p.funs.size(); ++i) {
+        std::string ps;
+        for (std::size_t k = 0; k < p.funs[i].params.size(); ++k) ps += ", Number";
+        pr.o << "Number " << entry << "_f" << i << "(Ctx&" << ps << ");\n";
+    }
+    for (std::size_t i = 0; i < p.funs.size(); ++i) {
+        const Fun& f = p.funs[i];
+        std::string ps;
+        for (const auto& x : f.params) ps += ", Number v_" + x;
+        pr.o << "Number " << entry << "_f" << i << "(Ctx& ctx" << ps << ") {   // " << f.name << "\n  ctx.steps += 1;\n";
+        Printer body{p, entry, true};
+        if (p.proposition && i == 0) body.o << "  return Number(1);\n";
+        else body.stmts(f.body, 1, "");
+        pr.o << body.o.str() << "  return Number(0);\n}\n";
+    }
+    // the entry: a natural number floor(max(0, x)), a structured value as it is
+    pr.o << "Number " << entry << "(Ctx& ctx, std::vector<Number> args) {\n";
+    pr.o << "  for (auto& a : args) if (!a.data()) a = orch::ap(ctx, mdf::Fn::floor, {orch::ap(ctx, mdf::Fn::max, {a, Number(0)}, \"\")}, \"\");\n";
+    pr.o << "  while (args.size() < " << p.funs[0].params.size() << ") args.push_back(Number(0));\n";
+    std::string as;
+    for (std::size_t k = 0; k < p.funs[0].params.size(); ++k) as += ", args[" + std::to_string(k) + "]";
+    pr.o << "  return " << entry << "_f0(ctx" << as << ");\n}\n";
+    return pr.o.str();
 }
 
 Program extract(const christine::Env& env, const std::string& name, std::size_t arity) {
@@ -2170,6 +2414,8 @@ public:
 
     std::vector<PrivateFunction> run() {
         compile_modules();
+        expose_types();
+        resolve_data(s_);
         for (auto& svc : s_.services) {
             svc_ = &svc;
             for (auto& f : svc.functions) {
@@ -2205,6 +2451,46 @@ private:
             throw ParseError(pos.line, pos.column, what, at, pos.file);
         }
         throw ParseError(line, col, what, at);
+    }
+
+    /// The inductive types of the modules (the prelude's included) that are data -- not numbers
+    /// (Peano), not enumerations, not propositions --, as data types of the services' While:
+    /// Type.Ctor(fields), passed to and returned by the Christine functions (their codes there)
+    void expose_types() {
+        std::set<std::string> have;
+        for (const auto& t : s_.types) have.insert(t.name);
+        for (const auto& c : mods_.compiled)
+            for (const auto& [full, ind] : c.env.env.map()) {
+                if (!ind || ind->constrs.empty() || is_prop_name(ind->name)) continue;
+                const std::string name = short_name(full);
+                if (have.contains(name)) continue;
+                TypeDecl t;
+                t.name = name;
+                t.christine = full;
+                std::size_t nonempty = 0, recursive = 0;
+                for (const auto& ctor : ind->constrs) {
+                    TypeDecl::Ctor k;
+                    k.name = short_name(ctor.name);
+                    T ty = ctor.type;
+                    for (std::size_t i = 0; i < ind->params.size() && christine::is(ty, NK::Pi); ++i) ty = ty->b;
+                    for (; christine::is(ty, NK::Pi); ty = ty->b) {
+                        const T h = head_of(ty->a);
+                        const bool rec = (christine::is(h, NK::Var) && christine::names_match(h->name, ind->name)) ||
+                                         (christine::is(h, NK::Inductive) && christine::names_match(h->ind->name, ind->name));
+                        if (rec) ++recursive;
+                        // (a type or a proof: not a field)
+                        if (christine::is(ty->a, NK::Universe)) continue;
+                        k.payload.push_back(christine::pretty(ty->a));
+                    }
+                    if (!k.payload.empty()) ++nonempty;
+                    t.ctors.push_back(k);
+                }
+                const bool peano = t.ctors.size() == 2 && nonempty == 1 && recursive == 1 &&
+                                   (t.ctors[0].payload.size() + t.ctors[1].payload.size()) == 1;
+                if (nonempty == 0 || peano) continue;  // (an enumeration, a Peano number: numbers)
+                have.insert(name);
+                s_.types.push_back(std::move(t));
+            }
     }
 
     void compile_modules() {
@@ -2360,6 +2646,7 @@ private:
     Expr expr(Expr e, std::vector<Statement>& before, int line) {
         for (auto& k : e.kids) k = expr(k, before, line);
         if (e.kind != Expr::Kind::apply || language_function(e.target.name)) return e;
+        if (e.ext) return e;  // (a construction, a projection, a test of a structured value; a call already compiled)
         // a Christine call: its code before the statement, its result in a private local
         const std::string name = e.target.name;
         std::optional<Program> prog;
@@ -2428,15 +2715,12 @@ private:
             run->m = m;
             run->bm = std::make_unique<BlockMachine>(run->m);
             run->proposition = prog->proposition;
-            auto go = [run](const std::vector<mdf::Number>& xs) -> std::pair<BigInt, std::size_t> {
+            auto program = std::make_shared<const Program>(*prog);
+            auto go = [run, program](const std::vector<mdf::Number>& xs) -> std::pair<BigInt, std::size_t> {
                 if (run->proposition) return {BigInt(1), 0};
                 std::vector<BigInt> args;
-                for (const auto& x : xs) {
-                    // a natural number: floor(max(0, x))
-                    if (x.sign() <= 0) args.emplace_back(0);
-                    else if (auto q = x.exact()) args.push_back(q->floor());
-                    else args.push_back(BigInt::parse(std::to_string(static_cast<long long>(std::floor(x.to_double())))));
-                }
+                // a natural number: floor(max(0, x)); a structured value (Type.Ctor(…)): its code
+                for (const auto& x : xs) args.push_back(code_of(*program, x));
                 std::lock_guard<std::mutex> g(run->mu);
                 if (auto it = run->memo.find(args); it != run->memo.end()) return it->second;
                 return run->memo[args] = run->bm->run(args);
@@ -2444,9 +2728,21 @@ private:
             auto x = std::make_shared<mdf::Extern>();
             x->name = name;
             x->arity = e.kids.size();
-            x->natural = true;
-            x->apply = [go](const std::vector<mdf::Number>& xs) { return mdf::Safe{mdf::Number(go(xs).first), 1, {}}; };
-            x->cost = [go](const std::vector<mdf::Number>& xs) { return go(xs).second; };
+            x->natural = prog->result_ind < 0 || prog->inds[static_cast<std::size_t>(prog->result_ind)].enc != Ind::Enc::general;
+            x->apply = [go, program](const std::vector<mdf::Number>& xs) {
+                try {
+                    return mdf::Safe{value_of(*program, program->result_ind, go(xs).first), 1, {}};
+                } catch (const std::exception& e) {
+                    return mdf::Safe{mdf::Number(0), 0, e.what()};
+                }
+            };
+            x->cost = [go](const std::vector<mdf::Number>& xs) -> std::size_t {
+                try {
+                    return go(xs).second;
+                } catch (const std::exception&) {
+                    return 0;
+                }
+            };
             ext = x;
         }
         // what the IDE shows and the generated code runs: the private function (once per service and name)
@@ -2479,6 +2775,8 @@ private:
             }
             const Compiled code = to_while(*prog, m, cert, "", params, result);
             pf.code = code.text;
+            pf.structured = structured_while(*prog, name);
+            pf.cpp = structured_cpp(*prog, "@ENTRY@");
             pf.decl = code.decl;
             pf.locals = code.locals;
             pf.blocks = cert.blocks;

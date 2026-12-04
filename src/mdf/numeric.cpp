@@ -2,6 +2,8 @@
 // GNU GPL v3 or later (see COPYING).
 #include "mdf/numeric.hpp"
 
+#include <cctype>
+
 #include <algorithm>
 #include <charconv>
 #include <cmath>
@@ -414,12 +416,14 @@ Number Number::real(double d) {
 }
 
 Number::Kind Number::kind() const noexcept {
+    if (is_data()) return Kind::Data;
     if (auto b = std::get_if<BigInt>(&v_)) return b->is_negative() ? Kind::Int : Kind::Nat;
     if (std::holds_alternative<Rational>(v_)) return Kind::Rat;
     return Kind::Real;
 }
 
 bool Number::is_integer() const noexcept {
+    if (is_data()) return false;
     if (std::holds_alternative<BigInt>(v_)) return true;
     if (std::holds_alternative<Rational>(v_)) return false;
     const double d = std::get<double>(v_);
@@ -427,6 +431,7 @@ bool Number::is_integer() const noexcept {
 }
 
 int Number::sign() const noexcept {
+    if (is_data()) return 0;
     if (auto b = std::get_if<BigInt>(&v_)) return b->sign();
     if (auto q = std::get_if<Rational>(&v_)) return q->sign();
     const double d = std::get<double>(v_);
@@ -440,12 +445,19 @@ std::optional<Rational> Number::exact() const {
 }
 
 double Number::to_double() const {
+    if (is_data()) return 0.0;  // (not a number: arithmetic on it is inadmissible)
     if (auto b = std::get_if<BigInt>(&v_)) return b->to_double();
     if (auto q = std::get_if<Rational>(&v_)) return q->to_double();
     return std::get<double>(v_);
 }
 
 std::string Number::to_string() const {
+    if (const Data* d = data()) {
+        std::string s;
+        for (const auto& f : d->fields) s += (s.empty() ? "" : ", ") + f.to_string();
+        if (d->tag.empty()) return "(" + s + ")";
+        return d->fields.empty() ? d->tag : d->tag + "(" + s + ")";
+    }
     if (auto b = std::get_if<BigInt>(&v_)) return b->to_string();
     if (auto q = std::get_if<Rational>(&v_)) return q->to_string();
     char buf[64];
@@ -455,8 +467,79 @@ std::string Number::to_string() const {
     return s;
 }
 
+bool operator==(const Number& a, const Number& b) { return (a <=> b) == 0; }
+
+Number make_data(std::string tag, std::vector<Number> fields) {
+    return Number(std::make_shared<const Data>(Data{std::move(tag), std::move(fields)}));
+}
+
+namespace {
+Number parse_at(const std::string& s, std::size_t& i) {
+    auto skip = [&] {
+        while (i < s.size() && std::isspace(static_cast<unsigned char>(s[i]))) ++i;
+    };
+    auto fields = [&]() {
+        std::vector<Number> out;
+        ++i;  // (
+        skip();
+        if (i < s.size() && s[i] == ')') {
+            ++i;
+            return out;
+        }
+        while (true) {
+            out.push_back(parse_at(s, i));
+            skip();
+            if (i < s.size() && s[i] == ',') {
+                ++i;
+                continue;
+            }
+            if (i < s.size() && s[i] == ')') {
+                ++i;
+                return out;
+            }
+            throw std::invalid_argument("not a value: " + s);
+        }
+    };
+    skip();
+    if (i >= s.size()) throw std::invalid_argument("not a value: " + s);
+    if (s[i] == '(') return make_data("", fields());
+    if (std::isalpha(static_cast<unsigned char>(s[i])) && s.compare(i, 3, "inf") != 0) {
+        std::size_t j = i;
+        while (j < s.size() && (std::isalnum(static_cast<unsigned char>(s[j])) || s[j] == '_' || s[j] == '.')) ++j;
+        std::string tag = s.substr(i, j - i);
+        i = j;
+        skip();
+        if (i < s.size() && s[i] == '(') return make_data(tag, fields());
+        return make_data(tag, {});
+    }
+    std::size_t j = i;
+    while (j < s.size() && (std::isalnum(static_cast<unsigned char>(s[j])) || s[j] == '.' || s[j] == '/' || s[j] == '-' || s[j] == '+')) ++j;
+    const std::string t = s.substr(i, j - i);
+    i = j;
+    if (t.find_first_of(".eEni") != std::string::npos && t.find('/') == std::string::npos) return Number::real(std::stod(t));
+    return Number(Rational::parse(t));
+}
+}  // namespace
+
+Number parse_value(const std::string& text) {
+    std::size_t i = 0;
+    Number v = parse_at(text, i);
+    while (i < text.size() && std::isspace(static_cast<unsigned char>(text[i]))) ++i;
+    if (i != text.size()) throw std::invalid_argument("not a value: " + text);
+    return v;
+}
+
 std::strong_ordering operator<=>(const Number& a, const Number& b) {
     if (a.v_.index() != b.v_.index()) return a.v_.index() <=> b.v_.index();
+    if (auto x = std::get_if<DataP>(&a.v_)) {
+        const Data& p = **x;
+        const Data& q = *std::get<DataP>(b.v_);
+        if (auto c = p.tag <=> q.tag; c != 0) return c;
+        if (p.fields.size() != q.fields.size()) return p.fields.size() <=> q.fields.size();
+        for (std::size_t i = 0; i < p.fields.size(); ++i)
+            if (auto c = p.fields[i] <=> q.fields[i]; c != 0) return c;
+        return std::strong_ordering::equal;
+    }
     if (auto x = std::get_if<BigInt>(&a.v_)) return *x <=> std::get<BigInt>(b.v_);
     if (auto x = std::get_if<Rational>(&a.v_)) return *x <=> std::get<Rational>(b.v_);
     const double x = std::get<double>(a.v_), y = std::get<double>(b.v_);
@@ -464,11 +547,18 @@ std::strong_ordering operator<=>(const Number& a, const Number& b) {
 }
 
 std::partial_ordering Number::compare(const Number& a, const Number& b) {
+    // structured values: equal or not, never ordered
+    if (a.is_data() || b.is_data()) return a == b ? std::partial_ordering::equivalent : std::partial_ordering::unordered;
     if (a.is_exact() && b.is_exact()) return *a.exact() <=> *b.exact();
     return a.to_double() <=> b.to_double();
 }
 
 std::size_t Number::hash() const noexcept {
+    if (const Data* d = data()) {
+        std::size_t h = mix(4, std::hash<std::string>{}(d->tag));
+        for (const auto& f : d->fields) h = mix(h, f.hash());
+        return h;
+    }
     if (auto b = std::get_if<BigInt>(&v_)) return mix(1, b->hash());
     if (auto q = std::get_if<Rational>(&v_)) return mix(2, q->hash());
     return mix(3, std::hash<double>{}(std::get<double>(v_)));
@@ -480,6 +570,7 @@ const char* kind_name(Number::Kind k) noexcept {
         case Number::Kind::Int: return "Int";
         case Number::Kind::Rat: return "Rat";
         case Number::Kind::Real: return "Real";
+        case Number::Kind::Data: return "Data";
     }
     return "?";
 }

@@ -1041,6 +1041,28 @@ static void test_ide() {
           c.find("@startuml") != std::string::npos && c.find("\"pairs\":[") != std::string::npos);
 }
 
+// Data types: tagged unions and tuples in the variables, locals, parameters, results and ontology
+// fields (records); match, is, projections; and the general inductives of a Christine module.
+static void test_data_types() {
+    const spec::Specification s = spec::parse(read("data_types.orch"));
+    CHECK(s.types.size() == 2 && s.types[0].ctors.size() == 3 && s.types[1].tuple.size() == 2);
+    CHECK(s.field_datatypes.size() == 2);
+    const auto r = spec::run(s);
+    if (!r.certified) std::cerr << r.to_string();
+    CHECK(r.certified && r.intents.size() == 2 && r.intents[0].outputs == (std::vector<std::string>{"12"}) &&
+          r.intents[1].outputs == (std::vector<std::string>{"12"}));
+    // a constructor of no declared type: refused where it is written
+    const std::string text = read("data_types.orch");
+    CHECK(parse_fails_at(replace(text, "s := Shape.empty;", "s := Shape.square;"), 21));
+    // arithmetic on a data value: refused where it is written; on a field (a projection), fine
+    CHECK(parse_fails_at(replace(text, "a := 3 * r * r;", "a := 3 * s;"), 34));
+    CHECK(parse_fails_at(replace(text, "s is Shape.empty", "s is Shape.square"), 38));
+    // the general inductives of a Christine module (list) as data types of the services
+    const auto l = spec::run(spec::parse(read("christine_lists.orch")));
+    if (!l.certified) std::cerr << l.to_string();
+    CHECK(l.certified && l.intents.size() == 1 && l.intents[0].outputs == (std::vector<std::string>{"19"}));
+}
+
 int main() {
     test_parser();
     test_inject();
@@ -1061,6 +1083,7 @@ int main() {
     test_control();
     test_house();
     test_ide();
+    test_data_types();
     if (failures) {
         std::cerr << failures << " failure(s)\n";
         return 1;

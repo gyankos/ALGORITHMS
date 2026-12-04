@@ -16,6 +16,7 @@
 #include <string>
 #include <string_view>
 #include <utility>
+#include <memory>
 #include <variant>
 #include <vector>
 
@@ -112,20 +113,33 @@ private:
     BigInt den_;
 };
 
-/// A value of the numeric tower.
+class Number;
+/// A structured value of the extended While language: a tuple (no tag; the unit is the empty
+/// tuple) or a value of a tagged union, its tag the qualified constructor "Type.Ctor" and its
+/// fields the constructor's payload.  Immutable, shared.
+struct Data;
+using DataP = std::shared_ptr<const Data>;
+
+/// A value of the numeric tower -- or a structured value (Data: tuples and tagged unions, for
+/// the inductive types; not a number: arithmetic on it is inadmissible).
 class Number {
 public:
-    enum class Kind { Nat, Int, Rat, Real };
+    enum class Kind { Nat, Int, Rat, Real, Data };
 
     Number() : v_(BigInt{}) {}
     Number(long long v) : v_(BigInt(v)) {}  // NOLINT
     Number(BigInt v) : v_(std::move(v)) {}  // NOLINT
     Number(Rational q);                     // NOLINT: stored as BigInt when integral
+    Number(DataP d) : v_(std::move(d)) {}  // NOLINT: a structured value
     /// A Real (inexact) value; the double must be finite (throws std::domain_error otherwise).
     static Number real(double d);
 
     Kind kind() const noexcept;
-    bool is_exact() const noexcept { return !std::holds_alternative<double>(v_); }
+    /// an exact number (Nat, Int, Rat): not a Real, not a structured value
+    bool is_exact() const noexcept { return std::holds_alternative<BigInt>(v_) || std::holds_alternative<Rational>(v_); }
+    bool is_data() const noexcept { return std::holds_alternative<DataP>(v_); }
+    /// the structured value (nullptr for a number)
+    const Data* data() const noexcept { auto p = std::get_if<DataP>(&v_); return p ? p->get() : nullptr; }
     bool is_integer() const noexcept;  ///< exact integer, or a Real with no fractional part
     int sign() const noexcept;
     bool is_zero() const noexcept { return sign() == 0; }
@@ -138,18 +152,28 @@ public:
     /// "3", "-3", "7/2", "0.5" (Reals in shortest round-trip form, always with '.', 'e' or "inf").
     std::string to_string() const;
 
-    friend bool operator==(const Number& a, const Number& b) = default;  ///< structural (kind and value)
+    friend bool operator==(const Number& a, const Number& b);  ///< structural (kind and value)
     /// Structural total order: exact before Real, then by value.
     friend std::strong_ordering operator<=>(const Number& a, const Number& b);
     /// Numeric comparison across kinds (exact vs exact exactly, otherwise as doubles).
     static std::partial_ordering compare(const Number& a, const Number& b);
     std::size_t hash() const noexcept;
 
-    const std::variant<BigInt, Rational, double>& raw() const noexcept { return v_; }
+    const std::variant<BigInt, Rational, double, DataP>& raw() const noexcept { return v_; }
 
 private:
-    std::variant<BigInt, Rational, double> v_;
+    std::variant<BigInt, Rational, double, DataP> v_;
 };
+
+struct Data {
+    std::string tag;              ///< "Type.Ctor"; "" for a tuple
+    std::vector<Number> fields;   ///< the payload (a tuple's components)
+};
+/// Type.Ctor(fields), or a tuple (tag "")
+Number make_data(std::string tag, std::vector<Number> fields);
+/// A value as Number::to_string writes it: a number ("3", "-7/2", "0.5"), a tuple "(1, (2, 3))",
+/// a tagged value "Tree.node(Tree.leaf, 3, Tree.leaf)" or "Tree.leaf".  Throws std::invalid_argument.
+Number parse_value(const std::string& text);
 
 const char* kind_name(Number::Kind k) noexcept;
 

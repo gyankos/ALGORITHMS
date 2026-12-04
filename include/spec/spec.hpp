@@ -160,12 +160,31 @@ struct Statement {
 
 // ---------------------------------------------------------------- declarations
 
+/// A data type (an extension of While for the inductive types): a tagged union of constructors,
+/// each with its payload's types -- its values Type.Ctor(e1, …), tested with `e is Type.Ctor`,
+/// taken apart by `match` --, or a tuple type (T1 * … * Tn), its values (e1, …, en), projected by
+/// e.i (from 0).  A type in a declaration is a native type, a data type's name, or a tuple type.
+struct TypeDecl {
+    std::string name;
+    struct Ctor {
+        std::string name;
+        std::vector<std::string> payload;  ///< the types of its fields (as written)
+    };
+    std::vector<Ctor> ctors;          ///< a tagged union
+    std::vector<std::string> tuple;   ///< a tuple type (no constructor)
+    std::string christine;            ///< from a Christine module's inductive (its name there), "" if declared
+    int line = 0;
+    std::string to_string() const;
+};
+
 struct Variable {
     std::string name;
     onto::NativeType type = onto::NativeType::DOUBLE;
     std::optional<Rational> init;
     std::optional<Interval> range;
     bool exact = false;
+    std::string datatype;  ///< a data type (its name, or a tuple type): "" for a native type
+    std::string init_data;  ///< the initial value of a data type, as written (Tree.leaf, (0, 0))
 };
 
 struct Location {
@@ -177,6 +196,7 @@ struct Parameter {
     std::string name;
     onto::NativeType type = onto::NativeType::DOUBLE;
     std::optional<std::string> concept_name;  ///< a record parameter
+    std::string datatype;  ///< a data type (a structured value; aligned as an opaque value): "" for a native type
 };
 
 struct ContractItem {
@@ -191,6 +211,7 @@ struct FunctionDecl {
     std::string name;
     std::vector<Parameter> params;
     std::optional<onto::NativeType> result_type;
+    std::string result_datatype;  ///< a data type of the result ("" native)
     std::vector<ContractItem> contract;
     std::vector<Statement> body;
     int line = 0;
@@ -203,6 +224,7 @@ struct Service {
     std::string name, location;
     std::optional<std::string> ontology;
     std::vector<std::pair<std::string, onto::NativeType>> locals;
+    std::map<std::string, std::string> local_datatypes;          ///< a local of a data type ↦ the type
     std::vector<std::pair<std::string, std::string>> records;  ///< name ↦ concept
     std::vector<FunctionDecl> functions;
     std::size_t close = 0;  ///< the offset of its closing brace in the source
@@ -211,6 +233,7 @@ struct Service {
 struct OntologyDecl {
     std::string name;
     std::string text;  ///< in the barbara syntax, for onto::Ontology::parse
+    std::string written;  ///< as written (its fields of a data type by their types' names)
 };
 
 /// A user's request: a client asking service.function on its own data.
@@ -382,6 +405,9 @@ struct Specification {
     std::vector<Generate> generates;
     std::vector<Axiom> tbox;
     std::vector<ChristineModule> christine;
+    std::vector<TypeDecl> types;  ///< the data types (declared, and the Christine modules' inductives)
+    /// the ontologies' fields of a data type: "Ontology/Concept.Field" ↦ the type (to onto, an opaque STRING)
+    std::map<std::string, std::string> field_datatypes;
     std::size_t tbox_bound = 5;  ///< the largest interpretation the reasoner searches
     std::vector<Declaration> declarations;     ///< in the text parsed
     std::shared_ptr<const Source> source;      ///< the files, when parsed from a Source
@@ -390,6 +416,9 @@ struct Specification {
 /// Parse a specification; throws ParseError (line:column: what).  The text may not contain
 /// injections (expand it first); parse(Source) reports errors at their file's line and column.
 Specification parse(const std::string& text);
+/// The constructors of the data types (s.types): T.C(…) and T.C, parsed as calls and names, become
+/// constructions (done by the parser; again once more types are known: the Christine modules')
+void resolve_data(Specification& s);
 Specification parse(const Source& source);
 Specification parse_file(const std::string& path);
 /// The keywords of the language (never identifiers).
@@ -543,6 +572,12 @@ struct PrivateFunction {
     std::shared_ptr<const FunctionDecl> decl;
     std::vector<std::string> locals;
     amb::cost::Cost blocks;  ///< the certified bound, in @0, @1, …
+    /// the program as structured, recursive While (match on the tags, Type.Ctor(…), calls of its
+    /// own functions: recursion is allowed in private functions, their termination certified)
+    std::string structured;
+    /// the same as C++ over the generated project's runtime (orch::Number, its structured values):
+    /// its functions, and the entry `NAME(Ctx&, std::vector<Number>)` (NAME the placeholder)
+    std::string cpp;
 };
 
 /// A function (or a client) as a parametric automaton, FRA-style: its parameters and locals are

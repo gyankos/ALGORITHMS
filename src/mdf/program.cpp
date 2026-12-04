@@ -143,6 +143,7 @@ List<nat> FVe(const Expr& e) {
     const auto& n = e.node();
     if (auto p = std::get_if<Expr::Var>(&n)) return {p->id};
     if (auto a = std::get_if<Expr::App>(&n)) {  // extension: like Val, folded over the arguments
+        if (a->args.empty()) return {};  // (a constant: a constructor with no field, the unit)
         List<nat> acc = FVe(a->args.front());
         for (std::size_t k = 1; k < a->args.size(); ++k) acc = union_(nat_eq, acc, FVe(a->args[k]));
         return acc;
@@ -172,6 +173,7 @@ List<nat> FV(const IdxStm& s) {
 
 List<Expr> AExp_a(const Expr& e) {
     if (const auto* a = std::get_if<Expr::App>(&e.node())) {  // extension: a non-trivial expression, like Val
+        if (a->args.empty()) return {};  // (a constant)
         List<Expr> acc = AExp_a(a->args.front());
         for (std::size_t k = 1; k < a->args.size(); ++k) acc = union_(expr_eq, acc, AExp_a(a->args[k]));
         return union_(expr_eq, List<Expr>{e}, acc);

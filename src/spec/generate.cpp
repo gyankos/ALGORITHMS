@@ -1,6 +1,7 @@
 // formallogic -- code generation from the requirements (see generate.hpp).
 // GNU GPL v3 or later (see COPYING).
 #include "spec/generate.hpp"
+#include "mdf/data.hpp"
 
 #include <algorithm>
 #include <deque>
@@ -356,6 +357,12 @@ std::string interval_text(const Interval& r) {
 // ================================================================ printing (the concrete syntax)
 
 namespace {
+/// e is Type.Ctor: the test of a tag (a builtin compared with 1)
+bool is_tag_test(const Cond& c) {
+    return c.kind == Cond::Kind::compare && c.op == "==" && c.sides.size() == 2 && c.sides[0].kind == Expr::Kind::apply && c.sides[0].ext &&
+           c.sides[0].ext->builtin == mdf::Extern::Builtin::test && !c.sides[0].kids.empty();
+}
+
 std::string expr_text(const Expr& e) {
     switch (e.kind) {
         case Expr::Kind::number: {
@@ -371,6 +378,11 @@ std::string expr_text(const Expr& e) {
             return "(" + expr_text(e.kids[0]) + " " + e.op + " " + expr_text(e.kids[1]) + ")";
         }
         case Expr::Kind::apply: {
+            if (e.ext && e.ext->builtin != mdf::Extern::Builtin::none) {
+                std::vector<std::string> as;
+                for (const auto& k : e.kids) as.push_back(expr_text(k));
+                return mdf::data::show(*e.ext, as);
+            }
             std::string a;
             for (const auto& k : e.kids) a += (a.empty() ? "" : ", ") + expr_text(k);
             return e.target.name + "(" + a + ")";
@@ -382,7 +394,9 @@ std::string cond_text(const Cond& c) {
     switch (c.kind) {
         case Cond::Kind::tt: return "true";
         case Cond::Kind::ff: return "false";
-        case Cond::Kind::compare: return expr_text(c.sides[0]) + " " + c.op + " " + expr_text(c.sides[1]);
+        case Cond::Kind::compare:
+            if (is_tag_test(c)) return expr_text(c.sides[0].kids[0]) + " is " + c.sides[0].ext->tag;
+            return expr_text(c.sides[0]) + " " + c.op + " " + expr_text(c.sides[1]);
         case Cond::Kind::member: return expr_text(c.sides[0]) + " in " + interval_text(c.range);
         case Cond::Kind::negation: return "!(" + cond_text(c.kids[0]) + ")";
         case Cond::Kind::conjunction:
@@ -448,10 +462,11 @@ std::string print(const FunctionDecl& f, int indent) {
     o << pad << "function " << f.name << "(";
     for (std::size_t i = 0; i < f.params.size(); ++i) {
         const auto& p = f.params[i];
-        o << (i ? ", " : "") << p.name << " : " << (p.concept_name ? "concept \"" + *p.concept_name + "\"" : std::string(onto::to_string(p.type)));
+        o << (i ? ", " : "") << p.name << " : "
+          << (p.concept_name ? "concept \"" + *p.concept_name + "\"" : !p.datatype.empty() ? p.datatype : std::string(onto::to_string(p.type)));
     }
     o << ")";
-    if (f.result_type) o << " -> " << onto::to_string(*f.result_type);
+    if (f.result_type) o << " -> " << (f.result_datatype.empty() ? std::string(onto::to_string(*f.result_type)) : f.result_datatype);
     o << "\n";
     for (const auto& c : f.contract) {
         o << pad << "  ";
@@ -477,8 +492,9 @@ std::string print(const Location& l) {
     if (l.variables.empty()) return "location " + l.name + ";\n";
     o << "location " << l.name << " {\n";
     for (const auto& v : l.variables) {
-        o << "  var " << v.name << " : " << onto::to_string(v.type);
+        o << "  var " << v.name << " : " << (v.datatype.empty() ? std::string(onto::to_string(v.type)) : v.datatype);
         if (v.init) o << " = " << expr_text(number(*v.init));
+        if (!v.init_data.empty()) o << " = " << v.init_data;
         if (v.range) o << " in " << interval_text(*v.range) << (v.exact ? " exact" : "");
         o << ";\n";
     }
@@ -489,7 +505,10 @@ std::string print(const Location& l) {
 std::string print(const Service& s) {
     std::ostringstream o;
     o << "service " << s.name << " at " << s.location << (s.ontology ? " ontology \"" + *s.ontology + "\"" : "") << " {\n";
-    for (const auto& [n, t] : s.locals) o << "  local " << n << " : " << onto::to_string(t) << ";\n";
+    for (const auto& [n, t] : s.locals) {
+        const auto d = s.local_datatypes.find(n);
+        o << "  local " << n << " : " << (d != s.local_datatypes.end() ? d->second : std::string(onto::to_string(t))) << ";\n";
+    }
     for (const auto& [n, c] : s.records) o << "  record " << n << " : \"" << c << "\";\n";
     for (const auto& f : s.functions) o << print(f, 2);
     o << "}\n";

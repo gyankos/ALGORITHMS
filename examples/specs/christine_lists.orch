@@ -1,0 +1,24 @@
+architecture Lists;
+christine {
+Module L.
+Fixpoint upto (n : nat) : list nat := match n with | Zero => nil nat | Succ k => cons nat k (upto k) end.
+Fixpoint sum (l : list nat) : nat := match l with | nil => Zero | cons x xs => plus x (sum xs) end.
+}
+location Here;
+service Calc at Here {
+  local l : list;
+  local s : INTEGER;
+  local h : INTEGER;
+  function f(n : INTEGER) -> INTEGER
+    requires n in [0, 5] exact;
+  {
+    l := L.upto(n);
+    match l {
+      list.cons(x, rest) => { h := x; }
+      list.nil => { h := 0; }
+    }
+    s := L.sum(list.cons(10, l));
+    return s + h;
+  }
+}
+intent u : Calc.f(4);

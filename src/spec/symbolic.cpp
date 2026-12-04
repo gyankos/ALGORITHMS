@@ -64,21 +64,49 @@ Dnf both(const Dnf& a, const Dnf& b) {
 
 bool feasible(const Conj& c);
 
-/// the symbolic evaluation: values by cases (a case: its constraints, its value)
+/// the symbolic evaluation: values by cases (a case: its constraints, its value -- a linear
+/// expression, or a structured value)
 struct Case {
     Conj when;
     Linear value;
+    SDataP data;
 };
+
+/// a structured value of the numeric tower, in the registry (its numbers exact, or fresh)
+SDataP sdata_of(const mdf::Number& v) {
+    const mdf::Data* d = v.data();
+    if (!d) return nullptr;
+    auto out = std::make_shared<SData>();
+    out->tag = d->tag;
+    for (const auto& f : d->fields) {
+        SVal x;
+        if (f.is_data()) x.data = sdata_of(f);
+        else if (auto q = f.exact()) x.lin = num(*q);
+        out->fields.push_back(x);
+    }
+    return out;
+}
+
+/// the parameters a structured value holds
+void params_of(const SDataP& d, std::set<std::string>& out) {
+    if (!d) return;
+    for (const auto& f : d->fields) {
+        for (const auto& [y, c] : f.lin.coef) out.insert(y);
+        params_of(f.data, out);
+    }
+}
 
 class Eval {
 public:
     Eval(const std::map<amb::nat, Linear>& store, const std::set<std::string>& reals, int& fresh, std::set<std::string>& approx,
-         const Conj* pc = nullptr)
-        : store_(store), reals_(reals), fresh_(fresh), approx_(approx), pc_(pc) {}
+         const Conj* pc = nullptr, const std::map<amb::nat, SDataP>* data = nullptr)
+        : store_(store), reals_(reals), fresh_(fresh), approx_(approx), pc_(pc), data_(data) {}
 
     std::vector<Case> expr(const mdf::Expr& e) {
         const auto& n = e.node();
         if (auto v = std::get_if<mdf::Expr::Var>(&n)) {
+            if (data_)
+                if (auto d = data_->find(v->id); d != data_->end()) return {Case{{}, {}, d->second}};
             auto it = store_.find(v->id);
             if (it == store_.end()) return {Case{{}, havoc("an undefined register")}};
             return {Case{{}, it->second}};
@@ -96,6 +124,10 @@ public:
                 for (const auto& y : b) {
                     Conj w = x.when;
                     w.insert(w.end(), y.when.begin(), y.when.end());
+                    if (x.data || y.data) {
+                        out.push_back({w, havoc("arithmetic on a structured value")});
+                        continue;
+                    }
                     switch (v->op) {
                         case mdf::Aop::sum: out.push_back({w, add(x.value, y.value)}); break;
                         case mdf::Aop::dif: out.push_back({w, add(x.value, y.value, Q(-1))}); break;
@@ -111,6 +143,10 @@ public:
         const auto& a = std::get<mdf::Expr::App>(n);
         std::vector<std::vector<Case>> args;
         for (const auto& x : a.args) args.push_back(expr(x));
+        if (a.ext && a.ext->builtin != mdf::Extern::Builtin::none) return builtin(*a.ext, args);
+        for (const auto& cs : args)
+            for (const auto& c : cs)
+                if (c.data) return {Case{{}, havoc(a.ext ? a.ext->name + " of a structured value" : std::string("a function of a structured value"))}};
         // the cases of the arguments, combined
         std::vector<std::pair<Conj, std::vector<Linear>>> combos{{{}, {}}};
         for (const auto& cs : args) {
@@ -270,6 +306,46 @@ public:
 
 private:
     const std::map<amb::nat, Linear>& store_;
+    const std::map<amb::nat, SDataP>* data_ = nullptr;
+
+    /// the operations on structured values, exactly: construct, project, test (by the cases of
+    /// their arguments); on a value that is not structured (a havoc), a fresh symbol
+    std::vector<Case> builtin(const mdf::Extern& x, const std::vector<std::vector<Case>>& args) {
+        using B = mdf::Extern::Builtin;
+        std::vector<std::pair<Conj, std::vector<SVal>>> combos{{{}, {}}};
+        for (const auto& cs : args) {
+            std::vector<std::pair<Conj, std::vector<SVal>>> next;
+            for (const auto& [w, vs] : combos)
+                for (const auto& c : cs) {
+                    Conj w2 = w;
+                    w2.insert(w2.end(), c.when.begin(), c.when.end());
+                    auto v2 = vs;
+                    v2.push_back(SVal{c.value, c.data});
+                    next.push_back({w2, v2});
+                }
+            combos = std::move(next);
+        }
+        std::vector<Case> out;
+        for (const auto& [w, vs] : combos) {
+            switch (x.builtin) {
+                case B::construct: out.push_back({w, {}, std::make_shared<const SData>(SData{x.tag, vs})}); break;
+                case B::project: {
+                    const SDataP& d = vs.empty() ? nullptr : vs[0].data;
+                    if (!d || x.index >= d->fields.size()) out.push_back({w, havoc("a projection of an unknown value")});
+                    else out.push_back({w, d->fields[x.index].lin, d->fields[x.index].data});
+                    break;
+                }
+                case B::test: {
+                    const SDataP& d = vs.empty() ? nullptr : vs[0].data;
+                    if (!d) out.push_back({w, havoc("the tag of an unknown value")});
+                    else out.push_back({w, num(Q(d->tag == x.tag ? 1 : 0))});
+                    break;
+                }
+                default: out.push_back({w, havoc("unreachable")}); break;
+            }
+        }
+        return out;
+    }
     const std::set<std::string>& reals_;
     int& fresh_;
     std::set<std::string>& approx_;
@@ -360,6 +436,7 @@ std::string key_of(const State& s) {
     std::ostringstream o;
     o << s.ctrl << "|";
     for (const auto& [r, v] : s.store) o << r << "=" << v.to_string() << ";";
+    for (const auto& [r, d] : s.data) o << r << "=" << SVal{{}, d}.to_string() << ";";
     std::set<std::string> cs;
     for (const auto& c : s.pc) cs.insert(c.to_string());
     o << "|";
@@ -502,7 +579,7 @@ std::optional<bool> holds(const State& s, const mdf::BExpr& b) {
     int fresh = 1000000;
     std::set<std::string> approx;
     const std::set<std::string> reals;
-    Eval ev(s.store, reals, fresh, approx, &s.pc);
+    Eval ev(s.store, reals, fresh, approx, &s.pc, &s.data);
     const Dnf neg = ev.cond(b, false);
     if (!approx.empty()) return std::nullopt;
     // b holds for every instance iff pc ∧ ¬b has none
@@ -521,6 +598,14 @@ std::string witness(const State& s) {
     for (const auto& [x, v] : *p)
         if (x.rfind("$h", 0) != 0) out += (out.empty() ? "" : ", ") + x.substr(1) + " = " + v.to_string();
     return out;
+}
+
+std::string SVal::to_string() const {
+    if (!data) return lin.to_string();
+    std::string s;
+    for (const auto& f : data->fields) s += (s.empty() ? "" : ", ") + f.to_string();
+    if (data->tag.empty()) return "(" + s + ")";
+    return data->fields.empty() ? data->tag : data->tag + "(" + s + ")";
 }
 
 std::string witness(const Lts& l, const std::vector<std::size_t>& steps) {
@@ -570,9 +655,11 @@ Lts explore(const amb::P& system, const amb::Defs& defs, const amb::RegisterTabl
         std::set<amb::nat> keep = live->of(*p.term);
         keep.insert(observed.begin(), observed.end());
         for (auto it = p.store.begin(); it != p.store.end();) it = keep.contains(it->first) ? std::next(it) : p.store.erase(it);
+        for (auto it = p.data.begin(); it != p.data.end();) it = keep.contains(it->first) ? std::next(it) : p.data.erase(it);
         std::set<std::string> held;
         for (const auto& [x, v] : p.store)
             for (const auto& [y, c] : v.coef) held.insert(y);
+        for (const auto& [x, d] : p.data) params_of(d, held);
         std::set<std::string> gone;
         for (const auto& c : p.pc)
             for (const auto& [y, k] : c.e.coef)
@@ -598,12 +685,12 @@ Lts explore(const amb::P& system, const amb::Defs& defs, const amb::RegisterTabl
                 }
                 // (an atom on a register with no value here: nothing to split on -- a fresh symbol)
                 bool defined = true;
-                for (amb::nat x : amb::reads(b)) defined = defined && p.store.contains(x);
+                for (amb::nat x : amb::reads(b)) defined = defined && (p.store.contains(x) || p.data.contains(x));
                 if (!defined) {
                     next.push_back(std::move(p));
                     continue;
                 }
-                Eval ev(p.store, real_names, fresh, out.approximations, &p.pc);
+                Eval ev(p.store, real_names, fresh, out.approximations, &p.pc, &p.data);
                 std::size_t before = next.size();
                 for (bool pos : {true, false})
                     for (const auto& c : ev.cond(b, pos)) {
@@ -655,6 +742,7 @@ Lts explore(const amb::P& system, const amb::Defs& defs, const amb::RegisterTabl
     // a parameter not read yet would be forgotten by the fold)
     for (const auto& [x, v] : regs.initial_store())
         if (auto q = v.exact()) init.store[x] = num(*q);
+        else if (v.is_data()) init.data[x] = sdata_of(v);
     std::vector<std::size_t> first;
     pres.clear();
     add_split(init, first);
@@ -694,7 +782,7 @@ Lts explore(const amb::P& system, const amb::Defs& defs, const amb::RegisterTabl
             };
             std::size_t ctrl = 0;
             auto shared = intern(std::move(term), ctrl);
-            std::vector<Branch> bs{{State{shared, cur.store, cur.pc, false, ctrl},
+            std::vector<Branch> bs{{State{shared, cur.store, cur.data, cur.pc, false, ctrl},
                                     amb::step_action(amb::Step{step.rule, step.where, step.text, {}, step.seq, {}}, names)}};
             if (late()) break;
             for (const amb::Effect& e : step.effects) {
@@ -705,7 +793,7 @@ Lts explore(const amb::P& system, const amb::Defs& defs, const amb::RegisterTabl
                         next.push_back(std::move(b));
                         continue;
                     }
-                    Eval ev(b.s.store, real_names, fresh, out.approximations, &b.s.pc);
+                    Eval ev(b.s.store, real_names, fresh, out.approximations, &b.s.pc, &b.s.data);
                     switch (e.kind) {
                         case amb::Effect::Kind::guard: {
                             const std::string shown = " [" + amb::show(*e.cond, names) + "]";
@@ -724,8 +812,14 @@ Lts explore(const amb::P& system, const amb::Defs& defs, const amb::RegisterTabl
                                 Branch n = b;
                                 n.s.pc.insert(n.s.pc.end(), c.when.begin(), c.when.end());
                                 if (!c.when.empty() && !feasible(n.s.pc)) continue;
-                                n.s.store[e.reg] = c.value;
-                                n.label += " {" + names(e.reg) + ":=" + c.value.to_string() + "}";
+                                if (c.data) {
+                                    n.s.data[e.reg] = c.data;
+                                    n.s.store.erase(e.reg);
+                                } else {
+                                    n.s.store[e.reg] = c.value;
+                                    n.s.data.erase(e.reg);
+                                }
+                                n.label += " {" + names(e.reg) + ":=" + SVal{c.value, c.data}.to_string() + "}";
                                 next.push_back(std::move(n));
                             }
                             break;
