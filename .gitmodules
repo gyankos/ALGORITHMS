@@ -10,3 +10,15 @@
 [submodule "submodules/actor-framework"]
 	path = submodules/actor-framework
 	url = https://github.com/actor-framework/actor-framework.git
+[submodule "submodules/IC3ref"]
+	path = submodules/IC3ref
+	url = https://github.com/arbrad/IC3ref
+[submodule "submodules/minisat"]
+	path = submodules/minisat
+	url = https://github.com/niklasso/minisat
+[submodule "submodules/aiger"]
+	path = submodules/aiger
+	url = https://github.com/arminbiere/aiger
+[submodule "submodules/symfpu"]
+	path = submodules/symfpu
+	url = https://github.com/martin-cs/symfpu

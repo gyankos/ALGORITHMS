@@ -73,10 +73,13 @@ struct Options {
     std::map<std::string, Interval> ranges;
     /// decide with machine data (spec/bitprecise.hpp): integers as two's-complement words, ∞ their
     /// limits; exact, by bounded model checking and k-induction on CaDiCaL, in `threads` threads
+    /// (0: IC3 alone), and IC3 (IC3ref) in a child process
     bool machine = false;
     unsigned machine_bits = 64;
+    unsigned float_bits = 64;     ///< a DOUBLE in machine mode: binary64 (or 32: binary32)
     unsigned threads = 2;
-    std::set<std::string> reals;  ///< variables that are floating point (not bit-blasted: unknown)
+    bool ic3 = true;
+    std::set<std::string> reals;  ///< variables that are floating point (machine mode: finite binary64)
 };
 
 enum class Verdict { unsatisfiable, valid, reduced };

@@ -175,40 +175,75 @@ finite; what is not is the data a run may carry through it, because the language
 exact rationals and unbounded integers. Over finite domains (bounded integers, and the machine's
 own integers and floating-point numbers, at most 2⁶⁴ values each) the product of the graph and the
 data is finite, and the question is decidable, though PSPACE-hard in the number of bits: the way to
-it is bit-precise (bounded model checking, k-induction), not enumerating values. That is what
+it is bit-precise (bounded model checking, k-induction, IC3), not enumerating values. That is what
 the machine mode does.
 
 **With machine data** (`orchestrate SPEC --requirements --machine 64`), an `INTEGER` is a
 two's-complement word, and `∞` in a range is the word's maximum (`-∞` its minimum). The
-requirements' graph and the data are unrolled into a SAT problem on CaDiCaL [[5](#ref-biere2024)]:
+requirements' graph and the data become one transition system, in the AIGER format of the
+hardware model-checking competitions: the graph's state and the data are its registers, the step
+taken and the values it writes are its inputs, and "the step is allowed and its data fits" is an
+invariant constraint. Three engines read it:
 
 * *bounded model checking* [[4](#ref-biere1999)] looks for an accepted run of k steps, k = 0, 1, 2, …, and
   returns it with its values;
 * *k-induction* [[16](#ref-sheeran2000)] proves there is none: none within k steps of the start, and no k + 1
   distinct configurations whose last alone is accepting. On a finite system this is complete,
-  though the k it needs can be as large as the system's longest loop-free path.
+  though the k it needs can be as large as the system's longest loop-free path. Both are unrolled
+  into SAT problems on CaDiCaL [[5](#ref-biere2024)];
+* *IC3* [[6](#ref-bradley2011)] proves there is none without unrolling: it builds, frame by frame, an inductive
+  invariant that excludes every accepting configuration, so it does not need that k. It is
+  Bradley's reference implementation, IC3ref, on minisat, run in a child process (`--no-ic3` turns it
+  off; `--threads 0` runs it alone). When it finds an accepting configuration reachable, the run
+  itself still comes from bounded model checking.
+
+Two details, for the reader who checks. A run may end in a state with no way out, but an
+invariant constraint must hold at every step, so the system can also stand still for a step (a
+stutter); bounded model checking at k then finds runs of at most k steps. IC3ref's generalisation of
+a predecessor ignores invariant constraints, so for IC3 they are folded into the circuit, as the
+AIGER tool `aigunconstraint` does: a register remembers that every step so far met them. And
+IC3ref's own AIGER reader passes three running offsets as arguments of one call, whose order C++
+leaves unspecified; compiled by GCC it misplaces inputs, registers and gates, so the bridge reads
+the AIGER itself.
 
 A step's conditions are evaluated exactly, in a word wide enough that no sum overflows; so `x + y >
-65534` has no solution with 16-bit `x` and `y`, and no wrap-around can fake one. Floating-point
-data is not bit-blasted yet: a requirement on a `DOUBLE` is answered unknown, and says so. The way
-there is known: the SMT-LIB theory of IEEE-754 [[8](#ref-brain2015)], reduced to bit-vectors by verified
-circuit encodings [[7](#ref-brain2019)]. BLACK [[12](#ref-geatti2024)] decides LTLf by the same kind of SAT encoding,
-of a tableau rather than of an automaton.
+65534` has no solution with 16-bit `x` and `y`, and no wrap-around can fake one. The values are the
+machine's; the conditions are mathematics on them.
+
+A `DOUBLE` is a binary64 word (`--float 32`: binary32), finite: a range's `∞` is the largest finite
+value, and `NaN` is not a value a condition can speak of. SymFPU [[7](#ref-brain2019)], which writes IEEE-754
+once over any bit-vector back-end, is instantiated over the same circuits, and unpacks each
+float to its exact value times 2¹¹²⁶ (every finite binary64 value times that is an integer). So:
+
+* `x == 0.1` has no solution, 0.1 being no binary64 value, though it has one over the rationals;
+* `1 < x < 1 + 2⁻⁵²` has none, as 1 and 1 + 2⁻⁵² are neighbours; `1 < x < 1 + 2⁻⁵¹` has one;
+* a `DOUBLE` and an `INTEGER` in one condition are compared exactly.
+
+The circuits are checked against the processor: `tests/test_fpu.cpp` builds SymFPU's addition,
+subtraction, multiplication, division, square root, fused multiply-add and comparisons as circuits,
+simulates them on special and random operands in every rounding mode the processor has, binary32
+and binary64, and finds them equal to the processor's results bit for bit (94,240 operations);
+and the unpacking equal to each value's exact rational (6,000 values). Conditions do not use
+these operations (they are exact); the operations are the reference that Christine's `Data.Float`
+is checked against. The SMT-LIB theory of floating point [[8](#ref-brain2015)] is the reference. BLACK
+[[12](#ref-geatti2024)] decides LTLf by the same kind of SAT encoding, of a tableau rather than of an automaton.
 
 **Is it parallel?** Yes, in three ways, all used in practice:
 
-* *the engines*: bounded model checking and k-induction run at the same time (`--threads 2`,
-  the default), each on its own solver, and the first answer stops the other;
+* *the engines*: bounded model checking, k-induction and IC3 run at the same time (`--threads 2`,
+  the default, plus IC3's process), each on its own solver, and the first answer stops the others.
+  IC3 cannot be stopped from inside, so its process is killed; once the other engines have given
+  up, it has five more seconds;
 * *a portfolio*: more threads run bounded model checking with differently configured solvers, as
-  ManySAT does [[13](#ref-hamadi2009)] (`--threads N`). Lemma-sharing portfolios of IC3 [[6](#ref-bradley2011)], the
-  alternative to k-induction that needs no unrolling, of 20 IC3s showed speed-ups of over 300
-  against one IC3 on hardware model-checking benchmarks [[9](#ref-chaki2016)];
+  ManySAT does [[13](#ref-hamadi2009)] (`--threads N`). Lemma-sharing portfolios of 20 IC3s showed speed-ups of
+  over 300 against one IC3 on hardware model-checking benchmarks [[9](#ref-chaki2016)]; here there is one;
 * *the SAT problem itself*: cube-and-conquer splits it into many independent cubes
   [[14](#ref-heule2011)], and distributed solvers such as Mallob scale to about two thousand cores
   [[15](#ref-schreiber2021)]. These are not built in here; a large instance can be handed to them.
 
-`tests/test_reducer.cpp` checks the machine mode at the word's limits with 1, 2 and 4 threads, and
-compares it with the exact decision on the random requirement sets.
+`tests/test_reducer.cpp` checks the machine mode at the word's limits with 1, 2 and 4 threads and
+with IC3 alone, checks that IC3 proves what k-induction cannot within its depth, and compares the
+machine mode, and IC3 alone, with the exact decision on the random requirement sets.
 
 **How far you can trust it.** `tests/test_reducer.cpp` checks every rule, and compares the reducer
 with the automaton on 400 random requirement sets (monadic and Poly-DECLARE, with and without

@@ -1,291 +1,379 @@
 // formallogic -- bit-precise decision (spec/bitprecise.hpp).
+//
+// The requirements' graph and its data become one AIGER 1.9 transition system:
+//   latches   the graph's state (one-hot, reset to the initial state) and the data (uninitialised);
+//   inputs    `idle` (no step: a stutter), the edge taken, and the values a step writes;
+//   invariant constraints   a step leaves the state it is in and its data satisfies the letter's
+//             conditions, evaluated in a word wide enough not to overflow; every value is within
+//             its range and the machine word; exactly one state;
+//   bad       an accepting state.
+// The stutter lets a run end in a state with no way out, as the constraints must hold at every step.
+// Three engines read the same system:
+//   - bounded model checking (Biere et al. 1999), unrolled on CaDiCaL, with portfolio variants;
+//   - k-induction over simple paths (Sheeran et al. 2000), also on CaDiCaL;
+//   - IC3 (Bradley 2011) as IC3ref, on minisat, in a child process killed when another answers.
 // GNU GPL v3 or later (see COPYING).
 #include "spec/bitprecise.hpp"
 
+#include "fpu.hpp"
+
 #include <cadical.hpp>
 
+#include <fcntl.h>
+#include <poll.h>
+#include <signal.h>
+#include <sys/wait.h>
+#include <unistd.h>
+
 #include <algorithm>
-#include <chrono>
-#include <limits>
+#include <bit>
 #include <atomic>
-#include <memory>
+#include <chrono>
+#include <functional>
+#include <limits>
 #include <mutex>
 #include <optional>
 #include <stdexcept>
 #include <thread>
+#include <unordered_map>
+
+extern "C" {
+#include "aiger.h"
+}
 
 namespace spec::bitprecise {
 
+int ic3_check(aiger* g);  // ic3_bridge.cpp
+
 namespace {
 
-using Lit = int;
-using Bits = std::vector<Lit>;  // least significant first, two's complement
-
-/// A CNF builder over a CaDiCaL solver (Tseitin gates).
-struct Cnf {
-    CaDiCaL::Solver s;
-    int vars = 1;
-    Lit T;  // the constant true
-    /// variant > 0: a portfolio member (another seed and initial phase), set before any clause
-    explicit Cnf(int variant = 0) {
-        if (variant > 0) {
-            s.set("seed", variant);
-            s.set("phase", variant % 2);
-        }
-        T = fresh();
-        s.add(T);
-        s.add(0);
-    }
-    Lit fresh() { return ++vars; }
-    void clause(std::initializer_list<Lit> c) {
-        for (Lit l : c) s.add(l);
-        s.add(0);
-    }
-    void clause(const std::vector<Lit>& c) {
-        for (Lit l : c) s.add(l);
-        s.add(0);
-    }
-    Lit AND(Lit a, Lit b) {
-        if (a == -T || b == -T) return -T;
-        if (a == T) return b;
-        if (b == T) return a;
-        Lit o = fresh();
-        clause({-o, a});
-        clause({-o, b});
-        clause({o, -a, -b});
-        return o;
-    }
-    Lit OR(Lit a, Lit b) { return -AND(-a, -b); }
-    Lit XOR(Lit a, Lit b) {
-        if (a == T) return -b;
-        if (a == -T) return b;
-        if (b == T) return -a;
-        if (b == -T) return a;
-        Lit o = fresh();
-        clause({-o, a, b});
-        clause({-o, -a, -b});
-        clause({o, -a, b});
-        clause({o, a, -b});
-        return o;
-    }
-    Lit OR(const std::vector<Lit>& xs) {
-        if (xs.empty()) return -T;
-        Lit o = fresh();
-        std::vector<Lit> big{-o};
-        for (Lit x : xs) {
-            clause({o, -x});
-            big.push_back(x);
-        }
-        clause(big);
-        return o;
-    }
-    void at_most_one(const std::vector<Lit>& xs) {  // the sequential counter (Sinz)
-        if (xs.size() <= 1) return;
-        std::vector<Lit> s_(xs.size());
-        for (std::size_t i = 0; i < xs.size(); ++i) s_[i] = fresh();
-        for (std::size_t i = 0; i < xs.size(); ++i) {
-            clause({-xs[i], s_[i]});
-            if (i > 0) {
-                clause({-s_[i - 1], s_[i]});
-                clause({-xs[i], -s_[i - 1]});
-            }
-        }
-    }
-    void exactly_one(const std::vector<Lit>& xs) {
-        clause(xs);
-        at_most_one(xs);
-    }
-
-    // ---- bit-vectors
-    Bits constant(long long v, unsigned w) {
-        Bits b(w);
-        for (unsigned i = 0; i < w; ++i) b[i] = (i < 63 ? ((v >> i) & 1) : (v < 0)) ? T : -T;
-        return b;
-    }
-    Bits word(unsigned w) {
-        Bits b(w);
-        for (auto& l : b) l = fresh();
-        return b;
-    }
-    static Bits sext(const Bits& a, unsigned w) {
-        Bits b = a;
-        while (b.size() < w) b.push_back(a.back());
-        return b;
-    }
-    Bits add(const Bits& a, const Bits& b) {
-        Bits r(a.size());
-        Lit c = -T;
-        for (std::size_t i = 0; i < a.size(); ++i) {
-            Lit x = XOR(a[i], b[i]);
-            r[i] = XOR(x, c);
-            c = OR(AND(a[i], b[i]), AND(x, c));
-        }
-        return r;
-    }
-    Bits neg(const Bits& a) {
-        Bits n(a.size());
-        for (std::size_t i = 0; i < a.size(); ++i) n[i] = -a[i];
-        return add(n, constant(1, static_cast<unsigned>(a.size())));
-    }
-    Bits shl(const Bits& a, unsigned k) {
-        Bits r(a.size(), -T);
-        for (std::size_t i = k; i < a.size(); ++i) r[i] = a[i - k];
-        return r;
-    }
-    Bits mul_const(const Bits& a, long long c) {
-        const bool negative = c < 0;
-        unsigned long long m = negative ? 0ULL - static_cast<unsigned long long>(c) : static_cast<unsigned long long>(c);
-        Bits r = constant(0, static_cast<unsigned>(a.size()));
-        for (unsigned k = 0; m; ++k, m >>= 1)
-            if (m & 1) r = add(r, shl(a, k));
-        return negative ? neg(r) : r;
-    }
-    /// a ≤ 0 (strict: a < 0)
-    Lit le0(const Bits& a, bool strict) {
-        const Lit sign = a.back();
-        if (strict) return sign;
-        std::vector<Lit> any(a.begin(), a.end());
-        return OR(sign, -OR(any));  // negative, or zero
-    }
-    Lit equal(const Bits& a, const Bits& b) {
-        std::vector<Lit> diff;
-        for (std::size_t i = 0; i < a.size(); ++i) diff.push_back(XOR(a[i], b[i]));
-        return -OR(diff);
-    }
-    /// lo ≤ a ≤ hi, signed (a, lo, hi of one width)
-    void within(const Bits& a, long long lo, long long hi, unsigned w) {
-        // compare in a wider word so the subtraction cannot overflow
-        const Bits x = sext(a, w + 2);
-        clause({le0(add(constant(lo, w + 2), neg(x)), false)});
-        clause({le0(add(x, neg(constant(hi, w + 2))), false)});
-    }
-};
+using aig::Aig;
+using ALit = aig::Lit;
+using aig::Word;
 
 /// A linear constraint Σ c·x + k ≤ 0 (or < 0) with integer coefficients.
 struct IntConstraint {
     std::vector<std::pair<std::string, long long>> terms;
-    long long k = 0;
+    mdf::BigInt k{0};    ///< the constant: any integer (it is a constant of the circuit)
+    unsigned k_bits = 0; ///< the bits it needs, signed
     bool strict = false;
 };
 
+/// Scale by the least common multiple of the denominators; nullopt beyond |2^61|.
 std::optional<IntConstraint> integral(const poly::Constraint& c) {
-    // scale by the least common multiple of the denominators
     mdf::BigInt l(1);
     auto lcm = [](const mdf::BigInt& a, const mdf::BigInt& b) {
-        const mdf::BigInt g = mdf::BigInt::gcd(a, b);
-        return mdf::BigInt::divmod_trunc((a * b).abs(), g).first;
+        return mdf::BigInt::divmod_trunc((a * b).abs(), mdf::BigInt::gcd(a, b)).first;
     };
     for (const auto& [x, q] : c.e.coef) l = lcm(l, q.den());
     l = lcm(l, c.e.constant.den());
+    auto small = [](const mdf::BigInt& v) -> std::optional<long long> {
+        auto ll = v.to_ll();
+        if (!ll || *ll > (1LL << 61) || *ll < -(1LL << 61)) return std::nullopt;
+        return ll;
+    };
     IntConstraint out;
     out.strict = c.strict;
     for (const auto& [x, q] : c.e.coef) {
-        const mdf::BigInt v = q.num() * mdf::BigInt::divmod_trunc(l, q.den()).first;
-        auto ll = v.to_ll();
-        if (!ll || *ll > (1LL << 61) || *ll < -(1LL << 61)) return std::nullopt;
-        out.terms.emplace_back(x, *ll);
+        auto v = small(q.num() * mdf::BigInt::divmod_trunc(l, q.den()).first);
+        if (!v) return std::nullopt;
+        out.terms.emplace_back(x, *v);
     }
-    const mdf::BigInt k = c.e.constant.num() * mdf::BigInt::divmod_trunc(l, c.e.constant.den()).first;
-    auto kk = k.to_ll();
-    if (!kk || *kk > (1LL << 61) || *kk < -(1LL << 61)) return std::nullopt;
-    out.k = *kk;
+    out.k = c.e.constant.num() * mdf::BigInt::divmod_trunc(l, c.e.constant.den()).first;
+    for (mdf::BigInt m = out.k.abs(); !m.is_zero(); m = mdf::BigInt::divmod_trunc(m, mdf::BigInt(2)).first) ++out.k_bits;
+    ++out.k_bits;
     return out;
 }
 
-struct Problem {
-    const declare::Graph& g;
-    const Options& o;
-    std::vector<std::string> vars;  // the data
-    std::map<std::string, std::pair<long long, long long>> bounds;
-    std::vector<std::vector<IntConstraint>> cells;  // per letter
+// ================================================================ the transition system
+
+struct System {
+    Aig a;
+    std::vector<ALit> state;                  // latches, one-hot, per graph state
+    std::vector<std::string> vars;
+    std::map<std::string, Word> value;        // latches: the data
+    ALit idle = 0;                            // input: no step
+    std::vector<ALit> edge;                   // per edge: taken
     std::vector<std::tuple<std::size_t, std::size_t, std::size_t>> edges;  // (from, letter, to)
-    unsigned wide = 0;  // the word the constraints are evaluated in
 };
 
-/// One unrolling: the configurations at steps 0..k and the edges between them.
-struct Unrolling {
-    Cnf c;
-    const Problem& p;
-    std::vector<std::vector<Lit>> state;               // [t][q]
-    std::vector<std::vector<Lit>> edge;                // [t][e]
-    std::vector<std::map<std::string, Bits>> value;    // [t][x]
-    bool from_initial;
-
-    Unrolling(const Problem& pr, bool initial, int variant = 0) : c(variant), p(pr), from_initial(initial) { frame0(); }
-
-    void configuration() {
-        std::vector<Lit> qs;
-        for (std::size_t q = 0; q < p.g.states.size(); ++q) qs.push_back(c.fresh());
-        c.exactly_one(qs);
-        state.push_back(qs);
-        std::map<std::string, Bits> vs;
-        for (const auto& x : p.vars) {
-            Bits b = c.word(p.o.bits);
-            const auto [lo, hi] = p.bounds.at(x);
-            c.within(b, lo, hi, p.o.bits);
-            vs[x] = b;
-        }
-        value.push_back(std::move(vs));
-    }
-    void frame0() {
-        configuration();
-        if (from_initial) c.clause({state[0][p.g.initial]});
-    }
-    /// one more step: from configuration t = size-1 to a new one
-    void step() {
-        const std::size_t t = state.size() - 1;
-        configuration();
-        std::vector<Lit> es;
-        std::map<std::string, std::vector<Lit>> writes;
-        std::map<std::size_t, Lit> fits;  // per letter: the data after the step satisfies it (encoded once)
-        auto fit = [&](std::size_t letter) {
-            auto it = fits.find(letter);
-            if (it != fits.end()) return it->second;
-            Lit all = c.T;
-            for (const auto& ic : p.cells[letter]) {
-                Bits sum = c.constant(ic.k, p.wide);
-                for (const auto& [v, k] : ic.terms) sum = c.add(sum, c.mul_const(Cnf::sext(value[t + 1].at(v), p.wide), k));
-                all = c.AND(all, c.le0(sum, ic.strict));
+/// The system; nullopt with a reason when there is none (a huge coefficient, an empty range --
+/// then `empty` is set: no run at all).
+///
+/// Integers are words of o.bits; floating-point values words of the binary format, finite (a
+/// range's ∞ is the largest finite value).  A condition is evaluated exactly, on these values: in
+/// a word wide enough that Σ c·x + k cannot overflow, the integers as they are when no
+/// floating-point value takes part, otherwise everything times 2^scale (SymFPU unpacks each float
+/// to its exact value times 2^scale, an integer).
+std::optional<System> build_system(const declare::Graph& g, const Options& o, std::string& why, bool& empty) {
+    System s;
+    Aig& A = s.a;
+    const fpu::Format ff = o.float_bits == 32 ? fpu::binary32 : fpu::binary64;
+    const long long wmax = o.bits == 64 ? std::numeric_limits<long long>::max() : (1LL << (o.bits - 1)) - 1;
+    const long long wmin = o.bits == 64 ? std::numeric_limits<long long>::min() : -(1LL << (o.bits - 1));
+    std::set<std::string> vs;
+    std::vector<std::vector<IntConstraint>> cells;  // per letter
+    std::size_t terms = 1;
+    unsigned k_bits = 0;
+    for (const auto& l : g.letters) {
+        std::vector<IntConstraint> cs;
+        if (l.cell)
+            for (const auto& c : l.cell->constraints()) {
+                auto ic = integral(c);
+                if (!ic) {
+                    why = "a coefficient beyond the machine word: " + c.to_string();
+                    return std::nullopt;
+                }
+                for (const auto& [x, k] : ic->terms) vs.insert(x);
+                terms = std::max(terms, ic->terms.size() + 1);
+                k_bits = std::max(k_bits, ic->k_bits);
+                cs.push_back(*ic);
             }
-            return fits[letter] = all;
-        };
-        for (std::size_t e = 0; e < p.edges.size(); ++e) {
-            const auto [from, letter, to] = p.edges[e];
-            const Lit x = c.fresh();
-            es.push_back(x);
-            c.clause({-x, state[t][from]});
-            c.clause({-x, state[t + 1][to]});
-            c.clause({-x, fit(letter)});
-            for (const auto& w : p.g.letters[letter].writes)
-                if (value[t + 1].contains(w)) writes[w].push_back(x);
+        for (const auto& w : l.writes) vs.insert(w);
+        cells.push_back(std::move(cs));
+    }
+    auto width_of = [&](const std::string& x) { return o.reals.contains(x) ? ff.packed() : o.bits; };
+    // the integers' bounds: their range, within the word (∞ ↦ the word's limits)
+    std::map<std::string, std::pair<long long, long long>> bounds;
+    for (const auto& x : vs) {
+        s.vars.push_back(x);
+        if (o.reals.contains(x)) continue;
+        long long lo = wmin, hi = wmax;
+        if (auto it = o.ranges.find(x); it != o.ranges.end()) {
+            const auto& r = it->second;
+            if (r.lo().finite())
+                if (auto v = (r.lo().open ? r.lo().value.floor() + mdf::BigInt(1) : r.lo().value.ceil()).to_ll()) lo = std::max(lo, *v);
+            if (r.hi().finite())
+                if (auto v = (r.hi().open ? r.hi().value.ceil() - mdf::BigInt(1) : r.hi().value.floor()).to_ll()) hi = std::min(hi, *v);
         }
-        c.exactly_one(es);
-        edge.push_back(es);
-        // what no step writes keeps its value
-        for (const auto& x : p.vars) {
-            const Lit written = c.OR(writes[x]);
-            const Lit same = c.equal(value[t][x], value[t + 1][x]);
-            c.clause({written, same});
+        if (lo > hi) {
+            why = x + " has no value within its range and the machine word";
+            empty = true;
+            return std::nullopt;
+        }
+        bounds[x] = {lo, hi};
+    }
+    // a word wide enough for Σ c·x + k: |c|, |k| ≤ 2^61, |x| ≤ 2^(bits-1); with floats, times 2^scale
+    unsigned lg = 0;
+    while ((1ULL << lg) < terms) ++lg;
+    const unsigned wide = std::max(o.bits + 62, k_bits) + lg + 2;
+    const unsigned wide_real = std::max({ff.exact_width(), o.bits + ff.scale(), k_bits + ff.scale()}) + 62 + lg + 2;
+    for (std::size_t q = 0; q < g.edges.size(); ++q)
+        for (const auto& [l, to] : g.edges[q]) s.edges.emplace_back(q, l, to);
+
+    // latches
+    for (std::size_t q = 0; q < g.states.size(); ++q) {
+        s.state.push_back(A.latch());
+        A.latches.back().reset = q == g.initial ? Aig::T : Aig::F;
+    }
+    for (const auto& x : s.vars) s.value[x] = A.latches_word(width_of(x));
+    // inputs
+    s.idle = A.input();
+    unsigned cb = 1;
+    while ((1ULL << cb) < s.edges.size()) ++cb;
+    const Word choice = A.inputs_word(cb);
+    std::map<std::string, Word> written;
+    for (const auto& x : s.vars) written[x] = A.inputs_word(width_of(x));
+    for (std::size_t e = 0; e < s.edges.size(); ++e) s.edge.push_back(A.AND(Aig::neg(s.idle), A.eq_const(choice, e)));
+
+    // a value as a term of a condition: an integer as it is, or times 2^scale; a float exactly
+    std::map<ALit, fpu::Exact> exacts;  // per word (by its first bit)
+    auto exact = [&](const Word& w) -> const fpu::Exact& {
+        auto it = exacts.find(w.front());
+        if (it == exacts.end()) it = exacts.emplace(w.front(), fpu::exact(A, w, ff)).first;
+        return it->second;
+    };
+    auto term = [&](const std::string& x, const Word& w, bool real_sum) {
+        if (!real_sum) return Aig::sext(w, wide);
+        if (o.reals.contains(x)) return Aig::sext(exact(w).value, wide_real);
+        return Aig::shl(Aig::sext(w, wide_real), ff.scale());
+    };
+
+    // the step: from the state it leaves, its data after it satisfying the letter
+    std::vector<ALit> ok;
+    std::map<std::size_t, ALit> fits;  // per letter, encoded once
+    for (std::size_t e = 0; e < s.edges.size(); ++e) {
+        const auto [from, letter, to] = s.edges[e];
+        auto it = fits.find(letter);
+        if (it == fits.end()) {
+            ALit fit = Aig::T;
+            const auto& w = g.letters[letter].writes;
+            for (const auto& ic : cells[letter]) {
+                bool real_sum = false;
+                for (const auto& [v, k] : ic.terms) real_sum = real_sum || o.reals.contains(v);
+                Word sum = real_sum ? Aig::shl(Aig::constant(ic.k, wide_real), ff.scale()) : Aig::constant(ic.k, wide);
+                for (const auto& [v, k] : ic.terms) {
+                    const Word& after = w.contains(v) ? written.at(v) : s.value.at(v);
+                    sum = A.add(sum, A.mul_const(term(v, after, real_sum), k));
+                }
+                fit = A.AND(fit, A.le0(sum, ic.strict));
+            }
+            it = fits.emplace(letter, fit).first;
+        }
+        ok.push_back(A.AND(s.edge[e], A.AND(s.state[from], it->second)));
+    }
+    A.constraints.push_back(A.OR(s.idle, A.AND(A.ult_const(choice, s.edges.size()), A.OR(ok))));
+    // every value within its bounds: an integer's, or a float finite and within its range (exactly)
+    auto real_bound = [&](const Word& w, const mdf::Rational& q, bool lower, bool open) -> std::optional<ALit> {
+        // lower: x·den - num·2^scale ≥ 0 (> 0 when open); upper: ≤ 0 (< 0)
+        auto den = q.den().to_ll();
+        if (!den || *den > (1LL << 61)) return std::nullopt;
+        const unsigned width = wide_real + static_cast<unsigned>(q.num().digits() * 4 + 8);
+        const Word lhs = A.mul_const(Aig::sext(exact(w).value, width), *den);
+        const Word d = A.sub(lhs, Aig::constant(q.num() * mdf::BigInt::pow(mdf::BigInt(2), ff.scale()), width));
+        return lower ? Aig::neg(A.le0(d, !open)) : A.le0(d, open);
+    };
+    for (const auto& x : s.vars) {
+        for (const Word* w : {&s.value.at(x), &written.at(x)}) {
+            if (!o.reals.contains(x)) {
+                const auto [lo, hi] = bounds.at(x);
+                A.constraints.push_back(A.within(*w, lo, hi, o.bits));
+                continue;
+            }
+            A.constraints.push_back(exact(*w).finite);
+            if (auto it = o.ranges.find(x); it != o.ranges.end()) {
+                const auto& r = it->second;
+                for (bool lower : {true, false}) {
+                    const auto& end = lower ? r.lo() : r.hi();
+                    if (!end.finite()) continue;
+                    auto b = real_bound(*w, end.value, lower, end.open);
+                    if (!b) {
+                        why = x + "'s range has a bound with a denominator beyond the machine word";
+                        return std::nullopt;
+                    }
+                    A.constraints.push_back(*b);
+                }
+            }
         }
     }
-    Lit accepting(std::size_t t) {
-        std::vector<Lit> acc;
-        for (std::size_t q = 0; q < p.g.states.size(); ++q)
-            if (p.g.accepting[q]) acc.push_back(state[t][q]);
-        return c.OR(acc);
+    {
+        ALit seen = Aig::F, twice = Aig::F;
+        for (ALit q : s.state) {
+            twice = A.OR(twice, A.AND(seen, q));
+            seen = A.OR(seen, q);
+        }
+        A.constraints.push_back(A.AND(seen, Aig::neg(twice)));
     }
-    /// the configurations at i and j differ (state or data)
-    Lit differ(std::size_t i, std::size_t j) {
-        std::vector<Lit> d;
-        for (std::size_t q = 0; q < p.g.states.size(); ++q) d.push_back(c.XOR(state[i][q], state[j][q]));
-        for (const auto& x : p.vars) d.push_back(-c.equal(value[i][x], value[j][x]));
-        return c.OR(d);
+    // next: the state moves along the edge taken (or stays, idle); a value changes when written
+    auto latch_at = [&](ALit l) -> Aig::Latch& {
+        return A.latches[(l >> 1) - 1];  // the latches are the first variables
+    };
+    for (std::size_t q = 0; q < s.state.size(); ++q) {
+        std::vector<ALit> into;
+        for (std::size_t e = 0; e < s.edges.size(); ++e)
+            if (std::get<2>(s.edges[e]) == q) into.push_back(s.edge[e]);
+        latch_at(s.state[q]).next = A.ITE(s.idle, s.state[q], A.OR(into));
     }
-    long long read(const Bits& b) {
+    for (const auto& x : s.vars) {
+        std::vector<ALit> writers;
+        for (std::size_t e = 0; e < s.edges.size(); ++e)
+            if (g.letters[std::get<1>(s.edges[e])].writes.contains(x)) writers.push_back(s.edge[e]);
+        const ALit w = A.OR(writers);
+        for (std::size_t i = 0; i < s.value[x].size(); ++i) latch_at(s.value[x][i]).next = A.ITE(w, written[x][i], s.value[x][i]);
+    }
+    std::vector<ALit> acc;
+    for (std::size_t q = 0; q < g.states.size(); ++q)
+        if (g.accepting[q]) acc.push_back(s.state[q]);
+    A.bad = A.OR(acc);
+    return s;
+}
+
+// ================================================================ unrolling on CaDiCaL
+
+struct Unrolling {
+    CaDiCaL::Solver solver;
+    const System& s;
+    int vars = 1;
+    int T;
+    std::vector<std::unordered_map<unsigned, int>> frame;  // per frame: AIG variable ↦ solver literal
+
+    Unrolling(const System& sys, bool from_initial, int variant) : s(sys) {
+        if (variant > 0) {  // a portfolio member: another seed and initial phase, before any clause
+            solver.set("seed", variant);
+            solver.set("phase", variant % 2);
+        }
+        T = ++vars;
+        clause({T});
+        frame.emplace_back();
+        if (from_initial)
+            for (const auto& l : s.a.latches)
+                if (l.reset < 2) clause({l.reset == Aig::T ? lit(0, l.lit) : -lit(0, l.lit)});
+        constrain(0);
+    }
+    void clause(std::initializer_list<int> c) {
+        for (int x : c) solver.add(x);
+        solver.add(0);
+    }
+    /// the solver literal of an AIG literal at a frame (Tseitin on demand, iteratively: the
+    /// adders' carry chains are deep)
+    int lit(std::size_t t, ALit a) {
+        if (a == Aig::F) return -T;
+        if (a == Aig::T) return T;
+        auto& f = frame[t];
+        std::vector<unsigned> todo{a >> 1};
+        while (!todo.empty()) {
+            const unsigned v = todo.back();
+            if (f.contains(v)) {
+                todo.pop_back();
+                continue;
+            }
+            const int gi = s.a.and_of[v];
+            if (gi < 0) {  // an input or a latch at this frame
+                f[v] = ++vars;
+                todo.pop_back();
+                continue;
+            }
+            const auto& g = s.a.ands[static_cast<std::size_t>(gi)];
+            bool ready = true;
+            for (ALit c : {g.a, g.b})
+                if (c > 1 && !f.contains(c >> 1)) {
+                    todo.push_back(c >> 1);
+                    ready = false;
+                }
+            if (!ready) continue;
+            auto sub = [&](ALit c) { return c == Aig::F ? -T : c == Aig::T ? T : ((c & 1U) ? -f.at(c >> 1) : f.at(c >> 1)); };
+            const int x = ++vars, p = sub(g.a), q = sub(g.b);
+            clause({-x, p});
+            clause({-x, q});
+            clause({x, -p, -q});
+            f[v] = x;
+            todo.pop_back();
+        }
+        const int x = f.at(a >> 1);
+        return (a & 1U) ? -x : x;
+    }
+    void constrain(std::size_t t) {
+        for (ALit c : s.a.constraints) clause({lit(t, c)});
+    }
+    /// one more frame: its latches are the previous frame's next-state functions
+    void step() {
+        const std::size_t t = frame.size() - 1;
+        std::vector<std::pair<unsigned, int>> nexts;
+        for (const auto& l : s.a.latches) nexts.emplace_back(l.lit >> 1, lit(t, l.next));
+        frame.emplace_back();
+        for (const auto& [v, x] : nexts) frame[t + 1][v] = x;
+        constrain(t + 1);
+    }
+    /// the configurations (latches) at i and j differ
+    int differ(std::size_t i, std::size_t j) {
+        const int o = ++vars;
+        std::vector<int> d;
+        for (const auto& l : s.a.latches) {
+            const int a = lit(i, l.lit), b = lit(j, l.lit), x = ++vars;
+            clause({-x, a, b});
+            clause({-x, -a, -b});
+            d.push_back(x);
+        }
+        solver.add(-o);
+        for (int x : d) solver.add(x);
+        solver.add(0);
+        return o;
+    }
+    long long read(std::size_t t, const Word& w) {
         unsigned long long v = 0;
-        for (std::size_t i = 0; i < b.size(); ++i)
-            if (c.s.val(b[i]) > 0) v |= 1ULL << i;
-        if (b.size() < 64 && (v >> (b.size() - 1)) & 1) v |= ~0ULL << b.size();  // sign extension
+        for (std::size_t i = 0; i < w.size(); ++i)
+            if (solver.val(lit(t, w[i])) > 0) v |= 1ULL << i;
+        if (w.size() < 64 && (v >> (w.size() - 1)) & 1) v |= ~0ULL << w.size();  // sign extension
         return static_cast<long long>(v);
     }
 };
@@ -295,6 +383,57 @@ struct Stop : CaDiCaL::Terminator {
     explicit Stop(std::atomic<bool>& f) : flag(f) {}
     bool terminate() override { return flag.load(); }
 };
+
+// ================================================================ IC3ref, in a child process
+
+/// The system for IC3, without invariant constraints: IC3ref's lifting of a predecessor ignores
+/// them (it can lift a state to the empty cube and stop on an assertion), so they become part of the
+/// circuit, as aigunconstraint does: a latch `ok` remembers that every step so far met them, and
+/// an accepting state counts only when it and the step before it did.
+aiger* to_aiger(const System& s) {
+    Aig a = s.a;
+    const ALit c = a.AND(a.constraints);
+    const ALit ok = a.latch();
+    a.latches.back().reset = Aig::T;
+    a.latches.back().next = a.AND(ok, c);
+    const ALit bad = a.AND(a.bad, a.AND(c, ok));
+    aiger* g = aiger_init();
+    for (ALit i : a.inputs) aiger_add_input(g, i, nullptr);
+    for (const auto& l : a.latches) {
+        aiger_add_latch(g, l.lit, l.next, nullptr);
+        aiger_add_reset(g, l.lit, l.reset);
+    }
+    for (const auto& n : a.ands) aiger_add_and(g, n.lhs, n.a, n.b);
+    aiger_add_bad(g, bad, nullptr);
+    return g;
+}
+
+/// IC3 on the system in a child process: its pid and the pipe it answers on
+/// ('H': no accepting state is reachable, 'R': one is, 'E': not a model).
+std::pair<pid_t, int> start_ic3(const System& s) {
+    aiger* g = to_aiger(s);  // built before the fork: the child only reads and solves
+    int fd[2];
+    if (pipe(fd) != 0) {
+        aiger_reset(g);
+        return {-1, -1};
+    }
+    const pid_t pid = fork();
+    if (pid == 0) {
+        close(fd[0]);
+        if (const int null = open("/dev/null", O_WRONLY); null >= 0) dup2(null, STDOUT_FILENO);
+        const int r = ic3_check(g);
+        const char answer = r == 1 ? 'H' : r == 0 ? 'R' : 'E';
+        (void)!write(fd[1], &answer, 1);
+        _exit(0);
+    }
+    aiger_reset(g);
+    close(fd[1]);
+    if (pid < 0) {
+        close(fd[0]);
+        return {-1, -1};
+    }
+    return {pid, fd[0]};
+}
 
 }  // namespace
 
@@ -307,94 +446,65 @@ Result decide(const declare::Graph& g, const Options& o) {
         return res;
     }
     if (o.bits < 2 || o.bits > 64) throw std::invalid_argument("a machine word of 2 to 64 bits");
-    Problem p{g, o, {}, {}, {}, {}, 0};
-    // the data, its bounds (∞ ↦ the word's limits), the letters' conditions with integer coefficients
-    std::set<std::string> vs;
-    const long long wmax = o.bits == 64 ? std::numeric_limits<long long>::max() : (1LL << (o.bits - 1)) - 1;
-    const long long wmin = o.bits == 64 ? std::numeric_limits<long long>::min() : -(1LL << (o.bits - 1));
-    std::size_t terms = 1;
-    for (const auto& l : g.letters) {
-        std::vector<IntConstraint> cs;
-        if (l.cell)
-            for (const auto& c : l.cell->constraints()) {
-                auto ic = integral(c);
-                if (!ic) {
-                    res.reason = "a coefficient beyond the machine word: " + c.to_string();
-                    return res;
-                }
-                for (const auto& [x, k] : ic->terms) vs.insert(x);
-                terms = std::max(terms, ic->terms.size() + 1);
-                cs.push_back(*ic);
-            }
-        for (const auto& w : l.writes) vs.insert(w);
-        p.cells.push_back(std::move(cs));
+    std::string why;
+    bool empty = false;
+    const auto sys = build_system(g, o, why, empty);
+    if (!sys) {
+        res.answer = empty ? Result::Answer::unsatisfiable : Result::Answer::unknown;
+        if (empty) res.engine = "ranges";
+        res.reason = why;
+        return res;
     }
-    for (const auto& x : vs) {
-        if (o.reals.contains(x)) {
-            res.reason = x + " is a floating-point value: IEEE-754 is not bit-blasted here (unknown)";
-            return res;
-        }
-        long long lo = wmin, hi = wmax;
-        if (auto it = o.ranges.find(x); it != o.ranges.end()) {
-            const auto& r = it->second;
-            if (r.lo().finite()) {
-                auto v = (r.lo().open ? r.lo().value.floor() + mdf::BigInt(1) : r.lo().value.ceil()).to_ll();
-                if (v) lo = std::max(lo, *v);
-            }
-            if (r.hi().finite()) {
-                auto v = (r.hi().open ? r.hi().value.ceil() - mdf::BigInt(1) : r.hi().value.floor()).to_ll();
-                if (v) hi = std::min(hi, *v);
-            }
-        }
-        if (lo > hi) {
-            res.answer = Result::Answer::unsatisfiable;
-            res.engine = "ranges";
-            res.reason = x + " has no value within its range and the machine word";
-            return res;
-        }
-        p.vars.push_back(x);
-        p.bounds[x] = {lo, hi};
-    }
-    // a word wide enough for Σ c·x + k: |c|, |k| < 2^61, |x| < 2^(bits-1)
-    unsigned lg = 0;
-    while ((1ULL << lg) < terms) ++lg;
-    p.wide = o.bits + 62 + lg + 2;
-    for (std::size_t q = 0; q < g.edges.size(); ++q)
-        for (const auto& [l, to] : g.edges[q]) p.edges.emplace_back(q, l, to);
+    const System& s = *sys;
 
     std::atomic<bool> done{false};
     std::mutex m;
-    std::atomic<std::size_t> base_proved{0};  // no accepting state within this many steps (BMC)
+    std::atomic<std::size_t> base_proved{0};    // BMC: no accepting state within this many steps
+    std::atomic<bool> reachable{false};         // IC3: an accepting state is reachable
     auto finish = [&](Result r) {
         std::lock_guard<std::mutex> lock(m);
         if (done.load()) return;
         res = std::move(r);
         done.store(true);
     };
+    // IC3 is forked before this call starts any thread
+    std::pair<pid_t, int> ic3{-1, -1};
+    if (o.ic3 || o.threads == 0) ic3 = start_ic3(s);
 
-    // BMC: is an accepting state reachable in exactly k steps?  (variant: a portfolio member)
+    // BMC: an accepting state within k steps (idle steps make "exactly k" mean "at most k")
     auto bmc = [&](int variant) {
-        Unrolling u(p, true, variant);
+        Unrolling u(s, true, variant);
         Stop stop(done);
-        u.c.s.connect_terminator(&stop);
+        u.solver.connect_terminator(&stop);
         for (std::size_t k = 0; k <= o.max_depth && !done.load(); ++k) {
             if (k > 0) u.step();
-            u.c.s.assume(u.accepting(k));
-            const int r = u.c.s.solve();
+            u.solver.assume(u.lit(k, s.a.bad));
+            const int r = u.solver.solve();
             if (r == 10) {
                 Result out;
                 out.answer = Result::Answer::satisfiable;
-                out.depth = k;
                 out.engine = variant == 0 ? "bounded model checking" : "bounded model checking (portfolio " + std::to_string(variant) + ")";
-                for (std::size_t t = 0; t < k; ++t)
-                    for (std::size_t e = 0; e < p.edges.size(); ++e)
-                        if (u.c.s.val(u.edge[t][e]) > 0) out.trace.push_back(std::get<1>(p.edges[e]));
-                for (std::size_t t = 1; t <= k; ++t) {
-                    std::map<std::string, long long> vals;
-                    for (const auto& x : p.vars) vals[x] = u.read(u.value[t][x]);
-                    out.values.push_back(std::move(vals));
+                for (std::size_t t = 0; t < k; ++t) {
+                    if (u.solver.val(u.lit(t, s.idle)) > 0) continue;  // a stutter
+                    for (std::size_t e = 0; e < s.edges.size(); ++e)
+                        if (u.solver.val(u.lit(t, s.edge[e])) > 0) {
+                            out.trace.push_back(std::get<1>(s.edges[e]));
+                            std::map<std::string, long long> vals;
+                            std::map<std::string, double> reals;
+                            for (const auto& x : s.vars) {
+                                const long long v = u.read(t + 1, s.value.at(x));
+                                if (!o.reals.contains(x)) vals[x] = v;
+                                else if (o.float_bits == 32)
+                                    reals[x] = std::bit_cast<float>(static_cast<std::uint32_t>(v));
+                                else
+                                    reals[x] = std::bit_cast<double>(v);
+                            }
+                            out.values.push_back(std::move(vals));
+                            out.real_values.push_back(std::move(reals));
+                        }
                 }
-                out.reason = "a run of " + std::to_string(k) + " steps, with machine values";
+                out.depth = out.trace.size();
+                out.reason = "a run of " + std::to_string(out.depth) + " steps, with machine values";
                 finish(std::move(out));
                 return;
             }
@@ -404,20 +514,18 @@ Result decide(const declare::Graph& g, const Options& o) {
     };
     // k-induction, the step: a simple path of k+1 configurations, the first k not accepting, the last accepting
     auto induction = [&]() {
-        Unrolling u(p, false);
+        Unrolling u(s, false, 0);
         Stop stop(done);
-        u.c.s.connect_terminator(&stop);
-        std::vector<Lit> not_acc;
+        u.solver.connect_terminator(&stop);
         for (std::size_t k = 0; k <= o.max_depth && !done.load(); ++k) {
             if (k > 0) {
                 u.step();
-                for (std::size_t i = 0; i < k; ++i) u.c.clause({u.differ(i, k)});
-                u.c.clause({-u.accepting(k - 1)});
+                for (std::size_t i = 0; i < k; ++i) u.clause({u.differ(i, k)});
+                u.clause({-u.lit(k - 1, s.a.bad)});
             }
-            u.c.s.assume(u.accepting(k));
-            const int r = u.c.s.solve();
+            u.solver.assume(u.lit(k, s.a.bad));
+            const int r = u.solver.solve();
             if (r == 20) {
-                // the step holds at k: wait for the base (no accepting state within k steps)
                 while (!done.load() && base_proved.load() < k) std::this_thread::sleep_for(std::chrono::milliseconds(1));
                 if (done.load()) return;
                 Result out;
@@ -432,16 +540,63 @@ Result decide(const declare::Graph& g, const Options& o) {
             if (r != 10) return;
         }
     };
+    // IC3: a proof ends the search; a reachable state is left to BMC for the run itself
+    std::atomic<unsigned> running{0};  // the CaDiCaL engines still searching
+    auto ic3_wait = [&]() {
+        pollfd p{ic3.second, POLLIN, 0};
+        std::optional<std::chrono::steady_clock::time_point> deadline;
+        while (!done.load()) {
+            if (!deadline && o.threads > 0 && running.load() == 0)  // IC3 alone: no deadline
+                deadline = std::chrono::steady_clock::now() + std::chrono::duration_cast<std::chrono::steady_clock::duration>(
+                                                                   std::chrono::duration<double>(o.ic3_grace));
+            if (deadline && std::chrono::steady_clock::now() > *deadline) return;
+            if (poll(&p, 1, 20) <= 0) continue;
+            char a = 0;
+            if (read(ic3.second, &a, 1) == 1 && a == 'H') {
+                Result out;
+                out.answer = Result::Answer::unsatisfiable;
+                out.engine = "IC3, by IC3ref";
+                out.reason = "no accepting configuration is reachable: IC3 found an inductive invariant";
+                finish(std::move(out));
+            } else if (a == 'R')
+                reachable.store(true);
+            return;
+        }
+    };
+    auto counted = [&](auto f) {
+        return [&running, f](auto... args) {
+            f(args...);
+            running.fetch_sub(1);
+        };
+    };
+    // threads: 0 IC3 alone; 1 BMC, then k-induction; 2 both at once; more: BMC portfolio variants
+    const unsigned engines = o.threads == 0 ? 0 : o.threads == 1 ? 1 : o.threads;
+    running.store(engines);
     std::vector<std::thread> ts;
-    ts.emplace_back(bmc, 0);
-    if (o.threads >= 2) ts.emplace_back(induction);
-    for (unsigned i = 2; i < o.threads; ++i) ts.emplace_back(bmc, static_cast<int>(i - 1));
-    if (o.threads < 2) induction();  // one thread: after BMC finished its bound
+    if (o.threads == 1) ts.emplace_back([&] { bmc(0); induction(); running.fetch_sub(1); });
+    if (o.threads >= 2) {
+        ts.emplace_back(counted(bmc), 0);
+        ts.emplace_back(counted(induction));
+    }
+    for (unsigned i = 2; i < o.threads; ++i) ts.emplace_back(counted(bmc), static_cast<int>(i - 1));
+    if (ic3.first >= 0) ic3_wait();
     for (auto& t : ts) t.join();
+    if (ic3.first >= 0) {
+        kill(ic3.first, SIGKILL);
+        waitpid(ic3.first, nullptr, 0);
+        close(ic3.second);
+    }
     if (!done.load()) {
-        res.answer = Result::Answer::unknown;
         res.depth = o.max_depth;
-        res.reason = "no accepted run within " + std::to_string(o.max_depth) + " steps, and no induction up to that k";
+        if (reachable.load()) {
+            res.answer = Result::Answer::satisfiable;
+            res.engine = "IC3, by IC3ref";
+            res.reason = o.threads == 0 ? "an accepting configuration is reachable (the run: by bounded model checking, not run)"
+                                        : "an accepting configuration is reachable, by a run longer than " + std::to_string(o.max_depth) + " steps";
+        } else {
+            res.answer = Result::Answer::unknown;
+            res.reason = "no accepted run within " + std::to_string(o.max_depth) + " steps, and no induction up to that k";
+        }
     }
     return res;
 }

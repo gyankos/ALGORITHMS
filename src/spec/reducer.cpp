@@ -1096,8 +1096,10 @@ Decided decide(const std::vector<Hml>& requirements, const Options& options, con
         bo.bits = options.machine_bits;
         bo.max_depth = max_length;
         bo.threads = options.threads;
+        bo.ic3 = options.ic3;
         bo.ranges = options.ranges;
         bo.reals = options.reals;
+        bo.float_bits = options.float_bits;
         const auto r = bitprecise::decide(g, bo);
         d.decision = r.answer == bitprecise::Result::Answer::satisfiable     ? Decision::satisfiable
                      : r.answer == bitprecise::Result::Answer::unsatisfiable ? Decision::unsatisfiable
@@ -1106,6 +1108,8 @@ Decided decide(const std::vector<Hml>& requirements, const Options& options, con
         for (std::size_t i = 0; i < r.trace.size(); ++i) {
             std::map<std::string, double> vals;
             for (const auto& [x, v] : r.values[i]) vals[x] = static_cast<double>(v);
+            if (i < r.real_values.size())
+                for (const auto& [x, v] : r.real_values[i]) vals[x] = v;
             d.witness.push_back(g.letters[r.trace[i]].to_string(vals));
         }
         return d;

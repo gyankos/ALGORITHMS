@@ -112,8 +112,8 @@ contracts is refused *before* any data is given, not only when the data written 
   decided in every state;
 * **the quotient**: the properties and pathways are checked on the parametric runs modulo
   divergence-preserving branching bisimilarity (`spec/bisim.hpp`: τ-loops collapsed by Tarjan,
-  then signature refinement bottom-up in the τ-topological order, as in Blom–Orzan [[5](#ref-blom2003)] and Boulgakov,
-  Gibson-Robinson & Roscoe [[6](#ref-boulgakov2016)]); a step is τ unless a formula names it, a state's label is the
+  then signature refinement bottom-up in the τ-topological order, as in Blom–Orzan [[6](#ref-blom2003)] and Boulgakov,
+  Gibson-Robinson & Roscoe [[7](#ref-boulgakov2016)]); a step is τ unless a formula names it, a state's label is the
   valuation of the atoms -- shop's 10663 parametric states are 119 classes;
 * a failure gives an instance: shop with `requires items in [0, 10]` is refused with
   `client_alice.arg1 = 0, …` -- the till never reaches the warehouse for 0 items -- although the
@@ -204,9 +204,10 @@ the parts that matter most are cross-checked against independent references.
 | The partial-order reduction keeps the verdicts | ample sets of one process, of steps on private registers raising no observed event; the cycle proviso by termination | every loop having a finite certified bound when the reduction of tests is on |
 | The cost bound | CerCo's labelling approach [[2](#ref-amadio2014)]: each construct's steps in the compiled system, lifted to the source | counter loops only; any other loop has no bound, and its function none |
 | The requirements together (Reducer) | DECLAREd's short-circuits, modulo the data (polyhedra or intervals) and Poly-DECLARE; HML read on runs as LTLf | sound, not complete: 400 random sets compared with the automaton in tests/test_reducer.cpp |
+| … with machine data | the requirements' graph and the data as one AIGER transition system: bounded model checking [[4](#ref-biere1999)] and k-induction [[10](#ref-sheeran2000)] on CaDiCaL, IC3 [[8](#ref-bradley2011)] as IC3ref on minisat | the bit-level encoding of the step's conditions (exact, in a wide word); the solvers; IC3 and the CaDiCaL engines agree on the random sets of tests/test_reducer.cpp |
 | The message bound | the same lifting, a remote call costing two messages (request, reply); checked against the arrivals of messengers on each client's runs | the network delivers every message; distributed time counted in message delays, not seconds |
 | A Christine function is total, its bound tight | the kernel's strict positivity and guardedness [[3](#ref-asperti2009)]; the cases of the Master theorem and Akra–Bazzi [[1](#ref-akra1998)] | the extraction preserving the computation (types and proofs erased) |
-| The TBox is consistent, its entailments hold | finite model finding with CaDiCaL [[4](#ref-biere2024)], up to N individuals | the propositional encoding; finite satisfiability (a model up to the bound) |
+| The TBox is consistent, its entailments hold | finite model finding with CaDiCaL [[5](#ref-biere2024)], up to N individuals | the propositional encoding; finite satisfiability (a model up to the bound) |
 
 ### Where the report tells you it stopped short
 
@@ -232,7 +233,7 @@ the parts that matter most are cross-checked against independent references.
 | Safe mathematics | the real parts of Python's `cmath` principal values, on 250 inputs |
 | The While small-step semantics | the interpreter: same final stores, admissibility, blocks, on 15 programs × 4 stores |
 | The dataflow analyses (faithful port) | the Matita originals: 42 examples checked by `matitac` itself, and a separate Python transliteration, byte for byte |
-| The corrected analyses | the worked examples of Nielson, Nielson & Hankin [[7](#ref-nielson1999)]; naive and worklist solvers agree |
+| The corrected analyses | the worked examples of Nielson, Nielson & Hankin [[9](#ref-nielson1999)]; naive and worklist solvers agree |
 | The HML solvers | each other, on 400 random systems each (hierarchical and mutually recursive) |
 | The Declare graphs | a direct implementation of each of the 19 templates, on every word of length ≤ 6 |
 | The polyhedra | post and pre are adjoint on every combination tested |
@@ -254,10 +255,16 @@ The tests are run by `ctest` ([the libraries](../libraries/README.md) and [spec]
 
 <a id="ref-asperti2009"></a>\[3\] Andrea Asperti, Wilmer Ricciotti, Claudio Sacerdoti Coen, and Enrico Tassi. 2009. A compact kernel for the calculus of inductive constructions. *Sadhana* 34, 1 (2009), 71–144. https://doi.org/10.1007/s12046-009-0003-3
 
-<a id="ref-biere2024"></a>\[4\] Armin Biere, Tobias Faller, Katalin Fazekas, Mathias Fleury, Nils Froleyks, and Florian Pollitt. 2024. CaDiCaL 2.0. In *Computer Aided Verification (CAV 2024)* (Lecture Notes in Computer Science, Vol. 14681). Springer, Cham, 133–152. https://doi.org/10.1007/978-3-031-65627-9_7
+<a id="ref-biere1999"></a>\[4\] Armin Biere, Alessandro Cimatti, Edmund M. Clarke, and Yunshan Zhu. 1999. Symbolic Model Checking without BDDs. In *Tools and Algorithms for the Construction and Analysis of Systems (TACAS '99)* (Lecture Notes in Computer Science, Vol. 1579). Springer, Berlin, Heidelberg, 193–207. https://doi.org/10.1007/3-540-49059-0_14
 
-<a id="ref-blom2003"></a>\[5\] Stefan Blom and Simona Orzan. 2003. Distributed Branching Bisimulation Reduction of State Spaces. *Electronic Notes in Theoretical Computer Science* 89, 1 (2003). https://doi.org/10.1016/S1571-0661(05)80099-4
+<a id="ref-biere2024"></a>\[5\] Armin Biere, Tobias Faller, Katalin Fazekas, Mathias Fleury, Nils Froleyks, and Florian Pollitt. 2024. CaDiCaL 2.0. In *Computer Aided Verification (CAV 2024)* (Lecture Notes in Computer Science, Vol. 14681). Springer, Cham, 133–152. https://doi.org/10.1007/978-3-031-65627-9_7
 
-<a id="ref-boulgakov2016"></a>\[6\] Alexandre Boulgakov, Thomas Gibson-Robinson, and A. W. Roscoe. 2016. Computing maximal weak and other bisimulations. *Formal Aspects of Computing* 28, 3 (2016), 381–407.
+<a id="ref-blom2003"></a>\[6\] Stefan Blom and Simona Orzan. 2003. Distributed Branching Bisimulation Reduction of State Spaces. *Electronic Notes in Theoretical Computer Science* 89, 1 (2003). https://doi.org/10.1016/S1571-0661(05)80099-4
 
-<a id="ref-nielson1999"></a>\[7\] Flemming Nielson, Hanne Riis Nielson, and Chris Hankin. 1999. *Principles of Program Analysis*. Springer, Berlin, Heidelberg.
+<a id="ref-boulgakov2016"></a>\[7\] Alexandre Boulgakov, Thomas Gibson-Robinson, and A. W. Roscoe. 2016. Computing maximal weak and other bisimulations. *Formal Aspects of Computing* 28, 3 (2016), 381–407.
+
+<a id="ref-bradley2011"></a>\[8\] Aaron R. Bradley. 2011. SAT-Based Model Checking without Unrolling. In *Verification, Model Checking, and Abstract Interpretation (VMCAI 2011)* (Lecture Notes in Computer Science, Vol. 6538). Springer, Berlin, Heidelberg, 70–87. https://doi.org/10.1007/978-3-642-18275-4_7
+
+<a id="ref-nielson1999"></a>\[9\] Flemming Nielson, Hanne Riis Nielson, and Chris Hankin. 1999. *Principles of Program Analysis*. Springer, Berlin, Heidelberg.
+
+<a id="ref-sheeran2000"></a>\[10\] Mary Sheeran, Satnam Singh, and Gunnar Stålmarck. 2000. Checking Safety Properties Using Induction and a SAT-Solver. In *Formal Methods in Computer-Aided Design (FMCAD 2000)* (Lecture Notes in Computer Science, Vol. 1954). Springer, Berlin, Heidelberg, 108–125. https://doi.org/10.1007/3-540-40922-X_8

@@ -130,9 +130,22 @@ file(GLOB CADICAL_SOURCES CONFIGURE_DEPENDS
 )
 include_directories(submodules/cadical/src)
 add_library(cadical ${CADICAL_SOURCES})
-target_include_directories(spec_lib PRIVATE)
+# IC3ref (Bradley's reference IC3) on minisat, reading AIGER: submodules, built as one static library
+add_library(ic3ref STATIC
+    submodules/IC3ref/IC3.cpp submodules/IC3ref/Model.cpp submodules/aiger/aiger.c
+    submodules/minisat/minisat/core/Solver.cc submodules/minisat/minisat/simp/SimpSolver.cc
+    submodules/minisat/minisat/utils/System.cc submodules/minisat/minisat/utils/Options.cc
+    src/spec/ic3_bridge.cpp)
+target_include_directories(ic3ref PUBLIC submodules/IC3ref submodules/aiger submodules/minisat
+    submodules/minisat/minisat/core submodules/minisat/minisat/simp submodules/minisat/minisat/mtl
+    submodules/minisat/minisat/utils)
+# the 2013 sources predate C++17's checks (a non-const comparator, a friend with a default argument)
+set_target_properties(ic3ref PROPERTIES CXX_STANDARD 11 CXX_EXTENSIONS ON)
+target_compile_options(ic3ref PRIVATE -w $<$<COMPILE_LANGUAGE:CXX>:-fpermissive>)
+set_target_properties(ic3ref PROPERTIES POSITION_INDEPENDENT_CODE ON)
+target_include_directories(spec_lib PRIVATE submodules)
 target_compile_definitions(spec_lib PRIVATE FORMALLOGIC_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
-target_link_libraries(spec_lib PUBLIC services_lib hmllib christine_lib PRIVATE cadical)
+target_link_libraries(spec_lib PUBLIC services_lib hmllib christine_lib PRIVATE cadical ic3ref)
 if(NOT MSVC)
   target_compile_options(spec_lib PRIVATE -Wall -Wextra -Wpedantic)
 endif()
@@ -256,6 +269,11 @@ if(MDF_BUILD_TESTS)
   target_link_libraries(spec_tests PRIVATE spec_lib)
   target_compile_definitions(spec_tests PRIVATE SPEC_DIR="${CMAKE_CURRENT_SOURCE_DIR}/examples/specs")
   add_test(NAME spec_tests COMMAND spec_tests)
+  add_executable(fpu_tests tests/test_fpu.cpp)
+  target_include_directories(fpu_tests PRIVATE include submodules)
+  target_link_libraries(fpu_tests PRIVATE matita_dataflow)
+  target_compile_options(fpu_tests PRIVATE -frounding-math -ffp-contract=off)
+  add_test(NAME fpu_tests COMMAND fpu_tests)
   add_executable(reducer_tests tests/test_reducer.cpp)
   target_link_libraries(reducer_tests PRIVATE spec_lib)
   add_test(NAME reducer_tests COMMAND reducer_tests)

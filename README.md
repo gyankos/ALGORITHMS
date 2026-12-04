@@ -74,6 +74,10 @@ cd build && ctest -LE slow                # the tests (-L slow: the C++ projects
 * A C++20 compiler (tested with GCC 13 and Clang 18) and CMake ≥ 3.20.
 * Eigen 3 and zlib (the ontologies); serd for OWL/RDF import, if found; CaDiCaL (the TBox):
   `apt install libeigen3-dev zlib1g-dev libserd-dev libcadical-dev`.
+* IC3ref, minisat and aiger (submodules `submodules/IC3ref`, `submodules/minisat`,
+  `submodules/aiger`; the latter is the GitHub mirror of the AIGER tools, whose JKU tarball site
+  did not answer) are built into one static library, for the IC3 engine of the machine mode
+  (`orchestrate SPEC --requirements --machine 64`). Run `git submodule update --init` first.
 * The C++ Actor Framework 1.2.0 (submodule `submodules/actor-framework`) is the dependency of the
   generated projects, which copy its sources.
 

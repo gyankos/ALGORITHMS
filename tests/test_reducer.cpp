@@ -164,10 +164,24 @@ static void test_machine() {
         auto d = reducer::decide(reqs({"Existence(event \"a\" where { L.x > 32766 })"}), machine(16, threads));
         CHECK(d.decision == Decision::satisfiable);
         CHECK(!d.witness.empty() && d.witness.back().find("32767") != std::string::npos);
-        // none: proved by k-induction (no run of any length), not by running out of depth
+        // none: proved (no run of any length) by k-induction or IC3, not by running out of depth
         d = reducer::decide(reqs({"Existence(event \"a\" where { L.x > 32767 })"}), machine(16, threads));
         CHECK(d.decision == Decision::unsatisfiable);
-        CHECK(d.reason.find("k-induction") != std::string::npos);
+        CHECK(d.reason.find("k-induction") != std::string::npos || d.reason.find("IC3") != std::string::npos);
+    }
+    // IC3 alone, and IC3 where k-induction runs out of depth (k = 0 is not enough here)
+    {
+        auto d = reducer::decide(reqs({"Existence(event \"a\" where { L.x > 32767 })"}), machine(16, 0));
+        CHECK(d.decision == Decision::unsatisfiable && d.reason.find("IC3") != std::string::npos);
+        d = reducer::decide(reqs({"Existence(event \"a\" where { L.x > 32766 })"}), machine(16, 0));
+        CHECK(d.decision == Decision::satisfiable && d.reason.find("IC3") != std::string::npos);
+        reducer::Options shallow = machine(16, 2);
+        shallow.ic3 = false;
+        d = reducer::decide(reqs({"Existence(event \"a\" where { L.x > 32767 })"}), shallow, {}, 20000, 0);
+        CHECK(d.decision == Decision::unknown);
+        shallow.ic3 = true;
+        d = reducer::decide(reqs({"Existence(event \"a\" where { L.x > 32767 })"}), shallow, {}, 20000, 0);
+        CHECK(d.decision == Decision::unsatisfiable && d.reason.find("IC3") != std::string::npos);
     }
     // exact arithmetic has no limit: the same requirement is satisfiable over the integers
     CHECK(reducer::decide(reqs({"Existence(event \"a\" where { L.x > 32767 })"}), reducer::Options{}).decision == Decision::satisfiable);
@@ -180,11 +194,37 @@ static void test_machine() {
     CHECK(d.decision == Decision::satisfiable);
     d = reducer::decide(reqs({"Existence(event \"a\" where { L.x + L.y > 65534 })"}), machine(16, 2));
     CHECK(d.decision == Decision::unsatisfiable);
-    // floating point is not bit-blasted: unknown, said so
+    // floating point: finite binary64 values (SymFPU unpacks them), conditions exact on them
+    for (unsigned threads : {0u, 2u}) {
+        o = machine(16, threads);
+        o.reals.insert("L.x");
+        d = reducer::decide(reqs({"Existence(event \"a\" where { L.x > 1 })"}), o);
+        CHECK(d.decision == Decision::satisfiable);
+        // 0.1 is no binary64 value: over the rationals it is satisfiable, with machine data not
+        d = reducer::decide(reqs({"Existence(event \"a\" where { L.x == 0.1 })"}), o);
+        CHECK(d.decision == Decision::unsatisfiable);
+        CHECK(reducer::decide(reqs({"Existence(event \"a\" where { L.x == 0.1 })"}), reducer::Options{}).decision == Decision::satisfiable);
+        d = reducer::decide(reqs({"Existence(event \"a\" where { L.x == 0.375 })"}), o);
+        CHECK(d.decision == Decision::satisfiable);
+        if (threads) CHECK(!d.witness.empty() && d.witness.back().find("0.375") != std::string::npos);
+        // between two neighbours there is none: 1 < x < 1 + 2^-52 has no binary64 value, 1 < x < 1 + 2^-51 one
+        d = reducer::decide(reqs({"Existence(event \"a\" where { L.x > 1 && L.x < 1.0000000000000002220446049250313080847263336181640625 })"}), o);
+        CHECK(d.decision == Decision::unsatisfiable);
+        d = reducer::decide(reqs({"Existence(event \"a\" where { L.x > 1 && L.x < 1.000000000000000444089209850062616169452667236328125 })"}), o);
+        CHECK(d.decision == Decision::satisfiable);
+        // a range applies exactly; ∞ is the largest finite value; integers and floats together
+        o.ranges["L.x"] = Interval::closed(Rational(0), Rational(1));
+        CHECK(reducer::decide(reqs({"Existence(event \"a\" where { L.x > 1 })"}), o).decision == Decision::unsatisfiable);
+        CHECK(reducer::decide(reqs({"Existence(event \"a\" where { L.x >= 1 })"}), o).decision == Decision::satisfiable);
+        CHECK(reducer::decide(reqs({"Existence(event \"a\" where { L.x + L.n > 32767 })"}), o).decision == Decision::satisfiable);
+        CHECK(reducer::decide(reqs({"Existence(event \"a\" where { L.x + L.n > 32768 })"}), o).decision == Decision::unsatisfiable);
+    }
+    // binary32
     o = machine(16, 2);
     o.reals.insert("L.x");
-    d = reducer::decide(reqs({"Existence(event \"a\" where { L.x > 1 })"}), o);
-    CHECK(d.decision == Decision::unknown && d.reason.find("floating-point") != std::string::npos);
+    o.float_bits = 32;
+    CHECK(reducer::decide(reqs({"Existence(event \"a\" where { L.x > 340282346638528859811704183484516925440 })"}), o).decision == Decision::unsatisfiable);
+    CHECK(reducer::decide(reqs({"Existence(event \"a\" where { L.x >= 340282346638528859811704183484516925440 })"}), o).decision == Decision::satisfiable);
 }
 
 /// random requirements over three activities (and two conditions), checked against the automaton
@@ -196,7 +236,7 @@ static void test_differential() {
     const std::vector<std::string> acts = {"event \"a\"", "event \"b\"", "event \"c\"", "event \"a\" where { L.x > 5 }",
                                            "event \"a\" where { L.x < 3 }"};
     std::mt19937 rng(20261204);
-    std::size_t checked = 0, unsat = 0, equivalent = 0, missed = 0, machine_agree = 0;
+    std::size_t checked = 0, unsat = 0, equivalent = 0, missed = 0, machine_agree = 0, ic3_agree = 0;
     for (int round = 0; round < 400; ++round) {
         const bool poly = round % 3 == 2;
         const bool data = round % 2 == 1;
@@ -240,6 +280,12 @@ static void test_differential() {
                 CHECK(dm.decision == de.decision);
                 ++machine_agree;
             }
+            m.threads = 0;  // IC3 alone: the same answer
+            const auto di = reducer::decide(in, m);
+            if (di.decision != Decision::unknown && dm.decision != Decision::unknown) {
+                CHECK(di.decision == dm.decision);
+                ++ic3_agree;
+            }
             CHECK(dm.decision != Decision::satisfiable || !empty);
         }
         const auto out = r.verdict == Verdict::valid ? std::vector<Hml>{} : r.requirements;
@@ -255,7 +301,7 @@ static void test_differential() {
     }
     std::cout << "  differential: " << checked << " random requirement sets, " << unsat << " found unsatisfiable (each confirmed by the graph), "
               << equivalent << " reductions equivalent to their input, " << missed << " unsatisfiable sets left to the graph, " << machine_agree
-              << " decided the same with 16-bit machine data\n";
+              << " decided the same with 16-bit machine data, " << ic3_agree << " the same again by IC3 alone\n";
 }
 
 int main() {
