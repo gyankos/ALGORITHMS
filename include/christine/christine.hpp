@@ -149,6 +149,8 @@ public:
         (*m_)[k] = std::move(v);
     }
     const std::map<std::string, V>& map() const { return *m_; }
+    /// the map's identity, kept alive by the holder (the reducer's sharing: spec below)
+    std::shared_ptr<const void> identity() const { return m_; }
 
 private:
     std::shared_ptr<std::map<std::string, V>> m_;
@@ -193,6 +195,7 @@ public:
     }
     std::size_t size() const { return size_; }
     bool empty() const { return !head_; }
+    std::shared_ptr<const void> identity() const { return head_; }
 
 private:
     std::shared_ptr<const Cell> head_;

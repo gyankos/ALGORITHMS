@@ -1,6 +1,7 @@
 // formallogic -- Christine: the type checker (lib/christine/typechecker.ex): inference,
 // checking, reduction (β, ι, the unfolding of fixpoints), normalization, equality.
 // GNU GPL v3 or later (see COPYING); the original under the DHARMA License.
+#include <unordered_map>
 #include <algorithm>
 
 #include "christine/christine.hpp"
@@ -10,6 +11,72 @@ namespace christine {
 namespace {
 
 using Clock = std::chrono::steady_clock;
+
+// ---------------------------------------------------------------- sharing (call by need)
+//
+// The reducer substitutes arguments unevaluated (call by name): an argument used twice is
+// reduced twice, and a constructor's arguments stay unevaluated inside it, so a computation such
+// as a binary multiplication re-evaluates its operands at every digit -- exponential.  Terms are
+// immutable and substitution shares the argument's node, so remembering the weak-head (and the
+// normal) form of each node, in the environment it was reduced in, makes every argument reduced
+// at most once: call by need.  The memo lives for one outermost reduction (Sharing below) and
+// keeps the nodes and environments it is keyed on alive, so no address is reused meanwhile.
+
+struct MemoKey {
+    const void* term;
+    const void* ctx;
+    const void* defs;
+    const void* env;
+    const void* mods;
+    bool operator==(const MemoKey&) const = default;
+};
+struct MemoHash {
+    std::size_t operator()(const MemoKey& k) const {
+        std::size_t h = std::hash<const void*>()(k.term);
+        for (const void* p : {k.ctx, k.defs, k.env, k.mods}) h = h * 1000003u ^ std::hash<const void*>()(p);
+        return h;
+    }
+};
+struct Memo {
+    std::unordered_map<MemoKey, T, MemoHash> whnf, nf;
+    /// the nodes substituted for a variable (an argument, a constructor's field): the shared ones,
+    /// the only ones remembered -- a node built by a substitution is reduced once anyway
+    std::unordered_map<const void*, T> shared;
+    std::unordered_map<const void*, std::shared_ptr<const void>> envs;
+    int depth = 0;
+};
+thread_local Memo memo;
+
+void keep(const Env& e) {
+    for (auto p : {e.ctx.identity(), e.defs.identity(), e.env.identity(), e.name_to_mod.identity()})
+        if (p) memo.envs.emplace(p.get(), p);
+}
+/// t is about to be substituted for a variable: its forms are worth remembering
+const T& share(const T& t) {
+    if (memo.depth > 0 && t && (t->k == Node::K::App || t->k == Node::K::Var || t->k == Node::K::Ind || t->k == Node::K::Fixpoint ||
+                                t->k == Node::K::Let))
+        memo.shared.emplace(t.get(), t);
+    return t;
+}
+bool is_shared(const T& t) { return memo.shared.contains(t.get()); }
+MemoKey key_of(const Env& e, const T& t) {
+    return {t.get(), e.ctx.identity().get(), e.defs.identity().get(), e.env.identity().get(), e.name_to_mod.identity().get()};
+}
+
+/// the extent of one outermost reduction: the memo is emptied when it ends (or throws)
+struct Sharing {
+    Sharing() { ++memo.depth; }
+    ~Sharing() {
+        if (--memo.depth == 0) {
+            memo.whnf.clear();
+            memo.nf.clear();
+            memo.shared.clear();
+            memo.envs.clear();
+        }
+    }
+    Sharing(const Sharing&) = delete;
+    Sharing& operator=(const Sharing&) = delete;
+};
 
 Env with_deadline(const Env& e) {
     if (e.deadline) return e;
@@ -373,8 +440,21 @@ bool equal(const Env& e0, const T& t1, const T& t2) {
 
 // ---------------------------------------------------------------- normalization, reduction
 
+T normalize_once(const Env& e, const T& t);
+
 T normalize(const Env& e0, const T& t) {
+    Sharing sharing;
     const Env e = with_deadline(e0);
+    if (!t || options().original_desugaring || !is_shared(t)) return normalize_once(e, t);
+    const MemoKey k = key_of(e, t);
+    if (auto it = memo.nf.find(k); it != memo.nf.end()) return it->second;
+    T r = normalize_once(e, t);
+    keep(e);
+    memo.nf.emplace(k, r);
+    return r;
+}
+
+T normalize_once(const Env& e, const T& t) {
     const T red = reduce(e, t);
     if (!red) return red;
     switch (red->k) {
@@ -417,7 +497,16 @@ T normalize(const Env& e0, const T& t) {
 T reduce(const Env& e, const T& t, long fuel) {
     if (fuel == 0) return t;
     if (e.deadline && Clock::now() > *e.deadline) throw Crash("Timeout");
-    return do_reduce(e, t, fuel);
+    // the original's reducer is kept as it was (its outputs are compared byte for byte)
+    if (!t || options().original_desugaring) return do_reduce(e, t, fuel);
+    Sharing sharing;
+    if (!is_shared(t)) return do_reduce(e, t, fuel);
+    const MemoKey k = key_of(e, t);
+    if (auto it = memo.whnf.find(k); it != memo.whnf.end()) return it->second;
+    T r = do_reduce(e, t, fuel);
+    keep(e);
+    memo.whnf.emplace(k, r);
+    return r;
 }
 
 namespace {
@@ -453,7 +542,7 @@ T do_reduce(const Env& e, const T& t, long fuel) {
     }
     if (is(t, Node::K::App)) {
         const T f = reduce(e, t->a, fuel - 1);
-        if (is(f, Node::K::Lam)) return reduce(e, subst(f->name, t->b, f->b), fuel - 1);
+        if (is(f, Node::K::Lam)) return reduce(e, subst(f->name, share(t->b), f->b), fuel - 1);
         if (is(f, Node::K::Fixpoint)) {
             std::vector<T> all = f->args;
             all.push_back(t->b);
@@ -491,6 +580,7 @@ T do_reduce(const Env& e, const T& t, long fuel) {
                 if (c.index == target->index) {
                     const T caze = static_cast<std::size_t>(target->index - 1) < t->args.size() ? t->args[static_cast<std::size_t>(target->index - 1)] : nullptr;
                     const T ind2 = ind_elim(full, t->a, t->args, t->b, t->fix_name, t->fix_args, t->has_fix_args);
+                    for (const auto& a : target->args) share(a);
                     return reduce(e, apply_args(e, caze, target->args, c.type, ind2), fuel - 1);
                 }
             return t;
@@ -548,7 +638,7 @@ std::optional<T> try_unfold_fixpoint(const Env& e, const T& fix, const std::vect
     auto [body, params] = collect_lams(subst(fix->name, fix_with_args(fix, {}), fix->b));
     if (!(args.size() >= params.size() && !params.empty())) return std::nullopt;
     std::map<std::string, T> m;
-    for (std::size_t i = 0; i < params.size(); ++i) m[params[i]] = args[i];
+    for (std::size_t i = 0; i < params.size(); ++i) m[params[i]] = share(args[i]);
     const T base = subst_simultaneous(m, body);
     T unfolded = base;
     for (std::size_t i = params.size(); i < args.size(); ++i) unfolded = app(unfolded, args[i]);
