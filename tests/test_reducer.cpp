@@ -9,6 +9,9 @@
 
 #include "spec/declare.hpp"
 #include "spec/reducer.hpp"
+#include "spec/lrat.hpp"
+
+#include <sstream>
 
 using namespace spec;
 using reducer::Decision;
@@ -158,23 +161,43 @@ static reducer::Options machine(unsigned bits, unsigned threads) {
     return o;
 }
 
+/// the LRAT checker: a proof that checks, and the same proof tampered with, refused
+static void test_lrat() {
+    const std::vector<std::vector<int>> cnf = {{1, 2}, {-1, 2}, {1, -2}, {-1, -2}};
+    auto run = [&](const std::string& proof) {
+        std::istringstream in(proof);
+        return spec::lrat::check(cnf, in);
+    };
+    CHECK(run("5 2 0 1 2 0\n6 0 5 3 4 0\n").ok);
+    CHECK(!run("5 2 0 1 2 0\n6 0 5 4 0\n").ok);           // a hint missing: no conflict
+    CHECK(!run("5 -2 0 1 2 0\n6 0 5 3 4 0\n").ok);        // a lemma that does not follow
+    CHECK(!run("5 2 0 1 2 0\n").ok);                       // no empty clause
+    CHECK(!run("5 2 0 1 -2 0\n6 0 5 3 4 0\n").ok);        // a RAT step
+    CHECK(!run("5 2 0 1 7 0\n6 0 5 3 4 0\n").ok);         // a hint to nothing
+    // the input clauses interleaved with lemmas (as CaDiCaL writes them): 3 a lemma, the inputs 3 and 4 at 4 and 5
+    CHECK(run("3 2 0 1 2 0\n6 0 3 4 5 0\n").ok);
+}
+
 static void test_machine() {
     // ∞ is the word's limit: with 16-bit integers, x > 32766 has one value, x > 32767 none
     for (unsigned threads : {1u, 2u, 4u}) {
         auto d = reducer::decide(reqs({"Existence(event \"a\" where { L.x > 32766 })"}), machine(16, threads));
         CHECK(d.decision == Decision::satisfiable);
         CHECK(!d.witness.empty() && d.witness.back().find("32767") != std::string::npos);
+        CHECK(d.reason.find("certified: the run replayed") != std::string::npos);
         // none: proved (no run of any length) by k-induction or IC3, not by running out of depth
         d = reducer::decide(reqs({"Existence(event \"a\" where { L.x > 32767 })"}), machine(16, threads));
         CHECK(d.decision == Decision::unsatisfiable);
         CHECK(d.reason.find("k-induction") != std::string::npos || d.reason.find("IC3") != std::string::npos);
+        CHECK(d.reason.find("certified: ") != std::string::npos && d.reason.find("LRAT") != std::string::npos);
     }
     // IC3 alone, and IC3 where k-induction runs out of depth (k = 0 is not enough here)
     {
         auto d = reducer::decide(reqs({"Existence(event \"a\" where { L.x > 32767 })"}), machine(16, 0));
         CHECK(d.decision == Decision::unsatisfiable && d.reason.find("IC3") != std::string::npos);
         d = reducer::decide(reqs({"Existence(event \"a\" where { L.x > 32766 })"}), machine(16, 0));
-        CHECK(d.decision == Decision::satisfiable && d.reason.find("IC3") != std::string::npos);
+        // IC3 says reachable; the run, from bounded model checking, is the certificate
+        CHECK(d.decision == Decision::satisfiable && d.reason.find("certified: the run replayed") != std::string::npos);
         reducer::Options shallow = machine(16, 2);
         shallow.ic3 = false;
         d = reducer::decide(reqs({"Existence(event \"a\" where { L.x > 32767 })"}), shallow, {}, 20000, 0);
@@ -309,6 +332,7 @@ int main() {
     test_modulo_theories();
     test_hml();
     test_decide();
+    test_lrat();
     test_machine();
     test_differential();
     if (failures) {

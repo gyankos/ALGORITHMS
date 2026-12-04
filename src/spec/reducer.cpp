@@ -1105,6 +1105,7 @@ Decided decide(const std::vector<Hml>& requirements, const Options& options, con
                      : r.answer == bitprecise::Result::Answer::unsatisfiable ? Decision::unsatisfiable
                                                                              : Decision::unknown;
         d.reason = r.reason + (r.engine.empty() ? "" : " (" + r.engine + ")");
+        if (r.certified) d.reason += "; certified: " + r.certificate;
         for (std::size_t i = 0; i < r.trace.size(); ++i) {
             std::map<std::string, double> vals;
             for (const auto& [x, v] : r.values[i]) vals[x] = static_cast<double>(v);

@@ -121,7 +121,7 @@ if(NOT MSVC)
   target_compile_options(services_lib PRIVATE -Wall -Wextra -Wpedantic)
 endif()
 # The orchestration language (grammar/Orchestration.g4): parser, driver, CLI.
-add_library(spec_lib src/spec/parser.cpp src/spec/driver.cpp src/spec/declare.cpp src/spec/reducer.cpp src/spec/bitprecise.cpp src/spec/tbox.cpp src/spec/polyhedra.cpp src/spec/generate.cpp src/spec/place.cpp src/spec/ide.cpp src/spec/christine.cpp src/spec/caf.cpp src/spec/parametric.cpp src/spec/latex.cpp src/spec/symbolic.cpp
+add_library(spec_lib src/spec/parser.cpp src/spec/driver.cpp src/spec/declare.cpp src/spec/reducer.cpp src/spec/bitprecise.cpp src/spec/lrat.cpp src/spec/tbox.cpp src/spec/polyhedra.cpp src/spec/generate.cpp src/spec/place.cpp src/spec/ide.cpp src/spec/christine.cpp src/spec/caf.cpp src/spec/parametric.cpp src/spec/latex.cpp src/spec/symbolic.cpp
     src/spec/bisim.cpp)
 # Gather all .cpp and .c files in the 'src' directory
 file(GLOB CADICAL_SOURCES CONFIGURE_DEPENDS
@@ -131,8 +131,23 @@ file(GLOB CADICAL_SOURCES CONFIGURE_DEPENDS
 include_directories(submodules/cadical/src)
 add_library(cadical ${CADICAL_SOURCES})
 # IC3ref (Bradley's reference IC3) on minisat, reading AIGER: submodules, built as one static library
+# IC3ref throws its inductive invariant away; this copy of IC3.cpp keeps it (IC3::invariant_out:
+# the cubes of the frames above the one that converged), so that a proof comes with a certificate
+# checked independently (spec/bitprecise.cpp).  The submodule itself is untouched.
+file(READ ${CMAKE_CURRENT_SOURCE_DIR}/submodules/IC3ref/IC3.cpp IC3REF_SOURCE)
+string(REPLACE "namespace IC3 {\n\n  class IC3 {"
+               "namespace IC3 {\n\n  std::vector<LitVec>* invariant_out = nullptr;  // (formallogic: the certificate)\n\n  class IC3 {"
+               IC3REF_SOURCE "${IC3REF_SOURCE}")
+string(REPLACE "        if (fr.borderCubes.empty())\n          return true;"
+               "        if (fr.borderCubes.empty()) {  // (formallogic: the inductive invariant, its cubes)\n          if (invariant_out) { invariant_out->clear(); for (size_t j = i + 1; j < frames.size(); ++j) invariant_out->insert(invariant_out->end(), frames[j].borderCubes.begin(), frames[j].borderCubes.end()); }\n          return true;\n        }"
+               IC3REF_SOURCE "${IC3REF_SOURCE}")
+string(FIND "${IC3REF_SOURCE}" "invariant_out->clear" IC3REF_PATCHED)
+if(IC3REF_PATCHED EQUAL -1)
+  message(FATAL_ERROR "IC3ref: the patch exposing its invariant does not apply (submodules/IC3ref/IC3.cpp changed)")
+endif()
+file(WRITE ${CMAKE_CURRENT_BINARY_DIR}/ic3ref/IC3.cpp "${IC3REF_SOURCE}")
 add_library(ic3ref STATIC
-    submodules/IC3ref/IC3.cpp submodules/IC3ref/Model.cpp submodules/aiger/aiger.c
+    ${CMAKE_CURRENT_BINARY_DIR}/ic3ref/IC3.cpp submodules/IC3ref/Model.cpp submodules/aiger/aiger.c
     submodules/minisat/minisat/core/Solver.cc submodules/minisat/minisat/simp/SimpSolver.cc
     submodules/minisat/minisat/utils/System.cc submodules/minisat/minisat/utils/Options.cc
     src/spec/ic3_bridge.cpp)

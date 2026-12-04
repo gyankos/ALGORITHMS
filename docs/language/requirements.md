@@ -228,6 +228,25 @@ these operations (they are exact); the operations are the reference that Christi
 is checked against. The SMT-LIB theory of floating point [[8](#ref-brain2015)] is the reference. BLACK
 [[12](#ref-geatti2024)] decides LTLf by the same kind of SAT encoding, of a tableau rather than of an automaton.
 
+**Are the solvers' answers trusted?** No: every answer is checked by code independent of the
+solver that gave it, and an answer that does not check is reported as *unknown*, with the reason.
+
+* *A contradiction* (a run that reaches an accepting configuration) is replayed on the requirements'
+  graph with exact rationals: the run must be accepted, step by step.
+* *k-induction's "no run"*: the base (no accepting run up to depth k) and the step (k safe steps
+  are followed by a safe one) are solved again by a fresh CaDiCaL that writes an LRAT proof
+  [[17](#ref-cruzfilipe2017)], and each proof is checked by `src/spec/lrat.cpp`, which replays
+  every derived clause by unit propagation over the clauses it names.
+* *IC3's "no run"*: IC3ref is made to give its inductive invariant (the property and the clauses
+  of its converged frame), and three LRAT proofs are checked: the invariant holds initially, every
+  step keeps it, and it excludes the accepting configurations. IC3's answer is then not needed.
+
+The report says which: `certified: LRAT proofs checked: the base at 3 (41 lemmas), the step (12
+lemmas)`, or `certified: the run replayed`. What is left to trust is the translation of the
+requirements into the circuit, the circuits of SymFPU (checked against the processor, above), and
+the checker, a hundred lines; not CaDiCaL, minisat or IC3ref. A proof with RAT steps is refused,
+not trusted: CaDiCaL writes none for these problems.
+
 **Is it parallel?** Yes, in three ways, all used in practice:
 
 * *the engines*: bounded model checking, k-induction and IC3 run at the same time (`--threads 2`,
@@ -373,3 +392,5 @@ branching bisimilarity (see [Verification](verification.md)).
 <a id="ref-schreiber2021"></a>\[15\] Dominik Schreiber and Peter Sanders. 2021. Scalable SAT Solving in the Cloud. In *Theory and Applications of Satisfiability Testing (SAT 2021)*. Springer, Cham, 518–534. https://doi.org/10.1007/978-3-030-80223-3_35
 
 <a id="ref-sheeran2000"></a>\[16\] Mary Sheeran, Satnam Singh, and Gunnar Stålmarck. 2000. Checking Safety Properties Using Induction and a SAT-Solver. In *Formal Methods in Computer-Aided Design (FMCAD 2000)* (Lecture Notes in Computer Science, Vol. 1954). Springer, Berlin, Heidelberg, 108–125. https://doi.org/10.1007/3-540-40922-X_8
+
+<a id="ref-cruzfilipe2017"></a>\[17\] Luís Cruz-Filipe, Marijn J. H. Heule, Warren A. Hunt Jr., Matt Kaufmann, and Peter Schneider-Kamp. 2017. Efficient Certified RAT Verification. In *Automated Deduction – CADE 26* (Lecture Notes in Computer Science, Vol. 10395). Springer, Cham, 220–236. https://doi.org/10.1007/978-3-319-63046-5_14

@@ -565,6 +565,7 @@ struct TBoxReport {
     std::vector<std::pair<std::string, bool>> entailments;
     std::vector<std::pair<std::string, std::string>> models;  ///< concept ↦ its smallest model, or why none
     std::vector<std::string> errors;
+    std::size_t proofs = 0, lemmas = 0;  ///< the LRAT proofs of "no model" checked, and their lemmas
 };
 
 namespace place {

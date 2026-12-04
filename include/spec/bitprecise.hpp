@@ -48,6 +48,7 @@ struct Options {
     std::size_t max_depth = 64;      ///< the longest run (BMC) and the largest k (induction) tried
     unsigned threads = 2;            ///< BMC, k-induction, then BMC portfolio variants (0: IC3 alone)
     bool ic3 = true;                 ///< also run IC3 (a child process)
+    bool certify = true;             ///< check every answer (see Result::certified)
     double ic3_grace = 5.0;          ///< seconds IC3 may go on once the other engines gave up
     std::map<std::string, Interval> ranges;  ///< the variables' ranges (∞ ↦ the word's limits)
     std::set<std::string> reals;     ///< variables that are floating point (finite binary64, or binary32)
@@ -62,6 +63,12 @@ struct Result {
     std::size_t depth = 0;   ///< the run's length, or the k of the induction
     std::string engine;      ///< which engine answered
     std::string reason;
+    /// the answer checked independently of the engine that gave it: an unsatisfiable one by its
+    /// LRAT proofs (the k-induction's base and step re-solved, or IC3's inductive invariant:
+    /// initiation, consecution, safety), checked by spec/lrat.hpp; a satisfiable one by replaying
+    /// its run on the graph with exact arithmetic.  An answer that fails its check is unknown.
+    bool certified = false;
+    std::string certificate;
 };
 
 Result decide(const declare::Graph& g, const Options& o = {});

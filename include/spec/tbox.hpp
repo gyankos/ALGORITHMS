@@ -62,6 +62,10 @@ public:
     std::optional<Model> consistent() const;
     /// C ⊑ D in every model of at most `bound` individuals.
     bool entails(const DLConcept& c, const DLConcept& d) const;
+    /// Every "no model of n individuals" the answers rest on was re-proved with an LRAT proof
+    /// and the proof checked (spec/lrat.hpp); a proof that does not check throws.  These count them.
+    std::size_t proofs() const noexcept { return proofs_; }
+    std::size_t lemmas() const noexcept { return lemmas_; }
 
 private:
     std::vector<Axiom> axioms_, implicit_;
@@ -70,6 +74,7 @@ private:
     std::map<std::string, bool> data_role_;           ///< role ↦ is a data role
     std::map<std::string, onto::NativeType> type_of_; ///< data role ↦ its type, if known
     std::optional<Model> solve(const std::optional<DLConcept>& instance) const;
+    mutable std::size_t proofs_ = 0, lemmas_ = 0;
 };
 
 /// Reason about the TBox of a specification (if any).

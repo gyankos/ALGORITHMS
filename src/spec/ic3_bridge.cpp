@@ -14,6 +14,10 @@ extern "C" {
 #include "IC3.h"
 #include "Model.h"
 
+namespace IC3 {
+extern std::vector<LitVec>* invariant_out;  // the patched copy of IC3ref (CMakeLists.txt)
+}
+
 namespace spec { namespace bitprecise {
 
 namespace {
@@ -47,12 +51,29 @@ Model* model_of(aiger* aig) {
 }  // namespace
 
 /// 1: the property holds (no bad state reachable); 0: a bad state is reachable; -1: not a model.
+/// When it holds, `invariant` (if given) receives the inductive invariant IC3 converged to, as
+/// cubes it excludes: each cube a list of latches, +(i + 1) the i-th latch true, -(i + 1) false.
 /// Once per process: IC3ref numbers its variables from a global counter.
-int ic3_check(aiger* g) {
+int ic3_check(aiger* g, std::vector<std::vector<int>>* invariant) {
     if (aiger_check(g) || g->num_bad != 1) return -1;
-    aiger_reencode(g);
+    aiger_reencode(g);  // (the order of the inputs and the latches is kept)
     Model* m = model_of(g);
+    std::vector<LitVec> cubes;
+    IC3::invariant_out = &cubes;
     const bool holds = IC3::check(*m);
+    IC3::invariant_out = nullptr;
+    if (holds && invariant) {
+        const int first_latch = 1 + static_cast<int>(g->num_inputs);
+        for (const LitVec& c : cubes) {
+            std::vector<int> out;
+            for (const Minisat::Lit& l : c) {
+                const int latch = Minisat::var(l) - first_latch;
+                if (latch < 0 || latch >= static_cast<int>(g->num_latches)) return -1;  // (a cube over latches only)
+                out.push_back(Minisat::sign(l) ? -(latch + 1) : latch + 1);
+            }
+            invariant->push_back(std::move(out));
+        }
+    }
     delete m;
     return holds ? 1 : 0;
 }

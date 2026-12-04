@@ -1,6 +1,7 @@
 // formallogic -- the TBox reasoner: finite model finding with CaDiCaL.
 // GNU GPL v3 or later (see COPYING).
 #include "spec/tbox.hpp"
+#include "spec/lrat.hpp"
 
 #include <cadical.hpp>
 
@@ -157,7 +158,10 @@ public:
     void clause(std::vector<int> c) {
         for (int l : c) solver_->add(l);
         solver_->add(0);
+        cnf_.push_back(std::move(c));
     }
+    /// every clause given, so that "no model" can be re-proved with a checked proof
+    const std::vector<std::vector<int>>& cnf() const { return cnf_; }
     int T() const { return true_; }
     int F() const { return -true_; }
 
@@ -277,6 +281,7 @@ private:
     const std::vector<Value>& values_;
     const std::map<std::string, bool>& data_role_;
     std::unique_ptr<CaDiCaL::Solver> solver_;
+    std::vector<std::vector<int>> cnf_;
     int vars_ = 0, true_ = 0;
     std::map<std::string, std::vector<int>> atoms_, roles_, data_;
     std::map<std::string, int> memo_;
@@ -515,7 +520,15 @@ std::optional<Model> Reasoner::solve(const std::optional<DLConcept>& instance) c
         }
         // fresh values are distinct individuals' values: none is shared beyond what the axioms need
         if (instance) e.clause({e.holds_at(*instance, 0)});
-        if (e.solver().solve() != 10) continue;
+        if (const int r = e.solver().solve(); r != 10) {
+            // "no model of n individuals" is believed only with a checked proof (spec/lrat.hpp)
+            const auto proof = r == 20 ? lrat::certify(e.cnf()) : lrat::Check{false, 0, "the solver gave no answer"};
+            if (!proof.ok)
+                throw std::runtime_error("no model of " + std::to_string(n) + " individuals, but its proof does not check: " + proof.error);
+            ++proofs_;
+            lemmas_ += proof.lemmas;
+            continue;
+        }
         // a subset-minimal model: no fact (an individual in a concept, a role edge, a value) can be dropped
         // while keeping the others as they are -- the witness shows what is needed, not what is allowed
         std::vector<int> facts;
@@ -589,6 +602,11 @@ TBoxReport reason(const Specification& s) {
         for (const auto& a : s.tbox)
             if (a.kind != Axiom::Kind::entails && a.kind != Axiom::Kind::model) ++r.axioms;
         r.implicit = reasoner.implicit_axioms().size();
+        struct Count {  // the proofs checked, however reason() returns
+            TBoxReport& r;
+            const Reasoner& q;
+            ~Count() { r.proofs = q.proofs(), r.lemmas = q.lemmas(); }
+        } count{r, reasoner};
         r.consistent = reasoner.consistent().has_value();
         if (!r.consistent) return r;
         for (const auto& n : reasoner.concept_names()) {

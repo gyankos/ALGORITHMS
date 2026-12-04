@@ -16,6 +16,7 @@
 #include "spec/bitprecise.hpp"
 
 #include "fpu.hpp"
+#include "spec/lrat.hpp"
 
 #include <cadical.hpp>
 
@@ -26,6 +27,10 @@
 #include <unistd.h>
 
 #include <algorithm>
+#include <cstdlib>
+#include <set>
+#include <sstream>
+#include <fstream>
 #include <bit>
 #include <atomic>
 #include <chrono>
@@ -43,7 +48,7 @@ extern "C" {
 
 namespace spec::bitprecise {
 
-int ic3_check(aiger* g);  // ic3_bridge.cpp
+int ic3_check(aiger* g, std::vector<std::vector<int>>* invariant);  // ic3_bridge.cpp
 
 namespace {
 
@@ -286,8 +291,9 @@ struct Unrolling {
     int vars = 1;
     int T;
     std::vector<std::unordered_map<unsigned, int>> frame;  // per frame: AIG variable ↦ solver literal
+    std::vector<std::vector<int>>* record = nullptr;       // every clause, for a certificate
 
-    Unrolling(const System& sys, bool from_initial, int variant) : s(sys) {
+    Unrolling(const System& sys, bool from_initial, int variant, std::vector<std::vector<int>>* rec = nullptr) : s(sys), record(rec) {
         if (variant > 0) {  // a portfolio member: another seed and initial phase, before any clause
             solver.set("seed", variant);
             solver.set("phase", variant % 2);
@@ -300,7 +306,12 @@ struct Unrolling {
                 if (l.reset < 2) clause({l.reset == Aig::T ? lit(0, l.lit) : -lit(0, l.lit)});
         constrain(0);
     }
-    void clause(std::initializer_list<int> c) {
+    void clause(std::initializer_list<int> c) { add(std::vector<int>(c)); }
+    void add(const std::vector<int>& c) {
+        if (record) {
+            record->push_back(c);
+            return;  // (recorded for a certificate: solved elsewhere)
+        }
         for (int x : c) solver.add(x);
         solver.add(0);
     }
@@ -364,9 +375,9 @@ struct Unrolling {
             clause({-x, -a, -b});
             d.push_back(x);
         }
-        solver.add(-o);
-        for (int x : d) solver.add(x);
-        solver.add(0);
+        std::vector<int> c{-o};
+        c.insert(c.end(), d.begin(), d.end());
+        add(c);
         return o;
     }
     long long read(std::size_t t, const Word& w) {
@@ -389,14 +400,23 @@ struct Stop : CaDiCaL::Terminator {
 /// The system for IC3, without invariant constraints: IC3ref's lifting of a predecessor ignores
 /// them (it can lift a state to the empty cube and stop on an assertion), so they become part of the
 /// circuit, as aigunconstraint does: a latch `ok` remembers that every step so far met them, and
-/// an accepting state counts only when it and the step before it did.
-aiger* to_aiger(const System& s) {
-    Aig a = s.a;
+/// an accepting state counts only when it and the step before it did.  Its last latch is `ok`.
+System ic3_system(const System& s) {
+    System out;
+    out.a = s.a;
+    Aig& a = out.a;
     const ALit c = a.AND(a.constraints);
     const ALit ok = a.latch();
     a.latches.back().reset = Aig::T;
     a.latches.back().next = a.AND(ok, c);
-    const ALit bad = a.AND(a.bad, a.AND(c, ok));
+    a.bad = a.AND(a.bad, a.AND(c, ok));
+    a.constraints.clear();
+    return out;
+}
+
+aiger* to_aiger(const System& s) {
+    const System is = ic3_system(s);
+    const Aig& a = is.a;
     aiger* g = aiger_init();
     for (ALit i : a.inputs) aiger_add_input(g, i, nullptr);
     for (const auto& l : a.latches) {
@@ -404,8 +424,162 @@ aiger* to_aiger(const System& s) {
         aiger_add_reset(g, l.lit, l.reset);
     }
     for (const auto& n : a.ands) aiger_add_and(g, n.lhs, n.a, n.b);
-    aiger_add_bad(g, bad, nullptr);
+    aiger_add_bad(g, a.bad, nullptr);
     return g;
+}
+
+// ================================================================ certificates
+
+/// The clauses re-solved by a fresh CaDiCaL writing an LRAT proof, the proof checked by
+/// spec/lrat.hpp (which shares nothing with CaDiCaL)
+lrat::Check certify_unsat(const std::vector<std::vector<int>>& cnf) { return lrat::certify(cnf); }
+
+/// "some cube holds, or the bad state" at a frame, as clauses (y_c -> each literal of c; some y_c
+/// or bad): the negation of the invariant, which in IC3 is the property and the clauses
+void some_cube(Unrolling& u, std::size_t t, const std::vector<std::vector<int>>& cubes) {
+    std::vector<int> any;
+    for (const auto& cube : cubes) {
+        const int y = ++u.vars;
+        for (int l : cube) {
+            const ALit latch = u.s.a.latches.at(static_cast<std::size_t>(std::abs(l) - 1)).lit;
+            u.clause({-y, l > 0 ? u.lit(t, latch) : -u.lit(t, latch)});
+        }
+        any.push_back(y);
+    }
+    any.push_back(u.lit(t, u.s.a.bad));
+    u.add(any);
+}
+
+/// "no cube holds, and not the bad state" (the invariant) at a frame
+void no_cube(Unrolling& u, std::size_t t, const std::vector<std::vector<int>>& cubes) {
+    u.clause({-u.lit(t, u.s.a.bad)});
+    for (const auto& cube : cubes) {
+        std::vector<int> c;
+        for (int l : cube) {
+            const ALit latch = u.s.a.latches.at(static_cast<std::size_t>(std::abs(l) - 1)).lit;
+            c.push_back(l > 0 ? -u.lit(t, latch) : u.lit(t, latch));
+        }
+        u.add(c);
+    }
+}
+
+std::string lemmas(const lrat::Check& c) { return std::to_string(c.lemmas) + " lemmas"; }
+
+/// k-induction's verdict at k: the base (no accepting configuration at k from the initial one --
+/// with stutters, none within k) and the step, each re-solved with an LRAT proof
+std::optional<std::string> certify_induction(const System& s, std::size_t k, std::string& why) {
+    std::vector<std::vector<int>> base, step;
+    {
+        Unrolling u(s, true, 0, &base);
+        for (std::size_t t = 1; t <= k; ++t) u.step();
+        u.clause({u.lit(k, s.a.bad)});
+    }
+    {
+        Unrolling u(s, false, 0, &step);
+        for (std::size_t t = 1; t <= k; ++t) {
+            u.step();
+            for (std::size_t i = 0; i < t; ++i) u.clause({u.differ(i, t)});
+            u.clause({-u.lit(t - 1, s.a.bad)});
+        }
+        u.clause({u.lit(k, s.a.bad)});
+    }
+    const auto b = certify_unsat(base);
+    if (!b.ok) { why = "the base's proof does not check: " + b.error; return std::nullopt; }
+    const auto st = certify_unsat(step);
+    if (!st.ok) { why = "the step's proof does not check: " + st.error; return std::nullopt; }
+    return "LRAT proofs checked: the base at " + std::to_string(k) + " (" + lemmas(b) + "), the step (" + lemmas(st) + ")";
+}
+
+/// IC3's inductive invariant -- the property (not bad) and its clauses (no cube holds; IC3's frames
+/// include the property, Bradley 2011) --: it holds initially, it is kept by every step, and it
+/// excludes the accepting configurations -- three LRAT proofs
+std::optional<std::string> certify_invariant(const System& s, const std::vector<std::vector<int>>& cubes, std::string& why) {
+    const System is = ic3_system(s);
+    for (const auto& cube : cubes)
+        for (int l : cube)
+            if (l == 0 || static_cast<std::size_t>(std::abs(l)) > is.a.latches.size()) {
+                why = "the invariant names a latch that does not exist";
+                return std::nullopt;
+            }
+    std::vector<std::vector<int>> init, cons, safe;
+    {
+        Unrolling u(is, true, 0, &init);
+        some_cube(u, 0, cubes);
+    }
+    {
+        Unrolling u(is, false, 0, &cons);
+        no_cube(u, 0, cubes);
+        u.step();
+        some_cube(u, 1, cubes);
+    }
+    {
+        Unrolling u(is, false, 0, &safe);
+        no_cube(u, 0, cubes);
+        u.clause({u.lit(0, is.a.bad)});
+    }
+    const char* names[] = {"initiation", "consecution", "safety"};
+    std::string out = "IC3's invariant (" + std::to_string(cubes.size()) + " clauses) checked by LRAT proofs:";
+    int i = 0;
+    for (const auto* cnf : {&init, &cons, &safe}) {
+        const auto c = certify_unsat(*cnf);
+        if (!c.ok) {
+            why = std::string("the invariant's ") + names[i] + " does not check: " + c.error;
+            return std::nullopt;
+        }
+        out += std::string(i ? "," : "") + " " + names[i] + " (" + lemmas(c) + ")";
+        ++i;
+    }
+    return out;
+}
+
+/// A run found: replayed on the graph, each step's data checked against its letter's conditions
+/// with exact arithmetic (the values as rationals), within the ranges and the machine's words
+std::optional<std::string> certify_run(const declare::Graph& g, const Options& o, const Result& r, std::string& why) {
+    std::set<std::size_t> at{g.initial};
+    std::map<std::string, mdf::Rational> prev;
+    const long long wmax = o.bits == 64 ? std::numeric_limits<long long>::max() : (1LL << (o.bits - 1)) - 1;
+    const long long wmin = o.bits == 64 ? std::numeric_limits<long long>::min() : -(1LL << (o.bits - 1));
+    for (std::size_t t = 0; t < r.trace.size(); ++t) {
+        const auto& letter = g.letters.at(r.trace[t]);
+        std::map<std::string, mdf::Rational> v;
+        for (const auto& [x, n] : r.values.at(t)) {
+            if (n < wmin || n > wmax) { why = x + " beyond the machine word"; return std::nullopt; }
+            v[x] = mdf::Rational(mdf::BigInt(n));
+        }
+        if (t < r.real_values.size())
+            for (const auto& [x, d] : r.real_values[t]) {
+                auto q = mdf::Rational::from_double(d);
+                if (!q) { why = x + " is not finite"; return std::nullopt; }
+                v[x] = *q;
+            }
+        for (const auto& [x, q] : v) {
+            if (auto it = o.ranges.find(x); it != o.ranges.end() && !it->second.contains(q)) { why = x + " outside its range"; return std::nullopt; }
+            if (t > 0 && !letter.writes.contains(x) && prev.contains(x) && !(prev.at(x) == q)) {
+                why = x + " changed at a step that does not write it";
+                return std::nullopt;
+            }
+        }
+        if (letter.cell)
+            for (const auto& c : letter.cell->constraints()) {
+                mdf::Rational sum = c.e.constant;
+                for (const auto& [x, k] : c.e.coef) {
+                    if (!v.contains(x)) { why = "no value of " + x; return std::nullopt; }
+                    sum = sum + k * v.at(x);
+                }
+                if (c.strict ? !(sum.sign() < 0) : (sum.sign() > 0)) { why = "step " + std::to_string(t + 1) + " violates " + c.to_string(); return std::nullopt; }
+            }
+        std::set<std::size_t> next;
+        for (std::size_t q : at)
+            for (const auto& [l, to] : g.edges[q])
+                if (l == r.trace[t]) next.insert(to);
+        if (next.empty()) { why = "step " + std::to_string(t + 1) + " is no edge of the graph"; return std::nullopt; }
+        at = std::move(next);
+        prev = std::move(v);
+    }
+    for (std::size_t q : at)
+        if (g.accepting[q]) return "the run replayed on the graph, its data checked exactly (" + std::to_string(r.trace.size()) + " steps)";
+    why = "the run does not end in an accepting state";
+    return std::nullopt;
 }
 
 /// IC3 on the system in a child process: its pid and the pipe it answers on
@@ -421,9 +595,22 @@ std::pair<pid_t, int> start_ic3(const System& s) {
     if (pid == 0) {
         close(fd[0]);
         if (const int null = open("/dev/null", O_WRONLY); null >= 0) dup2(null, STDOUT_FILENO);
-        const int r = ic3_check(g);
-        const char answer = r == 1 ? 'H' : r == 0 ? 'R' : 'E';
-        (void)!write(fd[1], &answer, 1);
+        std::vector<std::vector<int>> invariant;
+        const int r = ic3_check(g, &invariant);
+        // 'H', then the invariant's cubes (a line each), then "end"; 'R'; 'E'
+        std::string msg(1, r == 1 ? 'H' : r == 0 ? 'R' : 'E');
+        if (r == 1) {
+            for (const auto& cube : invariant) {
+                for (int l : cube) msg += std::to_string(l) + " ";
+                msg += "\n";
+            }
+            msg += "end\n";
+        }
+        for (std::size_t off = 0; off < msg.size();) {
+            const ssize_t w = write(fd[1], msg.data() + off, msg.size() - off);
+            if (w <= 0) break;
+            off += static_cast<std::size_t>(w);
+        }
         _exit(0);
     }
     aiger_reset(g);
@@ -461,6 +648,7 @@ Result decide(const declare::Graph& g, const Options& o) {
     std::mutex m;
     std::atomic<std::size_t> base_proved{0};    // BMC: no accepting state within this many steps
     std::atomic<bool> reachable{false};         // IC3: an accepting state is reachable
+    std::vector<std::vector<int>> ic3_invariant;  // IC3's, when it proves
     auto finish = [&](Result r) {
         std::lock_guard<std::mutex> lock(m);
         if (done.load()) return;
@@ -553,6 +741,23 @@ Result decide(const declare::Graph& g, const Options& o) {
             if (poll(&p, 1, 20) <= 0) continue;
             char a = 0;
             if (read(ic3.second, &a, 1) == 1 && a == 'H') {
+                // the invariant: up to "end"
+                std::string text;
+                char buf[4096];
+                while (text.find("end\n") == std::string::npos) {
+                    const ssize_t n = read(ic3.second, buf, sizeof buf);
+                    if (n <= 0) break;
+                    text.append(buf, static_cast<std::size_t>(n));
+                }
+                std::istringstream in(text);
+                std::string line;
+                ic3_invariant.clear();
+                while (std::getline(in, line) && line != "end") {
+                    std::istringstream ls(line);
+                    std::vector<int> cube;
+                    for (int x; ls >> x;) cube.push_back(x);
+                    ic3_invariant.push_back(std::move(cube));
+                }
                 Result out;
                 out.answer = Result::Answer::unsatisfiable;
                 out.engine = "IC3, by IC3ref";
@@ -586,16 +791,35 @@ Result decide(const declare::Graph& g, const Options& o) {
         waitpid(ic3.first, nullptr, 0);
         close(ic3.second);
     }
+    // IC3 found an accepting configuration reachable, and no run is known yet: bounded model
+    // checking looks for it (a reachable configuration has a run; its length is the only limit)
+    if (!done.load() && reachable.load()) bmc(0);
     if (!done.load()) {
         res.depth = o.max_depth;
         if (reachable.load()) {
-            res.answer = Result::Answer::satisfiable;
+            // no run to check: not certified, so not an answer
+            res.answer = Result::Answer::unknown;
             res.engine = "IC3, by IC3ref";
-            res.reason = o.threads == 0 ? "an accepting configuration is reachable (the run: by bounded model checking, not run)"
-                                        : "an accepting configuration is reachable, by a run longer than " + std::to_string(o.max_depth) + " steps";
+            res.reason = "IC3 finds an accepting configuration reachable, but gives no run to check (none found within " +
+                         std::to_string(o.max_depth) + " steps): not certified";
         } else {
             res.answer = Result::Answer::unknown;
             res.reason = "no accepted run within " + std::to_string(o.max_depth) + " steps, and no induction up to that k";
+        }
+    }
+    // the certificate: an answer that does not check is not an answer
+    if (o.certify && res.answer != Result::Answer::unknown) {
+        std::string why;
+        std::optional<std::string> cert;
+        if (res.answer == Result::Answer::satisfiable) cert = certify_run(g, o, res, why);
+        else if (res.engine == "k-induction") cert = certify_induction(s, res.depth, why);
+        else if (res.engine == "IC3, by IC3ref") cert = certify_invariant(s, ic3_invariant, why);
+        if (cert) {
+            res.certified = true;
+            res.certificate = *cert;
+        } else {
+            res.reason = "not certified (" + why + "); the " + res.engine + " said: " + res.reason;
+            res.answer = Result::Answer::unknown;
         }
     }
     return res;

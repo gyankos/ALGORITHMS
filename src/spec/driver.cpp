@@ -1293,6 +1293,7 @@ std::string Report::to_string() const {
         for (const auto& u : tbox.unsatisfiable) o << "  unsatisfiable: \"" << u << "\"\n";
         for (const auto& [t, h] : tbox.entailments) o << "  entails " << t << ": " << (h ? "yes" : "NO") << "\n";
         for (const auto& [c, m] : tbox.models) o << "  witness of " << c << ": " << m << "\n";
+        if (tbox.proofs) o << "  every \"no model\" above: " << tbox.proofs << " LRAT proofs checked (" << tbox.lemmas << " lemmas)\n";
     }
     if (!generated.empty()) {
         o << "\n== graphs of the specification (Declare → LTLf → HML → graph)\n";
