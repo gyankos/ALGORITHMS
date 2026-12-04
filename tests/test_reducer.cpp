@@ -150,6 +150,43 @@ static void test_decide() {
     CHECK(d.decision == Decision::unsatisfiable);
 }
 
+static reducer::Options machine(unsigned bits, unsigned threads) {
+    reducer::Options o;
+    o.machine = true;
+    o.machine_bits = bits;
+    o.threads = threads;
+    return o;
+}
+
+static void test_machine() {
+    // ∞ is the word's limit: with 16-bit integers, x > 32766 has one value, x > 32767 none
+    for (unsigned threads : {1u, 2u, 4u}) {
+        auto d = reducer::decide(reqs({"Existence(event \"a\" where { L.x > 32766 })"}), machine(16, threads));
+        CHECK(d.decision == Decision::satisfiable);
+        CHECK(!d.witness.empty() && d.witness.back().find("32767") != std::string::npos);
+        // none: proved by k-induction (no run of any length), not by running out of depth
+        d = reducer::decide(reqs({"Existence(event \"a\" where { L.x > 32767 })"}), machine(16, threads));
+        CHECK(d.decision == Decision::unsatisfiable);
+        CHECK(d.reason.find("k-induction") != std::string::npos);
+    }
+    // exact arithmetic has no limit: the same requirement is satisfiable over the integers
+    CHECK(reducer::decide(reqs({"Existence(event \"a\" where { L.x > 32767 })"}), reducer::Options{}).decision == Decision::satisfiable);
+    // the ranges still apply, within the word
+    reducer::Options o = machine(16, 2);
+    o.ranges["L.x"] = Interval::closed(Rational(0), Rational(10));
+    CHECK(reducer::decide(reqs({"Existence(event \"a\" where { L.x > 10 })"}), o).decision == Decision::unsatisfiable);
+    // a relation between two variables, at the word's edge: x + y overflows no word (exact arithmetic on words)
+    auto d = reducer::decide(reqs({"Existence(event \"a\" where { L.x + L.y > 65000 })"}), machine(16, 2));
+    CHECK(d.decision == Decision::satisfiable);
+    d = reducer::decide(reqs({"Existence(event \"a\" where { L.x + L.y > 65534 })"}), machine(16, 2));
+    CHECK(d.decision == Decision::unsatisfiable);
+    // floating point is not bit-blasted: unknown, said so
+    o = machine(16, 2);
+    o.reals.insert("L.x");
+    d = reducer::decide(reqs({"Existence(event \"a\" where { L.x > 1 })"}), o);
+    CHECK(d.decision == Decision::unknown && d.reason.find("floating-point") != std::string::npos);
+}
+
 /// random requirements over three activities (and two conditions), checked against the automaton
 static void test_differential() {
     const std::vector<std::string> bin = {"Response", "Precedence", "ChainResponse", "ChainPrecedence", "RespExistence",
@@ -159,7 +196,7 @@ static void test_differential() {
     const std::vector<std::string> acts = {"event \"a\"", "event \"b\"", "event \"c\"", "event \"a\" where { L.x > 5 }",
                                            "event \"a\" where { L.x < 3 }"};
     std::mt19937 rng(20261204);
-    std::size_t checked = 0, unsat = 0, equivalent = 0, missed = 0;
+    std::size_t checked = 0, unsat = 0, equivalent = 0, missed = 0, machine_agree = 0;
     for (int round = 0; round < 400; ++round) {
         const bool poly = round % 3 == 2;
         const bool data = round % 2 == 1;
@@ -193,6 +230,18 @@ static void test_differential() {
             continue;
         }
         if (empty) ++missed;  // the rules are incomplete: decide finds these
+        if (round % 8 == 0) {  // machine data agrees with exact data here (x in [0, 10]: no word limit reached)
+            reducer::Options m = o;
+            m.machine = true;
+            m.machine_bits = 16;
+            m.threads = 1 + round % 3;
+            const auto dm = reducer::decide(in, m), de = reducer::decide(in, o);
+            if (dm.decision != Decision::unknown && de.decision != Decision::unknown) {
+                CHECK(dm.decision == de.decision);
+                ++machine_agree;
+            }
+            CHECK(dm.decision != Decision::satisfiable || !empty);
+        }
         const auto out = r.verdict == Verdict::valid ? std::vector<Hml>{} : r.requirements;
         const auto eq = reducer::equivalent(in, out, o);
         CHECK(eq.has_value());
@@ -205,7 +254,8 @@ static void test_differential() {
         CHECK(!eq || *eq);
     }
     std::cout << "  differential: " << checked << " random requirement sets, " << unsat << " found unsatisfiable (each confirmed by the graph), "
-              << equivalent << " reductions equivalent to their input, " << missed << " unsatisfiable sets left to the graph\n";
+              << equivalent << " reductions equivalent to their input, " << missed << " unsatisfiable sets left to the graph, " << machine_agree
+              << " decided the same with 16-bit machine data\n";
 }
 
 int main() {
@@ -213,6 +263,7 @@ int main() {
     test_modulo_theories();
     test_hml();
     test_decide();
+    test_machine();
     test_differential();
     if (failures) {
         std::cerr << failures << " reducer test(s) failed\n";

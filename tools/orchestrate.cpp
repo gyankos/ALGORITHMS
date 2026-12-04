@@ -6,7 +6,10 @@
 // every user's computation, with the fee.
 // GNU GPL v3 or later (see COPYING).
 //
-// usage: orchestrate SPEC [--numberbatch FILE] [--max-states N] [--parametric-states N (0: none)] [--parametric-seconds S] [--keep-dead] [--parse-only] [--expand] [--json] [--deployed] [--caf DIR] [--parametric]
+// usage: orchestrate SPEC [--numberbatch FILE] [--max-states N] [--parametric-states N (0: none)] [--parametric-seconds S] [--keep-dead] [--parse-only] [--expand] [--json] [--deployed] [--caf DIR] [--parametric] [--requirements [--machine BITS] [--threads N] [--depth K]]
+//   --requirements  only decide whether the requirements can hold together (the Reducer, then
+//                   their graph); --machine BITS: with machine integers (bit-precise, BMC and
+//                   k-induction on CaDiCaL), --threads N, --depth K (longest run, largest k)
 //   --expand  print the specification with its @inject "file" directives expanded
 //   --json    print what the IDE's dashboard shows (spec/ide.hpp), as JSON
 //   --deployed  print the specification as deployed: for a declarative one, the one generated
@@ -18,6 +21,7 @@
 
 #include "spec/caf.hpp"
 #include "spec/ide.hpp"
+#include "spec/reducer.hpp"
 #include "spec/spec.hpp"
 
 int main(int argc, char** argv) {
@@ -25,6 +29,9 @@ int main(int argc, char** argv) {
     spec::RunOptions opt;
     std::string caf_dir;
     bool parse_only = false, expand_only = false, json = false, deployed = false, parametric = false;
+    bool requirements = false;
+    unsigned machine_bits = 0, threads = 2;
+    std::size_t depth = 32;
     for (int i = 1; i < argc; ++i) {
         const std::string a = argv[i];
         if (a == "--numberbatch" && i + 1 < argc) opt.numberbatch_override = argv[++i];
@@ -38,14 +45,18 @@ int main(int argc, char** argv) {
         else if (a == "--deployed") deployed = true;
         else if (a == "--parametric") parametric = true;
         else if (a == "--caf" && i + 1 < argc) caf_dir = argv[++i];
+        else if (a == "--requirements") requirements = true;
+        else if (a == "--machine" && i + 1 < argc) machine_bits = static_cast<unsigned>(std::strtoul(argv[++i], nullptr, 10));
+        else if (a == "--threads" && i + 1 < argc) threads = static_cast<unsigned>(std::strtoul(argv[++i], nullptr, 10));
+        else if (a == "--depth" && i + 1 < argc) depth = std::strtoull(argv[++i], nullptr, 10);
         else if (file.empty() && a[0] != '-') file = a;
         else {
-            std::cerr << "usage: orchestrate SPEC [--numberbatch FILE] [--max-states N] [--parametric-states N (0: none)] [--parametric-seconds S] [--keep-dead] [--parse-only] [--expand] [--json] [--deployed] [--caf DIR] [--parametric]\n";
+            std::cerr << "usage: orchestrate SPEC [--numberbatch FILE] [--max-states N] [--parametric-states N (0: none)] [--parametric-seconds S] [--keep-dead] [--parse-only] [--expand] [--json] [--deployed] [--caf DIR] [--parametric] [--requirements [--machine BITS] [--threads N] [--depth K]]\n";
             return 2;
         }
     }
     if (file.empty()) {
-        std::cerr << "usage: orchestrate SPEC [--numberbatch FILE] [--max-states N] [--parametric-states N (0: none)] [--parametric-seconds S] [--keep-dead] [--parse-only] [--expand] [--json] [--deployed] [--caf DIR] [--parametric]\n";
+        std::cerr << "usage: orchestrate SPEC [--numberbatch FILE] [--max-states N] [--parametric-states N (0: none)] [--parametric-seconds S] [--keep-dead] [--parse-only] [--expand] [--json] [--deployed] [--caf DIR] [--parametric] [--requirements [--machine BITS] [--threads N] [--depth K]]\n";
         return 2;
     }
     if (deployed) {
@@ -76,6 +87,23 @@ int main(int argc, char** argv) {
     } catch (const std::exception& e) {
         std::cerr << e.what() << "\n";
         return 2;
+    }
+    if (requirements) {
+        std::vector<spec::Hml> reqs;
+        for (const auto& p : s.properties)
+            if (!p.deadlockfree) reqs.push_back(p.formula);
+        auto o = spec::reducer::options_of(s);
+        o.machine = machine_bits > 0;
+        if (o.machine) o.machine_bits = machine_bits;
+        o.threads = threads;
+        try {
+            const auto d = spec::reducer::decide(reqs, o, s.equations, 20000, depth);
+            std::cout << d.to_string();
+            return d.decision == spec::reducer::Decision::unsatisfiable ? 1 : 0;
+        } catch (const std::exception& e) {
+            std::cerr << e.what() << "\n";
+            return 2;
+        }
     }
     if (parse_only) {
         std::cout << file << ": architecture " << s.name << ", " << s.ontologies.size() << " ontologies, " << s.locations.size()

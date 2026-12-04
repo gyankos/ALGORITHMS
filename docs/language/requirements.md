@@ -77,7 +77,7 @@ they are in one `atomic` region (see [Verification](verification.md#atomic-block
 ## Pathways
 
 Pathways state the connections an architecture must, or must not, have (after Chondamrongkul &
-Sun [[4](#ref-chondamrongkul2023)]). Each is an HML formula checked like a property:
+Sun [[10](#ref-chondamrongkul2023)]). Each is an HML formula checked like a property:
 
 ```
 pathways {
@@ -170,13 +170,45 @@ alternative.
 (`spec/reducer.hpp`) settles by the requirements' graph, and a run whose data is consistent along
 it. When every step's condition is on the data it writes, that is exact. When a condition reads a
 value kept from an earlier step, LTLf modulo theories is only semi-decidable in general
-[[5](#ref-geatti2022)]: two variables over an infinite domain can encode a counter machine. The graph is
+[[11](#ref-geatti2022)]: two variables over an infinite domain can encode a counter machine. The graph is
 finite; what is not is the data a run may carry through it, because the language computes with
 exact rationals and unbounded integers. Over finite domains (bounded integers, and the machine's
 own integers and floating-point numbers, at most 2⁶⁴ values each) the product of the graph and the
 data is finite, and the question is decidable, though PSPACE-hard in the number of bits: the way to
-it is bit-precise (bounded model checking, k-induction), not enumerating values. `decide` does not
-take that way yet: beyond the length it searches, it answers unknown.
+it is bit-precise (bounded model checking, k-induction), not enumerating values. That is what
+the machine mode does.
+
+**With machine data** (`orchestrate SPEC --requirements --machine 64`), an `INTEGER` is a
+two's-complement word, and `∞` in a range is the word's maximum (`-∞` its minimum). The
+requirements' graph and the data are unrolled into a SAT problem on CaDiCaL [[5](#ref-biere2024)]:
+
+* *bounded model checking* [[4](#ref-biere1999)] looks for an accepted run of k steps, k = 0, 1, 2, …, and
+  returns it with its values;
+* *k-induction* [[16](#ref-sheeran2000)] proves there is none: none within k steps of the start, and no k + 1
+  distinct configurations whose last alone is accepting. On a finite system this is complete,
+  though the k it needs can be as large as the system's longest loop-free path.
+
+A step's conditions are evaluated exactly, in a word wide enough that no sum overflows; so `x + y >
+65534` has no solution with 16-bit `x` and `y`, and no wrap-around can fake one. Floating-point
+data is not bit-blasted yet: a requirement on a `DOUBLE` is answered unknown, and says so. The way
+there is known: the SMT-LIB theory of IEEE-754 [[8](#ref-brain2015)], reduced to bit-vectors by verified
+circuit encodings [[7](#ref-brain2019)]. BLACK [[12](#ref-geatti2024)] decides LTLf by the same kind of SAT encoding,
+of a tableau rather than of an automaton.
+
+**Is it parallel?** Yes, in three ways, all used in practice:
+
+* *the engines*: bounded model checking and k-induction run at the same time (`--threads 2`,
+  the default), each on its own solver, and the first answer stops the other;
+* *a portfolio*: more threads run bounded model checking with differently configured solvers, as
+  ManySAT does [[13](#ref-hamadi2009)] (`--threads N`). Lemma-sharing portfolios of IC3 [[6](#ref-bradley2011)], the
+  alternative to k-induction that needs no unrolling, of 20 IC3s showed speed-ups of over 300
+  against one IC3 on hardware model-checking benchmarks [[9](#ref-chaki2016)];
+* *the SAT problem itself*: cube-and-conquer splits it into many independent cubes
+  [[14](#ref-heule2011)], and distributed solvers such as Mallob scale to about two thousand cores
+  [[15](#ref-schreiber2021)]. These are not built in here; a large instance can be handed to them.
+
+`tests/test_reducer.cpp` checks the machine mode at the word's limits with 1, 2 and 4 threads, and
+compares it with the exact decision on the random requirement sets.
 
 **How far you can trust it.** `tests/test_reducer.cpp` checks every rule, and compares the reducer
 with the automaton on 400 random requirement sets (monadic and Poly-DECLARE, with and without
@@ -281,6 +313,28 @@ branching bisimilarity (see [Verification](verification.md)).
 
 <a id="ref-bergami2026"></a>\[3\] Giacomo Bergami, Emma Packer, Kirsty Scott, and Silvia Del Din. 2026. Towards Explainable Sequential Learning. *Computer Science and Information Systems* 23, 1 (2026).
 
-<a id="ref-chondamrongkul2023"></a>\[4\] Nacha Chondamrongkul and Jing Sun. 2023. Software evolutionary architecture: Automated planning for functional changes. *Science of Computer Programming* 230 (2023), 102978. https://doi.org/10.1016/j.scico.2023.102978
+<a id="ref-biere1999"></a>\[4\] Armin Biere, Alessandro Cimatti, Edmund M. Clarke, and Yunshan Zhu. 1999. Symbolic Model Checking without BDDs. In *Tools and Algorithms for the Construction and Analysis of Systems (TACAS '99)* (Lecture Notes in Computer Science, Vol. 1579). Springer, Berlin, Heidelberg, 193–207. https://doi.org/10.1007/3-540-49059-0_14
 
-<a id="ref-geatti2022"></a>\[5\] Luca Geatti, Alessandro Gianola, and Nicola Gigante. 2022. Linear Temporal Logic Modulo Theories over Finite Traces. In *Proceedings of the Thirty-First International Joint Conference on Artificial Intelligence* (IJCAI-22). 2641–2647. https://doi.org/10.24963/ijcai.2022/366
+<a id="ref-biere2024"></a>\[5\] Armin Biere, Tobias Faller, Katalin Fazekas, Mathias Fleury, Nils Froleyks, and Florian Pollitt. 2024. CaDiCaL 2.0. In *Computer Aided Verification (CAV 2024)* (Lecture Notes in Computer Science, Vol. 14681). Springer, Cham, 133–152. https://doi.org/10.1007/978-3-031-65627-9_7
+
+<a id="ref-bradley2011"></a>\[6\] Aaron R. Bradley. 2011. SAT-Based Model Checking without Unrolling. In *Verification, Model Checking, and Abstract Interpretation (VMCAI 2011)* (Lecture Notes in Computer Science, Vol. 6538). Springer, Berlin, Heidelberg, 70–87. https://doi.org/10.1007/978-3-642-18275-4_7
+
+<a id="ref-brain2019"></a>\[7\] Martin Brain, Florian Schanda, and Youcheng Sun. 2019. Building Better Bit-Blasting for Floating-Point Problems. In *Tools and Algorithms for the Construction and Analysis of Systems (TACAS 2019)* (Lecture Notes in Computer Science, Vol. 11427). Springer, Cham, 79–98. https://doi.org/10.1007/978-3-030-17462-0_5
+
+<a id="ref-brain2015"></a>\[8\] Martin Brain, Cesare Tinelli, Philipp Rümmer, and Thomas Wahl. 2015. An Automatable Formal Semantics for IEEE-754 Floating-Point Arithmetic. In *2015 IEEE 22nd Symposium on Computer Arithmetic (ARITH)*. IEEE, 160–167. https://doi.org/10.1109/ARITH.2015.26
+
+<a id="ref-chaki2016"></a>\[9\] Sagar Chaki and Derrick Karimi. 2016. Model Checking with Multi-threaded IC3 Portfolios. In *Verification, Model Checking, and Abstract Interpretation (VMCAI 2016)* (Lecture Notes in Computer Science, Vol. 9583). Springer, Berlin, Heidelberg, 517–535. https://doi.org/10.1007/978-3-662-49122-5_25
+
+<a id="ref-chondamrongkul2023"></a>\[10\] Nacha Chondamrongkul and Jing Sun. 2023. Software evolutionary architecture: Automated planning for functional changes. *Science of Computer Programming* 230 (2023), 102978. https://doi.org/10.1016/j.scico.2023.102978
+
+<a id="ref-geatti2022"></a>\[11\] Luca Geatti, Alessandro Gianola, and Nicola Gigante. 2022. Linear Temporal Logic Modulo Theories over Finite Traces. In *Proceedings of the Thirty-First International Joint Conference on Artificial Intelligence* (IJCAI-22). 2641–2647. https://doi.org/10.24963/ijcai.2022/366
+
+<a id="ref-geatti2024"></a>\[12\] Luca Geatti, Nicola Gigante, Angelo Montanari, and Gabriele Venturato. 2024. SAT Meets Tableaux for Linear Temporal Logic Satisfiability. *Journal of Automated Reasoning* 68, 2 (2024). https://doi.org/10.1007/s10817-023-09691-1
+
+<a id="ref-hamadi2009"></a>\[13\] Youssef Hamadi, Saïd Jabbour, and Lakhdar Sais. 2009. ManySAT: a Parallel SAT Solver. *Journal on Satisfiability, Boolean Modeling and Computation* 6, 4 (2009), 245–262. https://doi.org/10.3233/SAT190070
+
+<a id="ref-heule2011"></a>\[14\] Marijn J. H. Heule, Oliver Kullmann, Siert Wieringa, and Armin Biere. 2011. Cube and Conquer: Guiding CDCL SAT Solvers by Lookaheads. In *Hardware and Software: Verification and Testing (HVC 2011)* (Lecture Notes in Computer Science, Vol. 7261). Springer, Berlin, Heidelberg, 50–65. https://doi.org/10.1007/978-3-642-34188-5_8
+
+<a id="ref-schreiber2021"></a>\[15\] Dominik Schreiber and Peter Sanders. 2021. Scalable SAT Solving in the Cloud. In *Theory and Applications of Satisfiability Testing (SAT 2021)*. Springer, Cham, 518–534. https://doi.org/10.1007/978-3-030-80223-3_35
+
+<a id="ref-sheeran2000"></a>\[16\] Mary Sheeran, Satnam Singh, and Gunnar Stålmarck. 2000. Checking Safety Properties Using Induction and a SAT-Solver. In *Formal Methods in Computer-Aided Design (FMCAD 2000)* (Lecture Notes in Computer Science, Vol. 1954). Springer, Berlin, Heidelberg, 108–125. https://doi.org/10.1007/3-540-40922-X_8

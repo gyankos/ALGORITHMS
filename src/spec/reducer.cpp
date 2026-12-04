@@ -9,6 +9,7 @@
 #include <sstream>
 #include <stdexcept>
 
+#include "spec/bitprecise.hpp"
 #include "spec/declare.hpp"
 #include "spec/polyhedra.hpp"
 
@@ -1090,6 +1091,25 @@ Decided decide(const std::vector<Hml>& requirements, const Options& options, con
         d.reason = "no run of the graph of what remains is accepted";
         return d;
     }
+    if (options.machine) {  // machine data: finite, so decidable -- bit-precisely
+        bitprecise::Options bo;
+        bo.bits = options.machine_bits;
+        bo.max_depth = max_length;
+        bo.threads = options.threads;
+        bo.ranges = options.ranges;
+        bo.reals = options.reals;
+        const auto r = bitprecise::decide(g, bo);
+        d.decision = r.answer == bitprecise::Result::Answer::satisfiable     ? Decision::satisfiable
+                     : r.answer == bitprecise::Result::Answer::unsatisfiable ? Decision::unsatisfiable
+                                                                             : Decision::unknown;
+        d.reason = r.reason + (r.engine.empty() ? "" : " (" + r.engine + ")");
+        for (std::size_t i = 0; i < r.trace.size(); ++i) {
+            std::map<std::string, double> vals;
+            for (const auto& [x, v] : r.values[i]) vals[x] = static_cast<double>(v);
+            d.witness.push_back(g.letters[r.trace[i]].to_string(vals));
+        }
+        return d;
+    }
     bool local = true;  // every step's condition is on what it writes: every run of the graph is consistent
     for (const auto& l : g.letters)
         if (l.cell)
@@ -1144,9 +1164,19 @@ std::optional<bool> equivalent(const std::vector<Hml>& a, const std::vector<Hml>
 Options options_of(const Specification& s) {
     Options o;
     o.polyadic = s.polyadic;
+    auto real = [](onto::NativeType t) { return t == onto::NativeType::DOUBLE || t == onto::NativeType::LIST_DOUBLE; };
     for (const auto& l : s.locations)
-        for (const auto& v : l.variables)
+        for (const auto& v : l.variables) {
             if (v.range) o.ranges.emplace(l.name + "." + v.name, *v.range);
+            if (real(v.type)) o.reals.insert(l.name + "." + v.name);
+        }
+    for (const auto& sv : s.services) {
+        for (const auto& [n, t] : sv.locals)
+            if (real(t)) o.reals.insert(sv.name + "." + n);
+        for (const auto& f : sv.functions)
+            for (const auto& prm : f.params)
+                if (real(prm.type)) o.reals.insert(sv.name + "." + f.name + "." + prm.name);
+    }
     return o;
 }
 

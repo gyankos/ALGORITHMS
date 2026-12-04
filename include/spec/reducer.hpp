@@ -48,6 +48,7 @@
 #include <cstddef>
 #include <map>
 #include <optional>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -70,6 +71,12 @@ struct Options {
     bool intervals = false;  ///< decide the data by the interval abstraction instead of polyhedra
     /// the variables' ranges (Target::to_string ↦ range), part of the theory
     std::map<std::string, Interval> ranges;
+    /// decide with machine data (spec/bitprecise.hpp): integers as two's-complement words, ∞ their
+    /// limits; exact, by bounded model checking and k-induction on CaDiCaL, in `threads` threads
+    bool machine = false;
+    unsigned machine_bits = 64;
+    unsigned threads = 2;
+    std::set<std::string> reals;  ///< variables that are floating point (not bit-blasted: unknown)
 };
 
 enum class Verdict { unsatisfiable, valid, reduced };
