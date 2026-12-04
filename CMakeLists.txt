@@ -165,6 +165,10 @@ if(NOT MSVC)
   target_compile_options(spec_lib PRIVATE -Wall -Wextra -Wpedantic)
 endif()
 # Christine: the C++ port of the Christine theorem prover (christine/: its library and tests)
+# the kernel of Matita (ng_kernel, Matita 0.99.3), ported: the trusted type checker of CIC
+add_library(matita_kernel src/matita/kernel.cpp)
+target_include_directories(matita_kernel PUBLIC include)
+
 add_library(christine_lib src/christine/ast.cpp src/christine/lexer.cpp src/christine/parser.cpp src/christine/desugar.cpp
             src/christine/typechecker.cpp src/christine/tactics.cpp src/christine/compiler.cpp src/christine/program.cpp)
 target_include_directories(christine_lib PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
@@ -259,6 +263,10 @@ if(MDF_BUILD_TESTS)
   add_executable(christine_tests tests/test_christine.cpp)
   target_link_libraries(christine_tests PRIVATE christine_lib)
   target_compile_options(christine_tests PRIVATE -frounding-math -ffp-contract=off)
+  # every object of Matita's compiled library checks here as it did in Matita; ill-typed ones are refused
+  add_executable(test_matita_kernel tests/test_matita_kernel.cpp)
+  target_link_libraries(test_matita_kernel PRIVATE matita_kernel)
+  add_test(NAME matita_kernel_tests COMMAND sh -c "gzip -dc ${CMAKE_CURRENT_SOURCE_DIR}/tests/matita/library.sexp.gz | $<TARGET_FILE:test_matita_kernel>")
   add_test(NAME christine_tests COMMAND christine_tests ${CMAKE_CURRENT_SOURCE_DIR}/christine)
   add_executable(christine_spec_tests tests/test_christine_spec.cpp)
   target_link_libraries(christine_spec_tests PRIVATE spec_lib)
