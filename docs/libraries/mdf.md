@@ -1,0 +1,453 @@
+# While, numbers, contracts and dataflow (Matita Dataflow Library)
+
+The While language and everything about it: a C++20 port of the Matita Dataflow Library (the four monotone frameworks AE, RD, VB, LV, faithful and corrected), the numeric tower ℕ ⊂ ℤ ⊂ ℚ ⊂ ℝ with structured values, safe mathematics that never returns NaN or ±inf, an interpreter, interval contracts on the Galois connection of [lattice](lattice.md), program graphs for the HML checker, and the small-step semantics on [COtt](operational_semantics.md).
+
+| | |
+|---|---|
+| CMake target | `matita_dataflow`, `mdf_lts` |
+| Headers | `include/mdf/` |
+| Depends on | `lattice_lib`; `mdf_lts` also `hmllib`, `operational_semantics_lib` |
+
+[← all libraries](README.md) · [the language guide](../language/README.md)
+
+* [Numbers and safe mathematics](#numbers-and-safe-mathematics) · [Relational operators](#relational-operators) · [Interval contracts](#interval-contracts) · [Program graphs](#program-graphs-dataflow-meets-hml) · [The Matita Dataflow Library](#matita-dataflow-library-c-port)
+
+## Numbers and safe mathematics
+
+The original Matita library has only natural numbers and no evaluator: its analyses read
+the syntax of programs. The C++ version extends the language and adds an interpreter. The
+original constructors and every result on the original programs are unchanged; the Matita
+reference test still matches byte for byte.
+
+**Numbers** (`mdf/numeric.hpp`) form the tower ℕ ⊂ ℤ ⊂ ℚ ⊂ ℝ:
+
+* `BigInt` and `Rational` are arbitrary precision and exact, written from scratch with no
+  dependencies. They are tested against 5,000 vectors from Python's `int` and `Fraction`.
+* Reals are `double`s.
+* A `Number` is always kept in its most specific form: `6/3` is the natural 2. Results stay
+  exact while the true result is rational: `7/2`, `2^-3 = 1/8`, `sqrt(9/4) = 3/2`,
+  `8^(2/3) = 4`, `25!`, `exp(0) = 1`. Otherwise they are reals.
+
+**Syntax.** Literals `Int(-3)`, `Rat(7, 2)`, `Real(0.5)`, `Num(n)`; the constants `Pi()` and
+`E()`; division `a / b`, unary `-a`, and the functions below, through `call(Fn, …)` or named
+builders such as `sqrt(x)` and `atan2(y, x)`. The analyses (faithful and corrected), the
+printers and the program graphs all handle them. In particular, `sqrt(x1)` is an available
+expression like `x1+x2`.
+
+**Safe functions** (`mdf/safe_math.hpp`). `apply(f, args)` returns `Safe{value, admissible,
+reason}`:
+
+* **Admissible = 1:** the function is defined at the arguments, and the value is its result.
+* **Admissible = 0:** the value is the one Lean's Mathlib uses for its total functions. That
+  is the real part of the principal complex value when there is one, and 0 otherwise.
+  `mod(x, 0) = x` follows Lean. An inexact result too large for a `double` becomes ±the
+  largest finite double.
+
+| Function | Inadmissible when | Safe value |
+|---|---|---|
+| `x / y`, `idiv(x, y)` | y = 0 | 0 |
+| `mod(x, y)` (Euclidean, 0 ≤ r < \|y\|) | y = 0 | x |
+| `sqrt(x)`, `root(x, n)` | x < 0 and n even; n not a positive integer | real part: 0 for `sqrt`, \|x\|^(1/n)·cos(π/n); 0 |
+| `pow(x, y)` | x < 0, y not an integer; x = 0, y < 0 | \|x\|^y·cos(πy); 0 |
+| `log`, `log2`, `log10`, `logb(x, b)` | x ≤ 0; b ≤ 0 or b = ±1 | log\|x\| (scaled); 0 for log 0 and b = ±1 |
+| `asin(x)`, `acos(x)` | \|x\| > 1 | ±π/2; 0 or π |
+| `atan2(y, x)` | x = y = 0 | 0 |
+| `tan`, `sec` / `cot`, `csc` | at π/2 + kπ / at kπ | 0 |
+| `acosh(x)` | x < 1 | acosh\|x\| for x < −1, else 0 |
+| `atanh(x)` | \|x\| ≥ 1 | ½·log\|(1+x)/(1−x)\|; 0 at ±1 |
+| `gamma(x)`, `fact(x)` = Γ(x+1) | pole at 0, −1, −2, … | 0 |
+| `exp`, `sinh`, `cosh`, `pow`, `*`, … | result beyond the `double` range | ±1.797…e308 |
+| always admissible | `+ - *` (exact), `neg`, `abs`, `sign`, `floor`, `ceil`, `round` (half away from 0), `trunc`, `min`, `max`, `sin`, `cos`, `atan`, `tanh`, `asinh`, `hypot` | |
+
+`exp(-y)` is admissible for every real `y`. A negative base with a decimal exponent, such
+as `(-e)^0.5`, is not.
+
+**Tolerance** (`MathConfig::tolerance`, default 1e-12) applies only to inexact arguments,
+in two cases:
+
+* Poles at irrational points: floating point cannot represent π/2, so `tan(pi/2)` sees
+  cos ≈ 6e-17 and would otherwise return 1.6e16. It is flagged when
+  |cos x| ≤ tol·max(1, |x|).
+* Rounding just outside a domain edge is snapped back and admissible: `sqrt(-1e-17) = 0`,
+  `asin(1 + 1e-16) = π/2`.
+
+Every other test is exact equality, so `1/1e-300` and `log(1e-300)` are admissible.
+The values and flags match the real parts of Python's `cmath` principal values on a grid
+of 250 inputs (`tests/numeric/gen_cmath.py`).
+
+**Interpreter** (`mdf/eval.hpp`):
+
+* `eval(expr, store)` returns a `Safe`, and `eval(bexpr, store)` a `SafeBool`. Admissible
+  is 1 only if every operation was. Reading an unassigned variable gives 0 with
+  admissible 0.
+* `run(program, store, {fuel, …})` executes a program with a step budget. It returns the
+  final store, `admissible`, `terminated`, the number of steps, and a `Diagnostic` (label,
+  step, message) for each inadmissible step, for example
+  `label 2, step 3: log(x1+(1/2)) with 0: logarithm of 0`.
+
+```cpp
+const Expr x1 = Var(1), x2 = Var(2), x3 = Var(3);
+// x1 := 2; x2 := 1; x3 := 0; while x3 <= 4 do (x2 := (x2 + x1/x2)/2; x3 := x3 + 1)
+Program newton(assign(1, Int(2)) >> assign(2, Int(1)) >> assign(3, Int(0)) >>
+               While(x3 <= Int(4), assign(2, (x2 + x1 / x2) / Int(2)) >> assign(3, x3 + Int(1))));
+Execution ex = run(newton);   // x2 = 886731088897/627013566048, exact; ex.admissible == 1
+
+Safe s = apply(Fn::tan, eval(Pi() / Int(2), {}).value);   // s.value == 0.0, s.admissible == 0
+```
+
+**Structured values.** A `Number` can also be a structured value (`Data`: a tag and its fields), for the tagged unions and tuples of the orchestration language (`mdf/data.hpp`: the builtins `construct`, `project`, `test`, `trap`, each one step). Arithmetic on one is inadmissible; comparison is structural; `parse_value` reads its text form, `Shape.rect(3, 4)`.
+
+## Relational operators
+
+Tests can use `<`, `<=`, `==`, `>=`, `>`, `!=`. `>=` and `<=` keep their C++ operator form;
+all six are available as `lt`, `le`, `eq`, `ge`, `gt`, `ne`. C++ `==` and `<` on `Expr` are
+structural equality and ordering, which `std::set` relies on, so they can't build tests.
+
+* **One comparison decides all six.** `compare_tolerant` returns −1, 0 or 1, so the relations
+  are always consistent: exactly one of `<`, `==`, `>` holds, and `!(a < b)` is `a >= b`.
+* **Exact numbers** (ℕ, ℤ, ℚ) are compared exactly: `10^20 < 10^20 + 1`.
+* **When a real is involved**, a and b are equal when
+  |a − b| ≤ max(`cmp_abs_tolerance`, `cmp_rel_tolerance`·max(|a|, |b|)). Both default to
+  1e-12 (`MathConfig`). The absolute part is what makes comparisons with zero work
+  (`1e-17 == 0`, `sin(pi) == 0`), and the relative part what makes them scale
+  (`0.1 + 0.2 == 0.3`, `1e20 == 1e20 + 1e7`).
+
+## Interval contracts
+
+The library is instantiated as the **interval domain** (`mdf/interval.hpp`):
+
+* **Intervals** have exact rational endpoints, each open or closed, or ±∞: `[0, +∞)`,
+  `(-∞, 5]`, `(1/2, 3)`.
+* **The Galois connection** between ⟨℘(U), ⊆⟩ and intervals is α(S) = [min S, max S],
+  γ(I) = U ∩ I (`interval_connection`; checked, and not an insertion over a finite U).
+* **Abstract values** carry an `exact` flag (all concrete values are exact numbers).
+  `abstract_apply` abstracts every safe function soundly, including the safe values of
+  inadmissible cases: `sqrt` over [−4, 9] gives [0, 3], and `1/x` over an interval containing 0
+  gives ⊤ with a warning. When a result may be inexact, its bounds are rounded outward by
+  4 ulps, then tightened by facts every IEEE result obeys: `exp ≥ 0`, `|tanh| ≤ 1`, and signs of
+  `+ − * /` and powers.
+* **Sampling tests** check soundness: every concrete safe result lies in the abstract result,
+  and is exact when the abstraction says so. Narrowing by tests is checked the same way.
+
+A **`Contract`** states:
+* **`input(x, interval, exact_only)`**: the interval an input variable must start in;
+* **`bound(x, interval)`**: the interval a variable must stay in, checked at every assignment.
+
+**`verify(program, contract)`** is an abstract interpretation over non-relational abstract
+stores (each variable's interval, exactness, and whether it may be unassigned):
+* Branch and loop conditions narrow the variables they compare: exactly for exact values, with
+  the comparison tolerance when reals are involved.
+* Loops use widening and narrowing (`lattice::lfp_widening`).
+* The report lists, for every assignment to a bounded variable, the computed interval and
+  whether it is **proven** to lie within the bound.
+* It also warns about every operation that *might* be inadmissible under the contract, and every
+  variable that might be read before it is assigned.
+
+**`guarded_run(program, contract, inputs, policy)`**:
+1. **aborts before running** if an input is missing, outside its interval (checked exactly:
+   `100.00000000000001 ∉ [0, 100]`), not exact when required, or if the store has a variable
+   that is not an input;
+2. **runs with no runtime checks** if every bound was proven;
+3. otherwise **refuses** (`OnUnproven::refuse`), or **monitors** the run and aborts at the first
+   assignment that leaves its bound (`OnUnproven::monitor`, the default), e.g.
+   `label 0: x3 = 20 ∉ [-10, 10]`.
+
+```cpp
+Contract c;
+c.input(1, Interval::open_closed(Q(0), Q(1000)))      // mass   ∈ (0, 1000]
+ .input(2, Interval::closed(Q(-50), Q(50)))           // speed  ∈ [-50, 50]
+ .bound(3, Interval::closed(Q(0), Q(1300000)));       // energy ∈ [0, 1.3e6]
+Program p(assign(3, Var(1) * pow(Var(2), Int(2)) / Int(2)));
+VerificationReport r = verify(p, c);                  // r.verified == true
+GuardedRun g = guarded_run(p, c, {{1, Number(0)}, {2, Number(1)}});
+// g.status == precondition_violated: x1 = 0 ∉ (0, 1000]
+```
+
+**Limits.** Intervals are non-relational: they don't know that two variables are related, or
+that the two operands of `x*x` are the same value. So write `pow(x, 2)` rather than `x*x`. A
+bound that holds only through a relation between variables (e.g. `sqrt(2·E/m) = |v|`) stays
+unproven and is checked at runtime. Outward rounding also means a bound exactly at the edge of
+an inexact result (e.g. `exp(-x) ≤ 1`) can't be proven; leave a little room.
+
+## Program graphs: dataflow meets HML
+
+A While program is turned into an LTS of the HML library. This is its *program graph*
+(Nielson & Nielson, *[Formal Methods: An Appetizer](https://link.springer.com/book/10.1007/978-3-030-05156-3)*):
+
+* **States:** one per label (the program point before that block), plus an end state with no
+  control transitions.
+* **Transitions:** the flow of the program, labelled by the block executed:
+  `x1:=x1+x4`, `skip`, and for a test both `x2>=x1` (true branch) and `!(x2>=x1)` (false
+  branch or loop exit).
+
+The result of any analysis (`mdf::fixed::Solution`, or a faithful `State`) can then be
+attached to the states as self-loops with namespaced actions. For example, `LV.exit:x2` at
+state *l* means x2 ∈ LV_exit(*l*). HML formulas can then combine control and data:
+`⟨LV.exit:x2⟩tt` says "x2 is live after this block" and `[LV.exit:x2]ff` says it is not.
+The temporal patterns `inv`, `pos`, `even` and `safe` take the set of actions to range
+over. Pass `control_actions()` so they follow program steps and ignore the annotation loops.
+
+```cpp
+#include "mdf/program_graph.hpp"
+using namespace mdf;
+using F = hml_formula;
+
+Program p(stm);
+ProgramGraph g(p);                                   // states 0..n-1 + end state n
+g.annotate("LV", fixed::solve_LV(p).solution);       // LV.entry:x / LV.exit:x self-loops
+StringSet C = g.control_actions();
+
+// Dead store: an assignment to x here, with x not live afterwards.
+F dead_x = F::AND(F::LDIAM(g.assignments_to(1), F{}),
+                  F::BOX(ProgramGraph::fact_action("LV", "exit", "x1"), F::FALSEHOOD()));
+ResultSet where = holds(g.lts(), dead_x);
+
+// Every run terminates: even([C]ff) over control actions only.
+ResultSet terminating = holds(g.lts(), {even(0, F::LBOX(C, F::FALSEHOOD()), C)});
+bool ok = terminating.count(g.initial());
+```
+
+Running `program_graph` shows, among others:
+
+* **Dead stores in the textbook live-variables example** (`profe_2` of `LVan.ma`): labels 0
+  and 6. Label 0 is `x:=2`, overwritten before use. Label 6 is `x:=z`, never read again. The
+  faithful LV finds only label 0, because its ι = FV(S) makes every variable live at the end.
+* **Available expressions on NNH Example 2.5:** `a+b` is available every time the loop test
+  is evaluated (`inv`), and `a*b` is not.
+* **Termination:** a loop program *may* terminate (`pos([C]ff)`), but its graph does not
+  guarantee it (`even([C]ff)` fails at the initial state). The graph ignores data, so this is
+  a sound "possibly diverges" warning, not a proof of divergence.
+* **CCS through the same checker:** `ccs_to_lts` numbers the states of `build_graph` and
+  returns an `LTS` (labels `a`, `~a`, `tau`). For `BAD := coin.(coffee.0 + tea.BAD)`, HML
+  shows it may deadlock.
+
+## Matita Dataflow Library (C++ port)
+
+A C++20 / CMake port of the **Matita Dataflow Library** by Giacomo Bergami (2013),
+which implements the four classic monotone dataflow frameworks of static analysis
+for the *While* language:
+
+| Analysis | Matita file | Direction | Join | C++ |
+|---|---|---|---|---|
+| Available Expressions | `AEan.ma` | forward | must (∩) | `AE`, `approx_AE`, `solve_AE` |
+| Reaching Definitions | `RDan.ma` | forward | may (∪) | `RD`, `approx_RD`, `solve_RD` |
+| Very Busy Expressions | `VBEan.ma` | backward | must (∩) | `VB`, `approx_VB`, `solve_VB` |
+| Live Variables | `LVan.ma` | backward | may (∪) | `LV`, `approx_LV`, `solve_LV` |
+
+The project offers two versions of the analyses, side by side:
+
+* **`mdf::` – the faithful port.** For every program it computes exactly what the Matita
+  definitions compute, including list order, duplicates and the quirks listed below.
+  This is checked by a regression test against an independent transliteration of the
+  `.ma` files (see *Verification*).
+* **`mdf::fixed::` – the corrected analyses.** These are the textbook monotone frameworks
+  (Nielson, Nielson & Hankin, *Principles of Program Analysis*, ch. 2) on the same syntax
+  and programs. They use `std::set` lattices, real joins, structural equality and a proper
+  ⊥/⊤, and they are solved with the naive or the worklist fixed-point algorithm (see
+  *Corrected analyses*).
+
+`compare` runs both versions on every example program and reports where they differ.
+
+### Build
+
+The dataflow parts are built by the top-level CMake project (targets `matita_dataflow`,
+`all_lib`, `compare`, tests `unit_tests`, `all_lib_matches_reference`, `compare_runs`).
+
+### Usage
+
+```cpp
+#include "mdf/mdf.hpp"
+using namespace mdf;
+
+constexpr nat aX = 1, aY = 2;
+const Expr vX = Var(aX), vY = Var(aY);
+
+// Matita: aX <- vX + vY \jj (While (vX ≥ vY) do aY <- vY - Nat 1 done)
+Stm s = assign(aX, vX + vY) >> While(vX >= vY, assign(aY, vY - Nat(1)));
+
+Program p(s);                        // caches stmc, blocks, flow, FV, AExp, …
+std::cout << p.labelled() << '\n';   // stmc s
+std::cout << p.flow() << '\n';       // flow s
+print_approx(std::cout, approx_LV(5, p));    // the Matita query `approx_LV 5 s`
+auto r = solve_LV(p);                // iterate to the fixed point (addition)
+print_state(std::cout, r.state);
+```
+
+#### Notation
+
+| Matita | C++ |
+|---|---|
+| `Var n`, `Nat n` | `Var(n)`, `Nat(n)` |
+| `a + b`, `a - b`, `a * b` | `a + b`, `a - b`, `a * b` |
+| `a ≥ b`, `a ≤ b` | `a >= b`, `a <= b` |
+| `¬b`, `a ∧ b`, `a ∨ b`, `⊤`, `⊥` | `!b`, `a && b`, `a \|\| b`, `tt()`, `ff()` |
+| `x <- e` | `assign(x, e)` |
+| `c1 \jj c2` (left assoc.) | `c1 >> c2` (left assoc.) or `concat(c1, c2)` |
+| `se b allora s1 altri s2` | `se(b, s1, s2)` / `ifte(b, s1, s2)` |
+| `While b do s done` | `While(b, s)` / `while_(b, s)` |
+
+C++ precedences agree with Matita's (`*` above `+ -` above `≥ ≤`), and `>>`, like
+`\jj`, is left associative. That matters because association changes the order of
+the flow list, which the original algorithm is sensitive to.
+
+### From Matita to C++
+
+| Matita | C++ |
+|---|---|
+| `nat` | `mdf::nat` (`std::uint64_t`; subtraction truncated with `minus`) |
+| `list A` | `mdf::List<A>` = `std::vector<A>` |
+| `rop`, `aop`, `bop` | `enum class Rop/Aop/Bop` |
+| `expr`, `bexpr`, `stm`, `idxstm` | immutable trees `Expr`, `BExpr`, `Stm`, `IdxStm` over `std::variant`, shared sub-terms |
+| `asset` | `Block = std::variant<AAssign, ABVal, ASkip>` |
+| `LabelExt` | `LabelExt` (`lnat(n)` / `wat()`, printed `?`) |
+| `ℕ×ℕ`, `ℕ×LabelExt` | `Flow`, `RDef` (`std::pair`) |
+| `(list A)×(list A)` per label | `Entry<A>`, `State<A> = List<Entry<A>>` |
+| `record MonotonicFramework` | `struct MonotonicFramework<A>` |
+| `final` | `final_` (`final` is a C++ contextual keyword) |
+| `union` | `union_` (`union` is a C++ keyword) |
+
+Every function in the `.ma` files keeps its name and argument order (`stmc`, `blocks`,
+`fflow`, `FV`, `AExp_a`, `group_of_l`, `from_of_l`, `mk_framework`, `state_update`,
+`compute_soft_F`, `approx_F`, `killAE`, `genRD`, …). `CPan.ma` (which only includes
+the chain) corresponds to the umbrella header `mdf/mdf.hpp`.
+
+**Containers.** All syntax types have structural `==`, `<=>` and `std::hash`, so
+they can go into `std::set` / `std::unordered_set` (`to_set(list)` gives an ordered
+set view of any result). The analyses themselves keep Matita's lists and the
+original equality functions, since sets would change their output. Hash-based
+containers are used where they cannot change a result:
+
+* `Program` looks up a block by label with an `unordered_map` (`get_lth`), and
+  caches `stmc`, `blocks`, `flow`, `FV`, `AExp`, which Matita recomputes at every step;
+* `MonotonicFramework` keeps the extremal labels in an `unordered_set` and the
+  predecessors of every label (`preceed_flows`) in an `unordered_map`, in their original order;
+* `approx_F` computes the iterates once, instead of recomputing each prefix.
+
+### Additions
+
+* `fixpoint_F` and `solve_AE/RD/VB/LV`: the **naive fixed-point algorithm**
+  (every label recomputed from the previous iterate, as in `approx_F`), repeated until a
+  step changes nothing. Matita, being a total language, could only express *n* iterations
+  (`approx_XY n`); these run the same iteration to convergence. They stop after
+  `max_steps` (default 10000) and report `converged`, because with the quirks below
+  convergence is not guaranteed.
+  No worklist / chaotic-iteration variant is provided on purpose: the original join is not
+  a lattice join, so a different evaluation order could give results different from Matita.
+* Pretty printing (`operator<<`, `print_state`, `print_approx`) close to the notation in `dataflow.ma`.
+
+### Corrected analyses (`mdf::fixed`)
+
+```cpp
+#include "mdf/mdf.hpp"
+using namespace mdf;
+
+Program p(s);
+auto fw = fixed::LV(p);                       // or fixed::AE / RD / VB
+auto r  = fixed::solve_worklist(fw);          // or fixed::solve_naive(fw), fixed::approx(fw, n)
+print_solution(std::cout, r.solution);        // l: entry={…} exit={…}
+const fixed::Set<nat>& live_out = r.solution[3].exit;   // a std::set
+```
+
+For each label `l`, in the direction of the analysis:
+
+    in(l)  = ι_E(l) ⊔ ⨆ { out(l') | (l', l) ∈ F }        ι_E(l) = ι if l ∈ E, ⊥ otherwise
+    out(l) = (in(l) \ kill(l)) ∪ gen(l)
+
+| | AE | RD | VB | LV |
+|---|---|---|---|---|
+| direction, E | forward, {init} | forward, {init} | backward, final | backward, final |
+| lattice | (P(AExp∗), ⊇), ⊔ = ∩ | (P(Var∗ × Lab?), ⊆), ⊔ = ∪ | (P(AExp∗), ⊇), ⊔ = ∩ | (P(Var∗), ⊆), ⊔ = ∪ |
+| ι | ∅ | {(x,?) \| x ∈ Var∗} | ∅ | ∅ |
+
+`fixed::Framework<A>` holds these ingredients (`kill`/`gen` precomputed per label), so you can
+build your own analyses too. `solve_naive` is the Kleene/Jacobi iteration of Matita's `approx_F`
+started from ⊥. `solve_worklist` is the MFP worklist algorithm. On a finite-height lattice with
+monotone transfer functions both terminate with the same least fixed point; the tests check this
+on every example.
+
+What the corrected version changes, relative to the quirks listed below:
+
+| Quirk in the original | Corrected version |
+|---|---|
+| `Union`/`Intersect` wrong with ≥ 3 operands or an empty operand | real ∪ / ∩ over any number of operands |
+| `expr_e`: `Nat n = Var n`, `Nat n ≠ Nat n` | structural equality |
+| `killRD` uses every assignment label | only the assignments to the same variable |
+| `AE_top`/`VB_top` one entry short | iteration starts from ⊥ of the lattice at every label |
+| AE and VB never join ι (`init = false`) | ι joined at the extremal labels (matters when they have predecessors / successors, e.g. a `While` at the start or end) |
+| LV with ι = Var∗ | ι = ∅ |
+| `AExp_b` ignores sub-expressions under `¬` | included |
+| results are lists (order, duplicates) | `std::set` (ordered, no duplicates) |
+
+The corrected analyses are verified against the four worked examples of Nielson, Nielson & Hankin
+(§2.1: AE, RD, VB, LV). Two of these are the `profe_1` and `profe_2` programs of the original library.
+
+#### What `compare` shows
+
+On the example programs, the faithful version (iterated to a fixed point and read as sets)
+agrees with the corrected one in 22 of the 44 program/analysis pairs. It differs in 17. In the
+remaining 5 it never reaches a fixed point. There are three distinct causes:
+
+* **VB on `software`, `software2`, `luglio1_2011`:** these programs contain constants, and
+  since `Nat n ≠ Nat n`, `union` never recognises an expression like `Nat 2 * Var 4` as
+  already present. The lists grow by a constant amount at every step, without bound.
+* **VB on `e5_luglio_2012`:** the shortened `VB_top` starts the last label at `[]` instead of ⊤.
+  From iteration 5 the state cycles with period 4. With a full-length ⊤ it converges in 5 steps.
+* **RD on `maggio24_2012`:** the loop head joins three operands (ι and two branches), which
+  hits the `meta_funb` quirk. With a true union it converges in 6 steps.
+
+### Quirks of the original, preserved
+
+These are reproduced on purpose and covered by tests. They are worth knowing when
+reading the results.
+
+1. **`Union` / `Intersect` (`meta_funb`)** with three or more operands intersect all but
+   the last operand, and they stop at the first empty operand: `Union [[1;2];[2;3];[3;4]] = [2;3;4]`.
+   With one or two operands they behave as expected.
+2. **`expr_e`**: `Nat n` equals `Var n`, and `Nat n` does not equal `Nat n`. This is why
+   expressions containing constants (e.g. `Nat 2 * Var 4`) can appear twice in `AExp`.
+3. **`killRD`** pairs the assigned variable with *every* assignment label, not only the
+   assignments to that variable.
+4. **`AE_top` / `VB_top`** contain `|blocks| − 1` pairs (`make_bot` has `|blocks|`), so the
+   last label starts from `[]` instead of ⊤. Because of this, VB on `e5_luglio_2012`
+   never converges: from iteration 5 it cycles with period 4 (`solve_VB` reports
+   `NOT converged`). With a full-length ⊤ it converges in 5 steps.
+5. **`LV`** joins ι = FV(S) at the final labels (textbook LV uses ∅), and `AExp_b` does not
+   look under `¬`.
+6. **AE and VB** are built with `init = false`, so ι is never joined at the extremal labels.
+   This matters when an extremal label has a predecessor (AE) or successor (VB), e.g. a `While` at the
+   start or end of the program.
+7. **Non-convergence.** Because of quirks 1, 2 and 4, iterating the faithful analyses does not
+   always reach a fixed point (5 of the 44 pairs in `compare`; see above). `solve_*` stops
+   after `max_steps` and reports `converged = false`.
+8. In `all_lib.ma`, `aV` and `aU` are both `11`. Both example programs keep that, since it is part
+   of the example data rather than of the library.
+
+### Examples
+
+The example programs are defined once in `examples/programs.hpp`.
+`examples/all_lib.cpp` reproduces every `example … =?. normalize` query in `all_lib.ma`
+(`t_66` ×2, `t_5lu`, `f_5lu`, `c_5lu`). It also runs the examples that are commented
+out in `dataflow.ma`, `AEan.ma`, `RDan.ma`, `VBEan.ma`, `LVan.ma` and `all_lib.ma`, plus
+`approx_AE` on the AE example programs and fixed points for the example programs.
+
+### Verification
+
+* **Checked with Matita itself.** `tests/matita/check_port.ma` asserts, as 42 Matita examples
+  closed by `normalize @refl`, every value `all_lib` prints. That covers the labelled programs
+  (defined from the original Matita text), blocks, flow, all `approx_*` queries, the fixed points,
+  and the non-convergence cycle of VB on `e5_luglio_2012`. It compiles with `matitac` 0.99.1 (the
+  Ubuntu package, with its own bundled standard library), and a one-number mutation of it is
+  rejected. See `tests/matita/README.md` for how to rerun it.
+* `tests/reference/matita_reference.py` is a literal Python transliteration of the
+  `.ma` files: plain recursion on lists, no caches, everything recomputed from the
+  program at every step. It was written separately from the C++ code.
+  `tests/reference/all_lib.expected` is its output, and the `all_lib_matches_reference`
+  ctest requires the C++ output to be identical byte for byte.
+* `tests/test_main.cpp` checks values worked out by hand from the Matita definitions.
+* The Matita standard-library functions used (`make_list`, `nth_opt`, `filter`, `hd`,
+  `tail`, `minus`, operator precedences) have the same definitions in the 0.99.1 library
+  and in the current Matita sources.
+* `mdf::fixed` is checked against the textbook solutions of Nielson, Nielson & Hankin §2.1,
+  and on every example program the naive and worklist algorithms must agree
+  (`compare_runs` ctest).
+* The whole test suite runs clean under AddressSanitizer and UndefinedBehaviorSanitizer.

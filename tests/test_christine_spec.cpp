@@ -385,6 +385,7 @@ void test_reduction(const std::string& dir) {
         full.parametric_max_states = 0;
         const Report a = run(parse_file(dir + "/" + f), [] { RunOptions r; r.parametric_max_states = 0; return r; }()), b = run(parse_file(dir + "/" + f), full);
         check(a.states < b.states || a.states == b.states, std::string(f) + ": reduced");
+        std::cout << "  reduction: " << f << ": every interleaving " << b.states << " states, reduced " << a.states << "\n";  // (docs/language/verification.md)
         check(a.certified == b.certified, std::string(f) + ": the same certification");
         check(a.intents.size() == b.intents.size(), std::string(f) + ": the same intents");
         for (std::size_t i = 0; i < a.intents.size() && i < b.intents.size(); ++i) {

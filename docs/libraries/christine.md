@@ -1,0 +1,55 @@
+# Christine: a theorem prover (CoC + CIC)
+
+A C++ port of the whole of [Christine](https://github.com/groupoid/christine) 0.3.11 (Groupoid Infinity, DHARMA License): the lexer and layout, the parser of its Coq 6.3 syntax, the desugaring, the type checker of its calculus of inductive constructions (CoC + CIC), the tactics, the module loader, and the REPL. Its use from the orchestration language (functions and theorems called from the services, records as ontologies, certified Θ bounds, the Matita-style proof tab) is in the language guide: [Christine](../language/christine.md).
+
+| | |
+|---|---|
+| CMake target | `christine_lib`; the tool `christine` |
+| Headers | `include/christine/christine.hpp`, `semantics.hpp` |
+| Sources | `src/christine/`; the library and tests in `christine/` |
+| Depends on | `operational_semantics_lib` |
+
+[← all libraries](README.md) · [the language guide](../language/README.md)
+
+```
+christine                          the REPL: Theorem … tactics … Qed., Print, expressions, :trace e
+christine test FILE…               checks modules, printing what `mix christine.test` prints
+christine --original test FILE…    the same, desugaring as the original does
+```
+
+**Faithful, then corrected.** With `--original` (`christine::options().original_desugaring`) the
+port prints, byte for byte, what the original prints on its library and tests (`christine/golden`,
+captured from `mix christine.test`).  The original has bugs, which the default mode corrects
+(`christine/expected` holds its outputs; `christine/corrected` the original's test proofs that
+were only accepted because of them):
+
+| the original | corrected |
+|---|---|
+| a recursive call `f … k …` becomes the induction hypothesis `ih_k`, computed with the outer call's other arguments: `beq_nat 3 3 = false`, `minus 5 2 = 5`, `max 3 7 = 10` | a recursive definition is a fixpoint whose recursive calls stay calls, unfolded when the decreasing argument is a constructor (Coq's guarded reduction) |
+| for each constructor, the first branch naming it (`Succ Zero` hides `Succ (Succ k)`); no variable or `_` patterns | nested, numeric, variable and wildcard patterns compiled row by row into eliminators |
+| `induction` substitutes the case into its own binders: the hypothesis `IHn` *is* the goal, so any step closes with `rewrite IHn` (three test proofs relied on it) | sound induction hypotheses |
+| `rewrite` proves with a placeholder (`rewrite_H …`) | the first instance rewritten, all its occurrences replaced, proved by `eq_ind` (under the goal's ∀ binders) |
+| no elimination principles | `I_ind`, `I_rect` generated from each inductive type's arity, as Matita and Coq do: `eq_ind : ∀A x. ∀P : A → Prop. P x → ∀y. eq A x y → P y` (Leibniz) |
+| `intro y` on `∀x, P x` leaves `P x`; an eliminator drops its arguments | renamed; applied |
+
+Also added: the tactics `change` (Matita's `change with`), `elim`, `unfold`; the kernel checks of
+Asperti, Ricciotti, Sacerdoti Coen, Tassi, *A compact kernel for the calculus of inductive
+constructions* (Sadhana 2009): strict positivity of the constructors (§6.2) and *guarded by
+destructors* (§6.3: every recursive call on a variable taken apart from the same parameter).
+With them a definition is total, and a proof computes: `plus_comm 2 3`, `mult_plus_distr_l 2 1 1`
+reduce to `eq_refl`.  `christine/corrected/test/Matita/Tutorial.christine` checks the examples of
+the Matita tutorial (Asperti, Ricciotti, Sacerdoti Coen, JFR 2014): `opposite`, `add_comm`,
+`sym_eq`, `trans_eq`, `eq_f` by `eq_ind`, Leibniz's equality `∀P. P x → P y` equivalent to `eq`,
+`not_eq_O_S` by strong elimination.
+
+**COtt.** `christine::HeadReduction` (`include/christine/semantics.hpp`) is the head reduction
+as a COtt small-step semantics (δ, ζ, β, μ, ι, ν, κ); `:trace e` in the REPL prints its steps.
+
+**Records.** A record is an inductive type with one constructor whose arguments are named, `Inductive Person : Set := | mkPerson (age : nat) (is_student : bool) : Person.`; the constructor keeps the arguments' names (`Constructor::arg_names`), which are the record's fields. A `Definition` keeps its declared result type where inference gives none (a `match`), as Coq records it.
+
+## Tests
+
+* `christine/golden`: what the original prints on its library and tests (`--original`, byte for byte);
+* `christine/expected`: the corrected outputs; `christine/corrected`: the original's test proofs accepted only because of its bugs, corrected;
+* `christine/corrected/test/Matita/Tutorial.christine`: the examples of the Matita tutorial;
+* `christine_tests` (ctest) runs all of them.

@@ -1099,7 +1099,14 @@ static void test_inferred_ontologies() {
     CHECK(inferred == 2);
     const auto ro = spec::run(spec::parse(read("orders_declarative.orch")));
     if (!ro.certified) std::cerr << ro.to_string();
-    CHECK(ro.certified && ro.intents.size() == 1 && ro.intents[0].outputs == (std::vector<std::string>{"3"}));
+    CHECK(ro.certified && ro.intents.size() == 2 && ro.intents[0].outputs == (std::vector<std::string>{"3", "8"}));
+    // the same system written (R) and placed (S): the same answers
+    for (const char* form : {"orders.orch", "orders_placed.orch"}) {
+        const auto rf = spec::run(spec::parse(read(form)));
+        if (!rf.certified) std::cerr << rf.to_string();
+        CHECK(rf.certified && rf.intents.size() == 2 && rf.intents[0].outputs == ro.intents[0].outputs &&
+              rf.intents[1].outputs == ro.intents[1].outputs);
+    }
 }
 
 int main() {

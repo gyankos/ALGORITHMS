@@ -27,7 +27,7 @@ if [ -n "$orch" ]; then
         "$orch" "$f" --expand > "$work/expanded/$(basename "$f")"
     done
 fi
-for f in "$root"/examples/specs/*.orch "$work"/expanded/*.orch; do
+for f in "$root"/examples/specs/*.orch "$root"/examples/guide/*.orch "$work"/expanded/*.orch; do
     [ -f "$f" ] || continue
     errs=$(cd "$work" && java -cp "$CP:." org.antlr.v4.gui.TestRig Orchestration specification "$f" 2>&1 >/dev/null | grep -v "^Picked up" || true)
     if [ -n "$errs" ]; then

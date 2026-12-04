@@ -1,0 +1,39 @@
+// Robotics: a steering controller.  The heading is atan2(dy, dx), undefined at the origin:
+// the safe mathematics gives its safe value 0 there, never NaN, and the interval analysis
+// proves the actuator commands stay within their physical limits for every input of the
+// contract.  The control loop runs a bounded number of
+// cycles, so its worst-case step count is a certified formula in that number.
+architecture Rover;
+
+embedding bigram;
+
+location Arm {
+  var heading : DOUBLE = 0 in [-4, 4];       // radians: atan2 lies in [-pi, pi]
+  var speed : DOUBLE = 0 in [0, 15];         // |(dx, dy)| for dx, dy in [-10, 10]
+  var cycles : INTEGER = 0 in [0, inf) exact;
+}
+
+service Controller at Arm {
+  local i : INTEGER;
+  function steer(dx : INTEGER, dy : INTEGER, n : INTEGER) -> DOUBLE
+    requires dx in [-10, 10] exact;
+    requires dy in [-10, 10] exact;
+    requires n in [1, 20] exact;
+  {
+    i := 0;
+    while (i < n) {
+      heading := atan2(dy, dx);
+      speed := min(sqrt(pow(dx, 2) + pow(dy, 2)), 15);
+      cycles := cycles + 1;
+      i := i + 1;
+    }
+    return heading;
+  }
+}
+
+intent forward : Controller.steer(3, 4, 5);
+intent idle : Controller.steer(0, 0, 2);       // atan2(0, 0): the safe value 0, not NaN
+
+// The actuator limits are the invariants of Arm's variables: proven for every input of the
+// contract by the interval analysis (outward-rounded, so a little room is left above pi).
+property served : eventually <event "forward.done"> tt;

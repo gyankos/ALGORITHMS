@@ -1,6 +1,7 @@
 // formallogic -- code generation from the requirements (see generate.hpp).
 // GNU GPL v3 or later (see COPYING).
 #include "spec/generate.hpp"
+#include "onto/schema.hpp"
 #include "mdf/data.hpp"
 
 #include <algorithm>
@@ -1088,7 +1089,27 @@ Synthesis synthesise(const Specification& in) {
                     std::string rec;
                     if (!whole) {
                         rec = f.name + "_" + p.name + std::to_string(++k);
-                        sv.records.emplace_back(rec, *p.concept_name);
+                        // the record's concept: the caller's own, when it declares an ontology -- one
+                        // with every field the rules fill (the alignment maps it to the callee's);
+                        // else the callee's (the caller's ontology, if any, is then inferred)
+                        std::string concept_name = *p.concept_name;
+                        if (sv.ontology)
+                            for (const auto& o : s.ontologies)
+                                if (o.name == *sv.ontology && !o.inferred) try {
+                                        bool has = false;
+                                        for (const auto& cd : onto::Ontology::parse(o.text).declarations()) {
+                                            if (cd.name == concept_name) { has = true; break; }
+                                        }
+                                        if (has) break;
+                                        for (const auto& cd : onto::Ontology::parse(o.text).declarations()) {
+                                            bool all = true;
+                                            for (const auto& F : fields_of.at(q))
+                                                all = all && std::any_of(cd.fields.begin(), cd.fields.end(), [&](const auto& x) { return x.name == F; });
+                                            if (all) { concept_name = cd.name; break; }
+                                        }
+                                    } catch (const std::exception&) {
+                                    }
+                        sv.records.emplace_back(rec, concept_name);
                     }
                     for (const auto& F : fields_of.at(q)) {
                         if (whole) break;

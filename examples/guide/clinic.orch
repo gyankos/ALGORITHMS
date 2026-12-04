@@ -1,0 +1,67 @@
+// Healthcare: a prescription crosses from the ward's schema to the pharmacy's.  The two
+// departments name their fields differently; the record is mapped field by field by the
+// alignment of their ontologies, before deployment.  The clinical protocol is a Declare
+// clause (an allergy check precedes every dispensation), and the dose is bounded by a
+// contract and an invariant: no run of any interleaving dispenses beyond the limit.
+architecture Clinic;
+
+embedding bigram;
+
+ontology "Ward" { concept "Prescription" { "Patient": INTEGER "Drug": INTEGER "Dose": INTEGER } }
+ontology "Pharmacy" { concept "Dispensation" { "Patient Id": INTEGER "Drug Code": INTEGER "Dose Mg": INTEGER } }
+
+location WardA;
+location Dispensary {
+  var dispensed : INTEGER = 0 in [0, 4000] exact;
+}
+location Records {
+  var allergic_to : INTEGER = 13;
+}
+
+service Nurse at WardA ontology "Ward" {
+  record rx : "Prescription";
+  local safe : INTEGER;
+  local given : INTEGER;
+  function prescribe(patient : INTEGER, drug : INTEGER, dose : INTEGER) -> INTEGER
+    requires patient in [1, 999] exact;
+    requires drug in [1, 50] exact;
+    requires dose in [0, 1000] exact;
+  {
+    rx.Patient := patient;
+    rx.Drug := drug;
+    rx.Dose := dose;
+    given := 0;
+    safe := call Allergies.check(patient, drug);
+    if (safe == 1) { given := call Pharmacy.dispense(rx); }
+    return given;
+  }
+}
+
+service Allergies at Records {
+  local verdict : INTEGER;
+  function check(patient : INTEGER, drug : INTEGER) -> INTEGER
+    ensures result in [0, 1];
+  {
+    if (drug == allergic_to) { verdict := 0; } else { verdict := 1; }
+    return verdict;
+  }
+}
+
+service Pharmacy at Dispensary ontology "Pharmacy" {
+  local out : INTEGER;
+  function dispense(d : concept "Dispensation") -> INTEGER {
+    out := 0;
+    if (dispensed + d."Dose Mg" <= 4000) {
+      dispensed := max(min(dispensed + d."Dose Mg", 4000), 0);   // (the interval analysis is not relational: the test does not bound it)
+      out := d."Dose Mg";
+    }
+    return out;
+  }
+}
+
+intent ward_a : Nurse.prescribe(101, 7, 500);
+intent ward_b : Nurse.prescribe(102, 13, 250);
+
+property checked_first : Precedence(call Allergies.check, call Pharmacy.dispense);
+property within_limit : always { Dispensary.dispensed in [0, 4000] };
+property mapped : always [call Pharmacy.dispense] { Pharmacy.dispense.d."Dose Mg" in [0, 1000] };

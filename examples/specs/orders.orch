@@ -1,0 +1,52 @@
+// The orders system, written (R): the shop fills an order line and puts it in the store,
+// which keeps count of the units and their value.  The same system is orders_declarative.orch
+// (D: the rules only) and orders_placed.orch (S: the services' names and ontologies, the rules
+// over activities).  The IDE walkthrough (docs/ide.md) follows these three files.
+architecture Orders;
+embedding bigram;
+tariff 0.01 per step;
+
+ontology "Sales" { concept "Line" { "Qty": INTEGER "Price": INTEGER } }
+ontology "Inventory" { concept "Item" { "Qty": INTEGER "Price": INTEGER } }
+
+location Front;
+location Stock {
+  var units : INTEGER = 0 in [0, 100] exact;
+  var value : INTEGER = 0 in [0, 10000] exact;
+}
+
+service Shop at Front ontology "Sales" {
+  record line : "Line";
+  local held : INTEGER;
+  function order(qty : INTEGER, price : INTEGER) -> INTEGER
+    requires qty in [0, 10] exact;
+    requires price in [0, 100] exact;
+  {
+    line.Qty := qty;
+    line.Price := price;
+    held := call Store.put(line);          // the record mapped Line -> Item by the alignment
+    return held;
+  }
+}
+
+service Store at Stock ontology "Inventory" {
+  local held : INTEGER;
+  function put(item : concept "Item") -> INTEGER {
+    atomic {
+      units := max(min(units + item.Qty, 100), 0);
+      value := max(min(value + item.Price, 10000), 0);
+      held := units;
+    }
+    return held;
+  }
+}
+
+intent buyer : Shop.order(3, 40);
+intent reseller : Shop.order(5, 60);
+
+property initially : { Stock.units == 0 && Stock.value == 0 };
+property invariants : always { Stock.units in [0, 100] && Stock.value in [0, 10000] };
+property order_puts : Response(call Shop.order, call Store.put
+    where { Store.put.item.Qty == Shop.order.qty && Store.put.item.Price == Shop.order.price });
+property buyer_served : eventually <event "buyer.done"> tt;
+property reseller_served : eventually <event "reseller.done"> tt;

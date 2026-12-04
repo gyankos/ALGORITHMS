@@ -160,7 +160,7 @@ Placement rank(const Specification& s0, std::size_t limit) {
         Visitor v;
         v.endpoint = [](std::string&, bool) {};
         v.target = [&](Target& t) {
-            if (t.path.size() == 2 && index.contains(t.path[0])) add(out.activities[index.at(t.path[0])].data, t.path[1]);
+            if (t.path.size() >= 2 && index.contains(t.path[0])) add(out.activities[index.at(t.path[0])].data, t.path[1]);
         };
         v.spec(s);
     }
@@ -298,9 +298,11 @@ Specification apply(const Specification& s0, const std::vector<Activity>& activi
         if (to.contains(e)) e = to.at(e);
     };
     v.target = [&](Target& t) {
-        if (t.path.size() == 2 && to.contains(t.path[0])) {
+        if (t.path.size() >= 2 && to.contains(t.path[0])) {  // (a.x; a.p.F: a field of a record p)
             const std::string q = to.at(t.path[0]);
-            t.path = {q.substr(0, q.find('.')), q.substr(q.find('.') + 1), t.path[1]};
+            std::vector<std::string> path{q.substr(0, q.find('.')), q.substr(q.find('.') + 1)};
+            path.insert(path.end(), t.path.begin() + 1, t.path.end());
+            t.path = path;
             t.name = t.path[0];
             t.field = t.path[1];
         }

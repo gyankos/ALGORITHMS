@@ -1,0 +1,29 @@
+// The orders system, placed (S): the ontologies and the services' names are given, the rules
+// speak of activities (place_order, put_item); the placement chooses a service for each, by
+// aligning its words and its data with the services, and the code is generated.  The same
+// system is orders.orch (R, written) and orders_declarative.orch (D, the rules only).
+architecture Orders;
+embedding bigram;
+tariff 0.01 per step;
+
+ontology "Sales" { concept "Line" { "Qty": INTEGER "Price": INTEGER } }
+ontology "Inventory" { concept "Item" { "Qty": INTEGER "Price": INTEGER } }
+
+location Front;
+location Stock;
+service Shop at Front ontology "Sales" { }
+service Store at Stock ontology "Inventory" { }
+
+property initially : { Stock.units == 0 && Stock.value == 0 };
+property invariants : always { Stock.units in [0, 100] && Stock.value in [0, 10000] };
+
+intent buyer : order_goods(3, 40);
+intent reseller : order_goods(5, 60);
+
+property order_bounds : always [call order_goods] { order_goods.qty in [0, 10] && order_goods.price in [0, 100] };
+property order_puts : Response(call order_goods, call put_item
+    where { put_item.item.Qty == order_goods.qty && put_item.item.Price == order_goods.price });
+property put_keeps : always [return put_item]
+    { Stock.units == old(Stock.units) + put_item.item.Qty && Stock.value == old(Stock.value) + put_item.item.Price
+      && put_item.result == Stock.units };
+property order_result : always [return order_goods] { order_goods.result == put_item.result };

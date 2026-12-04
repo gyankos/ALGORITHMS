@@ -1,0 +1,75 @@
+// AI agents: a tool-using agent under guardrails.  The agent asks for its tool by
+// meaning ("send payment"), and the probe is matched by ontology alignment to a
+// verified endpoint within a threshold.  The policies are requirements, proven on every
+// interleaving before anything runs: a transfer is preceded by an authorisation; no
+// transfer above 500; the agent never reaches the admin console; every request has a
+// certified step budget.
+architecture Agents;
+
+embedding bigram;
+threshold 2;
+tariff 0.0005 per step;
+
+ontology "Assistant" { concept "Task" { "Payee": INTEGER "Amount": INTEGER } }
+ontology "Payments" { concept "Payment" { "Payee": INTEGER "Amount": INTEGER } }
+
+location Sandbox;
+location Bank { var paid : INTEGER = 0 in [0, inf) exact; }
+location Ops { var flags : INTEGER = 0; }
+
+service Agent at Sandbox ontology "Assistant" {
+  local ok : INTEGER;
+  local sent : INTEGER;
+  function act(payee : INTEGER, amount : INTEGER) -> INTEGER
+    requires payee in [1, 99] exact;
+    requires amount in [0, 2000] exact;
+  {
+    sent := 0;
+    ok := call Auth.verify(payee, amount);
+    // (the analysis is modular: it cannot know that ok == 1 implies amount <= 500, so the agent
+    // checks the bound itself, and the callee's contract is proven from this test)
+    if (ok == 1 && amount <= 500) {
+      sent := probe "send payment"(payee = payee, amount = amount);   // discovered: Payments.send_payment
+    }
+    return sent;
+  }
+}
+
+service Auth at Sandbox {
+  local verdict : INTEGER;
+  function verify(payee : INTEGER, amount : INTEGER) -> INTEGER
+    requires amount in [0, 2000] exact;
+    ensures result in [0, 1];
+  {
+    if (amount <= 500) { verdict := 1; } else { verdict := 0; }
+    return verdict;
+  }
+}
+
+service Payments at Bank ontology "Payments" {
+  function send_payment(payee : INTEGER, amount : INTEGER) -> INTEGER
+    requires amount in [0, 500] exact;
+  {
+    paid := paid + amount;
+    return amount;
+  }
+}
+
+service Admin at Ops {
+  function wipe() -> INTEGER { flags := 1; return flags; }
+}
+
+intent small : Agent.act(7, 120);
+intent large : Agent.act(9, 1500);
+
+pathways {
+  forbid Agent -> Admin;          // the agent can never reach the console (pruned before deployment)
+}
+// (require Agent -> Payments would be refused: for any client asking more than 500 the
+// authorisation fails, and the run never reaches Payments -- found for every value of the
+// parameters, although the data written here, 120, would pass)
+property can_pay : possibly <link Agent -> Payments> tt;
+
+property authorised_first : Precedence(call Auth.verify, call Payments.send_payment);
+property capped : always [call Payments.send_payment] { Payments.send_payment.amount in [0, 500] };
+property console_untouched : always { Ops.flags == 0 };

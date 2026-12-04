@@ -239,6 +239,8 @@ if(MDF_BUILD_TESTS)
   add_test(NAME caf_projects COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_caf.sh $<TARGET_FILE:orchestrate>
            ${CMAKE_CURRENT_SOURCE_DIR}/examples/specs ${CMAKE_CURRENT_BINARY_DIR}/caf_projects)
   set_tests_properties(caf_projects PROPERTIES TIMEOUT 7200 LABELS slow)
+  # the language guide's examples (examples/guide): each one is certified (exit status 0)
+  add_test(NAME guide_examples COMMAND sh -c "for f in ${CMAKE_CURRENT_SOURCE_DIR}/examples/guide/*.orch; do $<TARGET_FILE:orchestrate> \"$f\" > /dev/null || { echo \"not certified: $f\"; exit 1; }; done")
   # the same through the actors, CAF built once from its submodule (submodules/actor-framework)
   if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/submodules/actor-framework/CMakeLists.txt)
     add_test(NAME caf_actors COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_caf.sh $<TARGET_FILE:orchestrate>

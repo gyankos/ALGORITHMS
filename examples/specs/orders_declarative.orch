@@ -3,7 +3,8 @@
 // Shop.order fills one, field by field, from its where-equalities before the call.  Neither
 // service declares an ontology: each one's is inferred from the fields its code reads and
 // writes, and the two are aligned as any.  Shop.order's API is declared (with its contract);
-// its body, and the whole of Store, are generated.
+// its body, and the whole of Store, are generated.  The same system is orders.orch (R,
+// written) and orders_placed.orch (S, placed); the IDE walkthrough (docs/ide.md) follows them.
 architecture Orders;
 embedding bigram;
 
@@ -19,6 +20,7 @@ property initially : { Stock.units == 0 && Stock.value == 0 };
 property invariants : always { Stock.units in [0, 100] && Stock.value in [0, 10000] };
 
 intent buyer : Shop.order(3, 40);
+intent reseller : Shop.order(5, 60);
 
 // an order puts its item in the store: the item's fields are the order's data
 property order_puts : Response(call Shop.order, call Store.put
