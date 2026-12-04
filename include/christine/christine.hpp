@@ -18,6 +18,7 @@
 // GNU GPL v3 or later (see COPYING) for the port; the original under the DHARMA License.
 #pragma once
 
+#include <atomic>
 #include <chrono>
 #include <cstdint>
 #include <functional>
@@ -72,7 +73,25 @@ struct Node {
     std::vector<std::pair<std::string, T>> decls;  ///< Let decls, Lambda binders (name, type)
     std::vector<std::pair<T, T>> branches;         ///< Case
     std::string str;                  ///< String value; Error: the printed form
+    /// the names occurring in the term (variables and binders), as a 64-bit Bloom filter: a
+    /// substitution of x skips a subterm whose filter lacks x's bit.  Computed once, when first
+    /// asked (0: not yet; a computed one has bit 0 set)
+    mutable std::atomic<std::uint64_t> names{0};
+    Node() = default;
+    Node(const Node& o)
+        : k(o.k), name(o.name), value(o.value), a(o.a), b(o.b), ind(o.ind), index(o.index), args(o.args), fix_name(o.fix_name),
+          fix_args(o.fix_args), has_fix_args(o.has_fix_args), decls(o.decls), branches(o.branches), str(o.str) {}
+    Node& operator=(const Node& o) {
+        k = o.k; name = o.name; value = o.value; a = o.a; b = o.b; ind = o.ind; index = o.index; args = o.args;
+        fix_name = o.fix_name; fix_args = o.fix_args; has_fix_args = o.has_fix_args; decls = o.decls; branches = o.branches; str = o.str;
+        names.store(0, std::memory_order_relaxed);
+        return *this;
+    }
 };
+/// a name's bit in Node::names
+std::uint64_t name_bit(const std::string& n);
+/// the term's Node::names (computed and kept on first use)
+std::uint64_t names_of(const T& t);
 
 // constructors
 T var(const std::string& n);
@@ -261,6 +280,7 @@ ParseResult parse_declaration(const std::vector<Token>& tokens);
 /// (the golden tests compare the original's output in that mode).
 struct Options {
     bool original_desugaring = false;
+    bool evaluator = true;  ///< closed terms normalised by the environment machine (else: by the reducer only)
 };
 Options& options();
 

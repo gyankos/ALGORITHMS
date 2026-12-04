@@ -42,6 +42,22 @@ the Matita tutorial [[1](#ref-asperti2014)]: `opposite`, `add_comm`,
 `sym_eq`, `trans_eq`, `eq_f` by `eq_ind`, Leibniz's equality `∀P. P x → P y` equivalent to `eq`,
 `not_eq_O_S` by strong elimination.
 
+**Computing in the kernel.** The reducer works by substitution (call by name), as the original;
+three changes make it compute on machine-sized numbers. Substitution returns the node itself
+where nothing changes (each node keeps a 64-bit filter of the names in it, so a subterm without
+the variable is skipped), so an unfolding no longer copies the body; the weak-head and normal
+forms of the arguments are remembered (call by need); and a closed term whose value is data is
+normalised by an environment machine (`christine::options().evaluator`), which substitutes
+nothing and forces each argument at most once — the calculus being confluent and strongly
+normalising, the order does not change the normal form, and `test_evaluator` checks that the two
+agree. A 53-bit binary multiplication by `reflexivity` took more than 10 s (a timeout), and now
+takes milliseconds. The `--original` mode keeps the original's reducer.
+
+**Binary numbers.** `Data.Bin` (`christine/lib/Data/Bin.christine`): binary naturals, least
+significant bit first, with addition, subtraction, multiplication, division, square root,
+shifts and comparison, all structurally recursive; proofs that `to_nat` maps the successor to
+Peano's and that addition commutes; and computed theorems on 53-bit numbers.
+
 **COtt.** `christine::HeadReduction` (`include/christine/semantics.hpp`) is the head reduction
 as a COtt small-step semantics (δ, ζ, β, μ, ι, ν, κ); `:trace e` in the REPL prints its steps.
 

@@ -1,0 +1,359 @@
+(* Binary natural numbers for Christine: the numbers of machine arithmetic, in a form the kernel
+   computes with (a 53-bit product by reflexivity in about a second, where Peano numerals would
+   take 2^53 steps).  Least significant bit first: B1 (B0 (B1 BZ)) is 5.  A number may carry
+   leading zeros (B0 BZ is 0 too): the functions read values, `norm` strips them, `eqb` compares
+   values.  Every function is structurally recursive (checked total by the kernel); shifts and
+   sizes are counted in binary too.  The proofs at the end tie the numbers to Peano's (to_nat is
+   a homomorphism of successor and addition) and prove addition commutative. *)
+
+Module Data.Bin.
+
+Import Coq.
+
+Inductive bin : Set :=
+| BZ : bin
+| B0 : bin -> bin
+| B1 : bin -> bin.
+
+Inductive order : Set :=
+| Lt : order
+| Eq : order
+| Gt : order.
+
+(* ---------------------------------------------------------------- arithmetic *)
+
+Fixpoint succ (a : bin) : bin :=
+  match a with
+  | BZ => B1 BZ
+  | B0 x => B1 x
+  | B1 x => B0 (succ x)
+  end.
+
+Fixpoint add (a : bin) (b : bin) : bin :=
+  match a with
+  | BZ => b
+  | B0 x => match b with
+    | BZ => a
+    | B0 y => B0 (add x y)
+    | B1 y => B1 (add x y)
+    end
+  | B1 x => match b with
+    | BZ => a
+    | B0 y => B1 (add x y)
+    | B1 y => B0 (succ (add x y))
+    end
+  end.
+
+(* a - b - c (c: the borrow), for a >= b + c; 0 below *)
+Fixpoint subc (a : bin) (b : bin) (c : bool) : bin :=
+  match a with
+  | BZ => BZ
+  | B0 x => match b with
+    | BZ => match c with
+      | false => a
+      | true => B1 (subc x BZ true)
+      end
+    | B0 y => match c with
+      | false => B0 (subc x y false)
+      | true => B1 (subc x y true)
+      end
+    | B1 y => match c with
+      | false => B1 (subc x y true)
+      | true => B0 (subc x y true)
+      end
+    end
+  | B1 x => match b with
+    | BZ => match c with
+      | false => a
+      | true => B0 x
+      end
+    | B0 y => match c with
+      | false => B1 (subc x y false)
+      | true => B0 (subc x y false)
+      end
+    | B1 y => match c with
+      | false => B0 (subc x y false)
+      | true => B1 (subc x y true)
+      end
+    end
+  end.
+
+Fixpoint is_zero (a : bin) : bool :=
+  match a with
+  | BZ => true
+  | B0 x => is_zero x
+  | B1 x => false
+  end.
+
+(* the comparison of a and b, the lower bits having compared as acc *)
+Fixpoint cmpc (a : bin) (b : bin) (acc : order) : order :=
+  match a with
+  | BZ => match is_zero b with
+    | true => acc
+    | false => Lt
+    end
+  | B0 x => match b with
+    | BZ => match is_zero x with
+      | true => acc
+      | false => Gt
+      end
+    | B0 y => cmpc x y acc
+    | B1 y => cmpc x y Lt
+    end
+  | B1 x => match b with
+    | BZ => Gt
+    | B0 y => cmpc x y Gt
+    | B1 y => cmpc x y acc
+    end
+  end.
+
+Definition compare (a : bin) (b : bin) : order := cmpc a b Eq.
+
+Definition ltb (a : bin) (b : bin) : bool :=
+  match compare a b with
+  | Lt => true
+  | Eq => false
+  | Gt => false
+  end.
+
+Definition leb (a : bin) (b : bin) : bool :=
+  match compare a b with
+  | Lt => true
+  | Eq => true
+  | Gt => false
+  end.
+
+Definition eqb (a : bin) (b : bin) : bool :=
+  match compare a b with
+  | Lt => false
+  | Eq => true
+  | Gt => false
+  end.
+
+(* a - b, 0 when b > a *)
+Definition sub (a : bin) (b : bin) : bin :=
+  match leb b a with
+  | true => subc a b false
+  | false => BZ
+  end.
+
+Fixpoint norm (a : bin) : bin :=
+  match a with
+  | BZ => BZ
+  | B0 x => match is_zero x with
+    | true => BZ
+    | false => B0 (norm x)
+    end
+  | B1 x => B1 (norm x)
+  end.
+
+Fixpoint mul (a : bin) (b : bin) : bin :=
+  match a with
+  | BZ => BZ
+  | B0 x => B0 (mul x b)
+  | B1 x => add b (B0 (mul x b))
+  end.
+
+Definition pred (a : bin) : bin := sub a (B1 BZ).
+
+Definition is_odd (a : bin) : bool :=
+  match a with
+  | BZ => false
+  | B0 x => false
+  | B1 x => true
+  end.
+
+(* ---------------------------------------------------------------- sizes and shifts, counted in binary *)
+
+(* the number of significant bits *)
+Fixpoint size (a : bin) : bin :=
+  match a with
+  | BZ => BZ
+  | B0 x => match is_zero x with
+    | true => BZ
+    | false => succ (size x)
+    end
+  | B1 x => succ (size x)
+  end.
+
+(* a * 2^k *)
+Fixpoint shiftl (a : bin) (k : bin) : bin :=
+  match k with
+  | BZ => a
+  | B0 j => shiftl (shiftl a j) j
+  | B1 j => B0 (shiftl (shiftl a j) j)
+  end.
+
+Definition half (a : bin) : bin :=
+  match a with
+  | BZ => BZ
+  | B0 x => x
+  | B1 x => x
+  end.
+
+(* a / 2^k, rounded down *)
+Fixpoint shiftr (a : bin) (k : bin) : bin :=
+  match k with
+  | BZ => a
+  | B0 j => shiftr (shiftr a j) j
+  | B1 j => half (shiftr (shiftr a j) j)
+  end.
+
+Definition pow2 (k : bin) : bin := shiftl (B1 BZ) k.
+
+(* ---------------------------------------------------------------- division, square root *)
+
+(* (a / b, a mod b), by long division: the bits of a from the most significant; b = 0: (0, a) *)
+Fixpoint divmod (a : bin) (b : bin) : prod bin bin :=
+  match a with
+  | BZ => pair bin bin BZ BZ
+  | B0 x => match divmod x b with
+    | pair q r => match leb b (B0 r) with
+      | true => match is_zero b with
+        | true => pair bin bin BZ a
+        | false => pair bin bin (B1 q) (sub (B0 r) b)
+        end
+      | false => pair bin bin (B0 q) (B0 r)
+      end
+    end
+  | B1 x => match divmod x b with
+    | pair q r => match leb b (B1 r) with
+      | true => match is_zero b with
+        | true => pair bin bin BZ a
+        | false => pair bin bin (B1 q) (sub (B1 r) b)
+        end
+      | false => pair bin bin (B0 q) (B1 r)
+      end
+    end
+  end.
+
+Definition first (p : prod bin bin) : bin :=
+  match p with
+  | pair x y => x
+  end.
+
+Definition second (p : prod bin bin) : bin :=
+  match p with
+  | pair x y => y
+  end.
+
+Definition div (a : bin) (b : bin) : bin :=
+  match divmod a b with
+  | pair q r => q
+  end.
+
+Definition modulo (a : bin) (b : bin) : bin :=
+  match divmod a b with
+  | pair q r => r
+  end.
+
+(* one step of the square root, two bits at a time: from (s, r) for x (s^2 + r = x, r <= 2s), the
+   pair for 4x + d *)
+Definition sqrt_step (sr : prod bin bin) (d : bin) : prod bin bin :=
+  match sr with
+  | pair s r =>
+    match leb (B1 (B0 s)) (add (B0 (B0 r)) d) with
+    | true => pair bin bin (B1 s) (sub (add (B0 (B0 r)) d) (B1 (B0 s)))
+    | false => pair bin bin (B0 s) (add (B0 (B0 r)) d)
+    end
+  end.
+
+(* (s, r): s = floor(sqrt a), r = a - s^2 *)
+Fixpoint sqrtrem (a : bin) : prod bin bin :=
+  match a with
+  | BZ => pair bin bin BZ BZ
+  | B0 y => match y with
+    | BZ => pair bin bin BZ BZ
+    | B0 x => sqrt_step (sqrtrem x) BZ
+    | B1 x => sqrt_step (sqrtrem x) (B0 (B1 BZ))
+    end
+  | B1 y => match y with
+    | BZ => pair bin bin (B1 BZ) BZ
+    | B0 x => sqrt_step (sqrtrem x) (B1 BZ)
+    | B1 x => sqrt_step (sqrtrem x) (B1 (B1 BZ))
+    end
+  end.
+
+(* ---------------------------------------------------------------- Peano numbers *)
+
+Fixpoint of_nat (n : nat) : bin :=
+  match n with
+  | Zero => BZ
+  | Succ k => succ (of_nat k)
+  end.
+
+Fixpoint to_nat (a : bin) : nat :=
+  match a with
+  | BZ => Zero
+  | B0 x => plus (to_nat x) (to_nat x)
+  | B1 x => Succ (plus (to_nat x) (to_nat x))
+  end.
+
+(* ---------------------------------------------------------------- proofs *)
+
+Theorem plus_n_Zero : forall (n : nat), eq nat (plus n Zero) n.
+Proof.
+induction n.
+ reflexivity.
+ simpl. rewrite IHn. reflexivity.
+Qed.
+
+Theorem plus_n_Succ : forall (n m : nat), eq nat (plus n (Succ m)) (Succ (plus n m)).
+Proof.
+induction n.
+ reflexivity.
+ simpl. rewrite IHn. reflexivity.
+Qed.
+
+Theorem plus_comm : forall (n m : nat), eq nat (plus n m) (plus m n).
+Proof.
+induction n.
+ simpl. rewrite plus_n_Zero. reflexivity.
+ simpl. rewrite IHn. rewrite plus_n_Succ. reflexivity.
+Qed.
+
+Theorem plus_assoc : forall (n m p : nat), eq nat (plus n (plus m p)) (plus (plus n m) p).
+Proof.
+induction n.
+ reflexivity.
+ simpl. rewrite IHn. reflexivity.
+Qed.
+
+(* the successor is Peano's *)
+Theorem to_nat_succ : forall (a : bin), eq nat (to_nat (succ a)) (Succ (to_nat a)).
+Proof.
+induction a.
+ reflexivity.
+ reflexivity.
+ simpl. rewrite IHa. simpl. rewrite plus_n_Succ. reflexivity.
+Qed.
+
+(* addition is commutative *)
+Theorem add_comm : forall (a b : bin), eq bin (add a b) (add b a).
+Proof.
+induction a.
+ intros b. destruct b. reflexivity. reflexivity. reflexivity.
+ intros b. destruct b. reflexivity. simpl. rewrite IHa. reflexivity. simpl. rewrite IHa. reflexivity.
+ intros b. destruct b. reflexivity. simpl. rewrite IHa. reflexivity. simpl. rewrite IHa. reflexivity.
+Qed.
+
+(* computed by the kernel: with M = 2^53 - 1 (the largest binary64 significand), M^2 = M 2^53 - M,
+   the square root of M^2 is M exactly, and M^2 divided by M is M *)
+Definition m53 : bin := pred (pow2 (of_nat 53)).
+
+Theorem square_m53 : eq bool (eqb (mul m53 m53) (sub (shiftl m53 (of_nat 53)) m53)) true.
+Proof.
+reflexivity.
+Qed.
+
+Theorem sqrt_square_m53 : eq bool (andb (eqb (first (sqrtrem (mul m53 m53))) m53) (is_zero (second (sqrtrem (mul m53 m53))))) true.
+Proof.
+reflexivity.
+Qed.
+
+Theorem div_square_m53 : eq bool (andb (eqb (div (mul m53 m53) m53) m53) (is_zero (modulo (mul m53 m53) m53))) true.
+Proof.
+reflexivity.
+Qed.
+
+

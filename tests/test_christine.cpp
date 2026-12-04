@@ -76,6 +76,8 @@ void test_golden(bool original) {
         std::string name;
         for (const auto& p : rel) name += (name.empty() ? "" : "_") + p.string();
         const fs::path g = fs::path(dir) / (original ? "golden" : "expected") / (name + ".txt");
+        // the modules added to the library here (Data.Bin, Data.Z, Data.Float) have no original
+        if (original && !fs::exists(g) && fs::exists(fs::path(dir) / "expected" / (name + ".txt"))) continue;
         check(fs::exists(g), "golden file for " + name);
         bool ok = false;
         std::string mod;
@@ -86,7 +88,8 @@ void test_golden(bool original) {
         check(read(g).find("✓ OK (" + mod + ")") != std::string::npos, name + ": module name " + mod);
         ++n;
     }
-    check(n == (original ? 19 : 20), "the modules (" + std::to_string(n) + ")");
+    // the original's 19 (20 with the Matita tutorial), and the library's own modules
+    check(original ? n == 19 : n >= 20, "the modules (" + std::to_string(n) + ")");
     options().original_desugaring = false;
 }
 
@@ -116,6 +119,45 @@ void test_soundness() {
                          "Fixpoint half (n : nat) : nat := match n with | Zero => Zero | Succ Zero => Zero | Succ (Succ k) => Succ (half k) end.\n",
                          out).ok,
           "a nested inductive type, a fixpoint on a part of a part: accepted");
+}
+
+/// The evaluator (closed terms, an environment machine with call by need) and the reducer
+/// (substitution) agree: the same normal forms for the binary arithmetic of Data.Bin, on random
+/// operands small enough for the reducer
+void test_evaluator() {
+    std::string out;
+    Compiled c = compile_module("Module EvalCheck.\nImport Data.Bin.\n", out);
+    check(c.ok, "a module importing Data.Bin");
+    if (!c.ok) return;
+    unsigned seed = 7;
+    auto rnd = [&](unsigned m) { seed = seed * 1103515245u + 12345u; return (seed >> 8) % m; };
+    auto bin = [](unsigned v) {
+        std::string s = "BZ";
+        std::vector<int> bits;
+        for (; v; v >>= 1) bits.push_back(v & 1);
+        for (auto it = bits.rbegin(); it != bits.rend(); ++it) s = std::string(*it ? "(B1 " : "(B0 ") + s + ")";
+        return s;
+    };
+    const char* ops[] = {"add", "sub", "mul", "div", "modulo", "shiftl", "shiftr", "compare"};
+    int agree = 0;
+    for (int i = 0; i < 60; ++i) {
+        const std::string op = ops[i % 8];
+        const unsigned a = rnd(400), b = op == "shiftl" || op == "shiftr" ? rnd(6) : rnd(60) + (op == "div" || op == "modulo" ? 1 : 0);
+        const std::string src = "norm (" + op + " " + bin(a) + " " + bin(b) + ")";
+        const std::string e = op == "compare" ? op + " " + bin(a) + " " + bin(b) : src;
+        auto parsed = parse_expression(layout(std::get<std::vector<Token>>(lex(e))));
+        if (!parsed.ok) { check(false, "parses: " + e); continue; }
+        const T t = desugar_expression(parsed.expr, c.env);
+        options().evaluator = true;
+        const T fast = normalize(c.env, t);
+        options().evaluator = false;
+        const T slow = normalize(c.env, t);
+        options().evaluator = true;
+        const bool same = structural_equal(c.env, fast, slow);
+        check(same, "the evaluator and the reducer agree on " + e);
+        agree += same;
+    }
+    std::cout << "  the evaluator and the reducer: " << agree << " normal forms the same\n";
 }
 
 /// The recursive definitions of the prelude compute what Coq computes (not so in the original)
@@ -304,6 +346,7 @@ int main(int argc, char** argv) {
         test_golden(true);
         test_golden(false);
         test_corrected();
+        test_evaluator();
         test_soundness();
         test_typechecker();
         test_repl();

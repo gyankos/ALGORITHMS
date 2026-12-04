@@ -1,6 +1,8 @@
 // formallogic -- Christine: the type checker (lib/christine/typechecker.ex): inference,
 // checking, reduction (β, ι, the unfolding of fixpoints), normalization, equality.
 // GNU GPL v3 or later (see COPYING); the original under the DHARMA License.
+#include <cstdlib>
+#include <functional>
 #include <unordered_map>
 #include <algorithm>
 
@@ -195,8 +197,37 @@ int universe_level(const Env& e, const T& t) {
     return is(n, Node::K::Universe) ? static_cast<int>(n->value) : 0;
 }
 
+/// A fixpoint's body with the fixpoint substituted for its recursive calls, and its parameters:
+/// the same for every unfolding of the same fixpoint node, so computed once per node (the cache
+/// holds the node weakly: an entry whose node is gone is never matched, and is swept)
+const std::pair<T, std::vector<std::string>>& unfolded_body(const T& fix) {
+    // keyed on the body (each unfolding makes a new fixpoint node, sharing the body), its name and
+    // its domain
+    struct Entry {
+        std::weak_ptr<const Node> body, domain;
+        std::string name;
+        std::pair<T, std::vector<std::string>> unfolded;
+    };
+    thread_local std::unordered_map<const Node*, Entry> cache;
+    thread_local std::size_t sweep_at = 4096;
+    auto it = cache.find(fix->b.get());
+    if (it != cache.end() && it->second.body.lock() == fix->b && it->second.domain.lock() == fix->a && it->second.name == fix->name)
+        return it->second.unfolded;
+    if (cache.size() >= sweep_at) {
+        std::erase_if(cache, [](const auto& kv) { return kv.second.body.expired(); });
+        sweep_at = std::max<std::size_t>(4096, 2 * cache.size());
+    }
+    auto pr = collect_lams(subst(fix->name, fix_with_args(fix, {}), fix->b));
+    Entry& e = cache[fix->b.get()];
+    e.body = fix->b;
+    e.domain = fix->a;
+    e.name = fix->name;
+    e.unfolded = {pr.first, pr.second};
+    return e.unfolded;
+}
+
 std::optional<T> try_unfold_force(const T& fix, const std::vector<T>& args) {
-    auto [body, params] = collect_lams(subst(fix->name, fix_with_args(fix, {}), fix->b));
+    const auto& [body, params] = unfolded_body(fix);
     if (args.size() >= params.size() && !params.empty()) {
         T u = body;
         for (std::size_t i = 0; i < params.size(); ++i) u = subst(params[i], args[i], u);
@@ -232,44 +263,124 @@ bool do_equal(const Env& e, const T& n1, const T& n2, int fuel) {
 
 // ---------------------------------------------------------------- substitution
 
-T subst(const std::string& x, const T& v, const T& t) {
-    if (!t) return t;
+// Substitution returns the very node when nothing in it changes (the variable does not occur, or
+// is bound): an unfolding then copies only the paths to the occurrences, not the whole body, and
+// the call-by-need memo above sees the same nodes again.  The one exception is kept as it was: an
+// eliminator rebuilt by a substitution loses the fixpoint it came from (fix_name, fix_args), so one
+// that carries it is rebuilt even when nothing else changes.
+
+std::uint64_t name_bit(const std::string& n) {
+    return std::uint64_t{2} << (std::hash<std::string>()(n) % 63);  // bits 1..63; bit 0: "computed"
+}
+
+std::uint64_t names_of(const T& t) {
+    if (!t) return 1;
+    const std::uint64_t known = t->names.load(std::memory_order_relaxed);
+    if (known) return known;
+    std::uint64_t m = 1;
+    if (!t->name.empty()) m |= name_bit(t->name);
+    if (t->fix_name) m |= name_bit(*t->fix_name);
+    m |= names_of(t->a) | names_of(t->b);
+    for (const auto& x : t->args) m |= names_of(x);
+    for (const auto& x : t->fix_args) m |= names_of(x);
+    for (const auto& [n, x] : t->decls) m |= name_bit(n) | names_of(x);
+    for (const auto& [p, x] : t->branches) m |= names_of(p) | names_of(x);
+    t->names.store(m, std::memory_order_relaxed);
+    return m;
+}
+
+namespace {
+
+bool same(const std::vector<T>& a, const std::vector<T>& b) {
+    for (std::size_t i = 0; i < a.size(); ++i)
+        if (a[i] != b[i]) return false;
+    return true;
+}
+
+template <class F>
+T subst_with(const T& t, F&& sub, const std::function<T(const std::string&, const T&)>& under) {
+    // sub(child): the child substituted; under(name, child): the child under a binder of name
     switch (t->k) {
-        case Node::K::Var: return t->name == x ? v : t;
-        case Node::K::App: return app(subst(x, v, t->a), subst(x, v, t->b));
-        case Node::K::Lam: return t->name == x ? lam(t->name, subst(x, v, t->a), t->b) : lam(t->name, subst(x, v, t->a), subst(x, v, t->b));
-        case Node::K::Pi: return t->name == x ? pi(t->name, subst(x, v, t->a), t->b) : pi(t->name, subst(x, v, t->a), subst(x, v, t->b));
+        case Node::K::App: {
+            T a = sub(t->a), b = sub(t->b);
+            return a == t->a && b == t->b ? t : app(a, b);
+        }
+        case Node::K::Lam:
+        case Node::K::Pi: {
+            T a = sub(t->a), b = under(t->name, t->b);
+            if (a == t->a && b == t->b) return t;
+            return t->k == Node::K::Lam ? lam(t->name, a, b) : pi(t->name, a, b);
+        }
         case Node::K::Ind: {
             std::vector<T> cs;
-            for (const auto& c : t->args) cs.push_back(subst(x, v, c));
-            return ind_elim(t->ind, subst(x, v, t->a), cs, subst(x, v, t->b));
+            cs.reserve(t->args.size());
+            for (const auto& c : t->args) cs.push_back(sub(c));
+            T a = sub(t->a), b = sub(t->b);
+            const bool carries = t->fix_name || !t->fix_args.empty() || t->has_fix_args;
+            if (!carries && a == t->a && b == t->b && same(cs, t->args)) return t;
+            return ind_elim(t->ind, a, cs, b);
         }
         case Node::K::Fixpoint: {
-            if (t->name == x) return t;
             std::vector<T> as;
-            for (const auto& a : t->args) as.push_back(subst(x, v, a));
-            return fixpoint(t->name, subst(x, v, t->a), subst(x, v, t->b), as);
+            as.reserve(t->args.size());
+            for (const auto& x : t->args) as.push_back(sub(x));
+            T a = sub(t->a), b = under(t->name, t->b);
+            if (a == t->a && b == t->b && same(as, t->args)) return t;
+            return fixpoint(t->name, a, b, as);
         }
         case Node::K::Constr: {
             std::vector<T> as;
-            for (const auto& a : t->args) as.push_back(subst(x, v, a));
-            return constr(t->index, t->ind, as);
-        }
-        case Node::K::Let: {
-            std::vector<std::pair<std::string, T>> ds;
-            bool bound = false;
-            for (const auto& [n, e] : t->decls) {
-                ds.emplace_back(n, subst(x, v, e));
-                bound = bound || n == x;
-            }
-            return let(ds, bound ? t->b : subst(x, v, t->b));
+            as.reserve(t->args.size());
+            for (const auto& x : t->args) as.push_back(sub(x));
+            return same(as, t->args) ? t : constr(t->index, t->ind, as);
         }
         default: return t;
     }
 }
 
+}  // namespace
+
+namespace {
+T subst_bit(const std::string& x, std::uint64_t bit, const T& v, const T& t);
+}
+
+T subst(const std::string& x, const T& v, const T& t) { return subst_bit(x, name_bit(x), v, t); }
+
+namespace {
+T subst_bit(const std::string& x, std::uint64_t bit, const T& v, const T& t) {
+    if (!t) return t;
+    if (!(names_of(t) & bit)) return t;  // x does not occur in t
+    switch (t->k) {
+        case Node::K::Var: return t->name == x ? v : t;
+        case Node::K::Fixpoint:
+            if (t->name == x) return t;
+            break;
+        case Node::K::Let: {
+            std::vector<std::pair<std::string, T>> ds;
+            bool bound = false, changed = false;
+            for (const auto& [n, e] : t->decls) {
+                ds.emplace_back(n, subst_bit(x, bit, v, e));
+                changed = changed || ds.back().second != e;
+                bound = bound || n == x;
+            }
+            T b = bound ? t->b : subst_bit(x, bit, v, t->b);
+            return !changed && b == t->b ? t : let(ds, b);
+        }
+        default: break;
+    }
+    return subst_with(
+        t, [&](const T& c) { return subst_bit(x, bit, v, c); },
+        [&](const std::string& n, const T& c) { return n == x ? c : subst_bit(x, bit, v, c); });
+}
+}  // namespace
+
 T subst_simultaneous(const std::map<std::string, T>& bindings, const T& t) {
     if (bindings.empty() || !t) return t;
+    {
+        std::uint64_t want = 0;
+        for (const auto& [n, v] : bindings) want |= name_bit(n);
+        if (!(names_of(t) & want)) return t;
+    }
     auto without = [&](const std::string& n) {
         auto b = bindings;
         b.erase(n);
@@ -280,33 +391,23 @@ T subst_simultaneous(const std::map<std::string, T>& bindings, const T& t) {
             auto it = bindings.find(t->name);
             return it == bindings.end() ? t : it->second;
         }
-        case Node::K::App: return app(subst_simultaneous(bindings, t->a), subst_simultaneous(bindings, t->b));
-        case Node::K::Lam: return lam(t->name, subst_simultaneous(bindings, t->a), subst_simultaneous(without(t->name), t->b));
-        case Node::K::Pi: return pi(t->name, subst_simultaneous(bindings, t->a), subst_simultaneous(without(t->name), t->b));
-        case Node::K::Ind: {
-            std::vector<T> cs;
-            for (const auto& c : t->args) cs.push_back(subst_simultaneous(bindings, c));
-            return ind_elim(t->ind, subst_simultaneous(bindings, t->a), cs, subst_simultaneous(bindings, t->b));
-        }
-        case Node::K::Fixpoint: {
-            std::vector<T> as;
-            for (const auto& a : t->args) as.push_back(subst_simultaneous(bindings, a));
-            return fixpoint(t->name, subst_simultaneous(bindings, t->a), subst_simultaneous(without(t->name), t->b), as);
-        }
-        case Node::K::Constr: {
-            std::vector<T> as;
-            for (const auto& a : t->args) as.push_back(subst_simultaneous(bindings, a));
-            return constr(t->index, t->ind, as);
-        }
         case Node::K::Let: {
             auto inner = bindings;
             std::vector<std::pair<std::string, T>> ds;
+            bool changed = false;
             for (const auto& [n, e] : t->decls) inner.erase(n);
-            for (const auto& [n, e] : t->decls) ds.emplace_back(n, subst_simultaneous(bindings, e));
-            return let(ds, subst_simultaneous(inner, t->b));
+            for (const auto& [n, e] : t->decls) {
+                ds.emplace_back(n, subst_simultaneous(bindings, e));
+                changed = changed || ds.back().second != e;
+            }
+            T b = subst_simultaneous(inner, t->b);
+            return !changed && b == t->b ? t : let(ds, b);
         }
-        default: return t;
+        default: break;
     }
+    return subst_with(
+        t, [&](const T& c) { return subst_simultaneous(bindings, c); },
+        [&](const std::string& n, const T& c) { return bindings.contains(n) ? subst_simultaneous(without(n), c) : subst_simultaneous(bindings, c); });
 }
 
 // ---------------------------------------------------------------- inference
@@ -440,11 +541,319 @@ bool equal(const Env& e0, const T& t1, const T& t2) {
 
 // ---------------------------------------------------------------- normalization, reduction
 
+// ---------------------------------------------------------------- the evaluator (closed terms)
+//
+// The reducer above works by substitution: every step rebuilds the branch it enters, so a
+// computation on 64-bit binary numbers rebuilds thousands of terms per bit.  A closed term (no
+// hypothesis of the context in it) is instead evaluated by an environment machine: a variable is
+// bound to a thunk (the argument and the environment it is read in), forced at most once (call by
+// need), and nothing is substituted.  The calculus is strongly normalising and confluent, so the
+// order of evaluation does not change the normal form; the evaluator unfolds a fixpoint as soon
+// as it has its arguments, where the reducer waits for the decreasing one to be a constructor.
+// Its result, read back, is the normal form when it is data (constructors of constructors); for
+// anything else (a function, a term it does not handle), it gives up and the reducer is used.
+
+namespace {
+
+struct Bail {};
+
+bool evaluator_disabled() {
+    static const bool off = std::getenv("CHRISTINE_NO_EVALUATOR") != nullptr;
+    return off || !options().evaluator;
+}
+
+struct Value;
+struct Thunk;
+using Vp = std::shared_ptr<Value>;
+using Tp = std::shared_ptr<Thunk>;
+
+struct Frame {  // a persistent environment: name -> thunk
+    std::string name;
+    Tp thunk;
+    std::shared_ptr<const Frame> next;
+};
+using Ep = std::shared_ptr<const Frame>;
+
+struct Value {
+    enum class K { constr, lam, fix, opaque } k;
+    // constr
+    IndP ind;
+    int index = 0;
+    std::vector<Tp> args;
+    // lam: the binder, the body, its environment; fix: the fixpoint node (its body, its name), the
+    // environment, and the arguments it has
+    std::string name;
+    T term;
+    Ep env;
+};
+
+struct Thunk {
+    T term;
+    Ep env;
+    Vp value;
+    bool forcing = false;
+};
+
+struct Evaluator {
+    const Env& e;
+    std::unordered_map<std::string, Vp> globals;  // the closed definitions, evaluated once
+    long steps = 0;
+
+    explicit Evaluator(const Env& env) : e(env) {}
+
+    void tick() {
+        if ((++steps & 4095) == 0 && e.deadline && Clock::now() > *e.deadline) throw Crash("Timeout");
+    }
+
+    static Tp thunk(T t, Ep env) {
+        auto th = std::make_shared<Thunk>();
+        th->term = std::move(t);
+        th->env = std::move(env);
+        return th;
+    }
+    static Tp ready(Vp v) {
+        auto th = std::make_shared<Thunk>();
+        th->value = std::move(v);
+        return th;
+    }
+    Vp force(const Tp& th) {
+        if (th->value) return th->value;
+        if (th->forcing) throw Bail{};  // a cycle: not a computation of this evaluator
+        th->forcing = true;
+        Vp v = eval(th->term, th->env);
+        th->value = v;
+        th->term = nullptr;
+        th->env = nullptr;
+        return v;
+    }
+    static Vp opaque(T t) {
+        auto v = std::make_shared<Value>();
+        v->k = Value::K::opaque;
+        v->term = std::move(t);
+        return v;
+    }
+    static const Tp* lookup(const Ep& env, const std::string& n) {
+        for (const Frame* f = env.get(); f; f = f->next.get())
+            if (f->name == n) return &f->thunk;
+        return nullptr;
+    }
+    static Ep bind(Ep env, std::string n, Tp th) { return std::make_shared<const Frame>(Frame{std::move(n), std::move(th), std::move(env)}); }
+
+    Vp global(const std::string& name) {
+        if (auto it = globals.find(name); it != globals.end()) return it->second;
+        const T* d = find_def(e, name);
+        if (!d) d = find_ctor_def(e, name);
+        Vp v;
+        if (d) v = eval(*d, nullptr);
+        else if (IndP i = find_inductive(e, name)) v = opaque(inductive(i));
+        else throw Bail{};
+        globals[name] = v;
+        return v;
+    }
+
+    Vp eval(const T& t, const Ep& env) {
+        tick();
+        if (!t) throw Bail{};
+        switch (t->k) {
+            case Node::K::Var: {
+                if (const Tp* th = lookup(env, t->name)) return force(*th);
+                if (e.ctx.find(t->name)) throw Bail{};  // a hypothesis: not closed
+                if (t->name == "Any") return opaque(t);
+                return global(t->name);
+            }
+            case Node::K::App: {
+                Vp f = eval(t->a, env);
+                return apply(f, thunk(t->b, env));
+            }
+            case Node::K::Lam: {
+                auto v = std::make_shared<Value>();
+                v->k = Value::K::lam;
+                v->name = t->name;
+                v->term = t->b;
+                v->env = env;
+                return v;
+            }
+            case Node::K::Constr: {
+                auto v = std::make_shared<Value>();
+                v->k = Value::K::constr;
+                v->ind = t->ind;
+                v->index = t->index;
+                for (const auto& a : t->args) v->args.push_back(thunk(a, env));
+                return v;
+            }
+            case Node::K::Number: return eval(unfold_number(t->value), nullptr);
+            case Node::K::Fixpoint: {
+                auto v = std::make_shared<Value>();
+                v->k = Value::K::fix;
+                v->term = t;
+                v->env = env;
+                Vp r = v;
+                for (const auto& a : t->args) r = apply(r, thunk(a, env));
+                return r;
+            }
+            case Node::K::Ind: return eliminate(t, env, force(thunk(t->b, env)));
+            case Node::K::Pi:
+            case Node::K::Universe:
+            case Node::K::Inductive:
+            case Node::K::String:
+                if (env) throw Bail{};  // a type under binders: kept only when closed
+                return opaque(t);
+            default: throw Bail{};
+        }
+    }
+
+    Vp apply(const Vp& f, const Tp& arg) {
+        tick();
+        switch (f->k) {
+            case Value::K::lam: return eval(f->term, bind(f->env, f->name, arg));
+            case Value::K::constr: {
+                auto v = std::make_shared<Value>(*f);
+                v->args.push_back(arg);
+                return v;
+            }
+            case Value::K::fix: {
+                auto v = std::make_shared<Value>(*f);
+                v->args.push_back(arg);
+                // the body: λ params. body; unfolded once it has them all
+                const T& fix = f->term;
+                std::size_t n = 0;
+                for (T b = fix->b; is(b, Node::K::Lam); b = b->b) ++n;
+                if (n == 0 || v->args.size() < n) return v;
+                auto self = std::make_shared<Value>();
+                self->k = Value::K::fix;
+                self->term = fix;
+                self->env = f->env;
+                Ep env = bind(f->env, fix->name, ready(self));
+                T b = fix->b;
+                for (std::size_t i = 0; i < n; ++i, b = b->b) env = bind(env, b->name, v->args[i]);
+                Vp r = eval(b, env);
+                for (std::size_t i = n; i < v->args.size(); ++i) r = apply(r, v->args[i]);
+                return r;
+            }
+            default: throw Bail{};
+        }
+    }
+
+    IndP full(const IndP& i) {
+        if (!(i->constrs_nil || i->constrs.empty())) return i;
+        if (IndP x = find_inductive(e, i->name)) return x;
+        for (const auto& [n, x] : e.env.map())
+            if (names_match(n, i->name)) return x;
+        return i;
+    }
+
+    // an eliminator on a constructor: its case, applied to the fields (and, after a recursive field,
+    // to the induction hypothesis when the case still takes an argument)
+    Vp eliminate(const T& elim, const Ep& env, const Vp& target) {
+        if (target->k != Value::K::constr) throw Bail{};
+        IndP ind = full(target->ind);
+        const Constructor* c = nullptr;
+        for (const auto& x : ind->constrs)
+            if (x.index == target->index) c = &x;
+        if (!c || ind->params_nil) throw Bail{};
+        const auto at = static_cast<std::size_t>(target->index - 1);
+        if (at >= elim->args.size()) throw Bail{};
+        Vp f = eval(elim->args[at], env);
+        T sig = c->type;
+        std::size_t skip = ind->params.size();
+        for (const auto& field : target->args) {
+            T domain;
+            if (is(sig, Node::K::Pi)) {
+                domain = sig->a;
+                sig = sig->b;
+            }
+            if (skip > 0) {
+                --skip;
+                continue;
+            }
+            bool recursive = false;
+            if (domain) {
+                if (is(domain, Node::K::Pi)) throw Bail{};  // a function field (W-types): the reducer's
+                auto h = head_name(domain);
+                recursive = h && names_match(*h, ind->name);
+            }
+            f = apply(f, field);
+            if (recursive && f->k == Value::K::lam) {
+                // the hypothesis: the same eliminator on the field, lazily
+                auto ih = std::make_shared<Thunk>();
+                auto self = this;
+                (void)self;
+                ih->term = with_term(elim, var("\x01field"));
+                ih->env = bind(env, "\x01field", field);
+                f = apply(f, ih);
+            }
+        }
+        return f;
+    }
+
+    // the value as a term: data only
+    T read(const Vp& v, int depth = 0) {
+        tick();
+        switch (v->k) {
+            case Value::K::constr: {
+                std::vector<T> as;
+                as.reserve(v->args.size());
+                for (const auto& a : v->args) as.push_back(read(force(a), depth + 1));
+                return constr(v->index, v->ind, as);
+            }
+            case Value::K::opaque: return v->term;
+            default: throw Bail{};
+        }
+    }
+};
+
+/// The free variables of t that are hypotheses of the context (any: not closed)
+bool mentions_context(const Env& e, const T& t, std::vector<std::string>& bound) {
+    if (!t || e.ctx.empty()) return false;
+    switch (t->k) {
+        case Node::K::Var:
+            return std::find(bound.begin(), bound.end(), t->name) == bound.end() && e.ctx.find(t->name) != nullptr;
+        case Node::K::Lam:
+        case Node::K::Pi:
+        case Node::K::Fixpoint: {
+            if (mentions_context(e, t->a, bound)) return true;
+            for (const auto& x : t->args)
+                if (mentions_context(e, x, bound)) return true;
+            bound.push_back(t->name);
+            const bool r = mentions_context(e, t->b, bound);
+            bound.pop_back();
+            return r;
+        }
+        default: {
+            if (mentions_context(e, t->a, bound) || mentions_context(e, t->b, bound)) return true;
+            for (const auto& x : t->args)
+                if (mentions_context(e, x, bound)) return true;
+            for (const auto& [n, x] : t->decls)
+                if (mentions_context(e, x, bound)) return true;
+            return false;
+        }
+    }
+}
+
+/// The normal form of a closed term whose value is data, by the evaluator; nullopt: not that case
+std::optional<T> evaluate_closed(const Env& e, const T& t) {
+    std::vector<std::string> bound;
+    if (mentions_context(e, t, bound)) return std::nullopt;
+    try {
+        Evaluator ev(e);
+        Vp v = ev.eval(t, nullptr);
+        if (v->k != Value::K::constr) return std::nullopt;  // a type, a function: the reducer's (it normalises inside)
+        return ev.read(v);
+    } catch (const Bail&) {
+        return std::nullopt;
+    }
+}
+
+}  // namespace
+
 T normalize_once(const Env& e, const T& t);
 
 T normalize(const Env& e0, const T& t) {
     Sharing sharing;
     const Env e = with_deadline(e0);
+    // the outermost normalisation of a closed term: by the evaluator, when its value is data
+    if (memo.depth == 1 && t && !options().original_desugaring && !evaluator_disabled())
+        if (auto v = evaluate_closed(e, t)) return *v;
     if (!t || options().original_desugaring || !is_shared(t)) return normalize_once(e, t);
     const MemoKey k = key_of(e, t);
     if (auto it = memo.nf.find(k); it != memo.nf.end()) return it->second;
@@ -635,7 +1044,7 @@ std::optional<T> try_resolve_ctor_app(const Env& e, const T& term) {
 }
 
 std::optional<T> try_unfold_fixpoint(const Env& e, const T& fix, const std::vector<T>& args, long fuel) {
-    auto [body, params] = collect_lams(subst(fix->name, fix_with_args(fix, {}), fix->b));
+    const auto& [body, params] = unfolded_body(fix);
     if (!(args.size() >= params.size() && !params.empty())) return std::nullopt;
     std::map<std::string, T> m;
     for (std::size_t i = 0; i < params.size(); ++i) m[params[i]] = share(args[i]);

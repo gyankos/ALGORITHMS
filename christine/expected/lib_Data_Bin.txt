@@ -1,0 +1,10 @@
+Running Christine tests...
+⚙ Testing christine/lib/Data/Bin.christine... 
+✓ OK (Data.Bin)
+
+────────────────────────────────────────
+Test Summary:
+  Total:     1
+  Success:   1
+  Failures:  0
+────────────────────────────────────────
