@@ -170,8 +170,13 @@ alternative.
 (`spec/reducer.hpp`) settles by the requirements' graph, and a run whose data is consistent along
 it. When every step's condition is on the data it writes, that is exact. When a condition reads a
 value kept from an earlier step, LTLf modulo theories is only semi-decidable in general
-[[5](#ref-geatti2022)]: two such variables can encode a counter machine. The graph is finite; what is not is
-the data a run may carry through it.
+[[5](#ref-geatti2022)]: two variables over an infinite domain can encode a counter machine. The graph is
+finite; what is not is the data a run may carry through it, because the language computes with
+exact rationals and unbounded integers. Over finite domains (bounded integers, and the machine's
+own integers and floating-point numbers, at most 2⁶⁴ values each) the product of the graph and the
+data is finite, and the question is decidable, though PSPACE-hard in the number of bits: the way to
+it is bit-precise (bounded model checking, k-induction), not enumerating values. `decide` does not
+take that way yet: beyond the length it searches, it answers unknown.
 
 **How far you can trust it.** `tests/test_reducer.cpp` checks every rule, and compares the reducer
 with the automaton on 400 random requirement sets (monadic and Poly-DECLARE, with and without

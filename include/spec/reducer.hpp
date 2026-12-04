@@ -100,8 +100,11 @@ struct Decided {
 /// to max_length): satisfiable.  When the conditions of every step constrain only the data the
 /// step writes, every run of the graph is consistent, and the answer is exact.  Otherwise a run of the
 /// graph may need data no run has (a value kept from an earlier step), and not finding one up to
-/// max_length leaves the answer unknown: with unbounded data, LTLf modulo theories is only
-/// semi-decidable (a counter machine can be written with two variables).
+/// max_length leaves the answer unknown: with unbounded data (exact rationals, unbounded integers),
+/// LTLf modulo theories is only semi-decidable (a counter machine can be written with two
+/// variables).  Over finite domains (bounded integers, machine integers, IEEE floats) the product of
+/// the graph and the data is finite and the question decidable, PSPACE-hard in the bits: by a
+/// bit-precise search (bounded model checking, k-induction), which this function does not do.
 Decided decide(const std::vector<Hml>& requirements, const Options& options = {},
                const std::vector<Equation>& equations = {}, std::size_t max_states = 20000,
                std::size_t max_length = 12);
