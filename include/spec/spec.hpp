@@ -297,6 +297,7 @@ struct Hml {
     bool complement = false;          ///< diamond, box: every action but those in `actions` (internal)
     std::vector<DeclareAct> args;     ///< declare
     std::optional<std::size_t> count; ///< declare: Existence, Absence, Exactly
+    std::string written;              ///< how the user wrote it, when it is a plain-English form (never, must_follow, …)
     std::string to_string() const;
 };
 
@@ -690,6 +691,10 @@ struct Report {
     bool certified = false;  ///< composed, verified, deadlock-free, the properties hold, the pathways respected
     std::vector<std::string> errors;
     std::vector<std::string> discoveries;
+    /// The requirements together (the Reducer, in polynomial time): satisfiable together on a run, and
+    /// what they reduce to (spec/reducer.hpp); empty when there are none.
+    std::string requirements_together;
+    bool requirements_unsatisfiable = false;
     std::vector<std::string> alignments;  ///< directed (caller -> callee)
     std::vector<ProbeDiscovery> probe_discoveries;  ///< the same as `discoveries`, structured
     std::vector<ServiceLink> links;                 ///< the same as `alignments`, structured

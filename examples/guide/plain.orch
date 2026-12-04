@@ -1,0 +1,55 @@
+// Requirements and a schema in plain words: the forms of this file lower to HML, Declare and the
+// TBox (docs/language/requirements.md, docs/language/tbox.md), and are checked the same way.
+architecture Arena;
+
+location World {
+  var enemy_hp : INTEGER = 20 in [0, 20] exact;
+  var shot_team : INTEGER = 1 in [0, 2] exact;
+}
+
+service Collision at World {
+  function hit(team : INTEGER) -> INTEGER requires team in [1, 2] exact; {
+    shot_team := team;
+    return shot_team;
+  }
+}
+
+service Damage at World {
+  function apply(amount : INTEGER) -> INTEGER requires amount in [1, 5] exact; {
+    if (enemy_hp > 5) { enemy_hp := enemy_hp - amount; }
+    return enemy_hp;
+  }
+}
+
+service Game at World {
+  local team : INTEGER;
+  local hp : INTEGER;
+  function shoot(power : INTEGER) -> INTEGER requires power in [1, 5] exact; {
+    team := call Collision.hit(1);
+    hp := 20;
+    if (team == 1) { hp := call Damage.apply(power); }
+    return hp;
+  }
+}
+
+intent player : Game.shoot(3);
+
+// never: a step that must not happen (with a condition on its data), or a state never reached
+property friendly_fire : never call Damage.apply where { World.shot_team != 1 };
+property hp_never_negative : never { World.enemy_hp < 0 };
+// the order of things, in words
+property hit_first : must_precede(call Collision.hit, call Damage.apply);
+property answered : must_follow(call Game.shoot, return Game.shoot);
+property shot : must_happen(call Collision.hit);
+// a bounded goal: on every path, within 60 steps
+property quick : within_steps(60, { World.enemy_hp < 20 });
+
+// the data's structure, as a schema
+tbox bound 5 {
+  type Entity { id: Id [1..1] @key; components: Component [1..*]; }
+  type Player extends Entity;
+  type Enemy extends Entity;
+  disjoint type Player, Enemy;
+  witness Player;
+  entails Player sub not Enemy;
+}

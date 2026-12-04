@@ -57,6 +57,13 @@ const std::set<std::string> templates = {
     "ChainResponse", "RespExistence", "CoExistence", "Succession", "ChainSuccession", "AltResponse",
     "AltPrecedence", "Choice", "ExclChoice", "NotCoExistence", "NotSuccession"};
 const std::set<std::string> unary_templates = {"Init", "End", "Existence", "Absence", "Exactly"};
+/// plain-English names of templates (the template they stand for)
+const std::map<std::string, std::string> template_aliases = {
+    {"must_follow", "Response"},              // each A is followed, later, by a B
+    {"must_precede", "Precedence"},           // no B before an A
+    {"mutually_exclusive", "NotCoExistence"}, // not both A and B in a run
+    {"must_happen", "Existence"},             // A happens in every run
+};
 
 std::vector<Token> lex(const std::string& src) {
     std::vector<Token> out;
@@ -169,7 +176,7 @@ std::vector<Token> lex(const std::string& src) {
                     break;
                 }
             if (!found) {
-                if (std::string("{}()[];:,.=<>+-*/!|_").find(c) == std::string::npos)
+                if (std::string("{}()[];:,.=<>+-*/!|_@").find(c) == std::string::npos)
                     throw ParseError(line, col, std::string("unexpected character '") + c + "'", i);
                 t.text = std::string(1, c);
                 advance(1);
@@ -1101,7 +1108,7 @@ private:
         if (accept("bound")) s.tbox_bound = natural();
         if (s.tbox_bound == 0 || s.tbox_bound > 12) fail("a bound between 1 and 12");
         expect("{");
-        while (!is("}")) s.tbox.push_back(axiom());
+        while (!is("}")) axioms(s.tbox);
         expect("}");
     }
     // axiom : concept 'sub' concept ';' | concept 'equiv' concept ';' | 'disjoint' concept (',' concept)+ ';'
@@ -1161,11 +1168,126 @@ private:
         expect(";");
         return a;
     }
+    // A name in the schema forms: an identifier or a string.
+    std::string schema_name() {
+        if (peek().kind == Token::Kind::string) return string();
+        if (peek().kind != Token::Kind::id) fail("expected a name");
+        return toks_[p_++].text;
+    }
+    /// The schema forms, lowered to axioms, else one axiom:
+    ///   type T ( extends P )? ( '{' field* '}' | ';' )
+    ///   field : name ':' type ( '[' n '..' ( m | '*' ) ']' )? ( '@key' | '@unique' )* ';'
+    ///   disjoint type T, U, … ;
+    /// A field is typed (T sub only field . type); [n..m] bounds how many values it has (atleast n,
+    /// atmost m; exactly n when n = m); @unique: no two T share a value (functional inverse field);
+    /// @key: T's instances are identified by their key fields (key T (fields)).
+    void axioms(std::vector<Axiom>& out) {
+        const int line = peek().line;
+        auto named = [](const std::string& n) {
+            DLConcept c;
+            c.kind = DLConcept::Kind::name;
+            c.name = n;
+            return c;
+        };
+        auto sub = [&](const std::string& t, DLConcept c, int l) {
+            Axiom a;
+            a.line = l;
+            a.kind = Axiom::Kind::sub;
+            a.concepts = {named(t), std::move(c)};
+            out.push_back(std::move(a));
+        };
+        if (accept("type")) {
+            const std::string t = schema_name();
+            if (accept("extends")) sub(t, named(schema_name()), line);
+            if (accept(";")) return;
+            expect("{");
+            std::vector<DLRole> keys;
+            while (!accept("}")) {
+                const int fl = peek().line;
+                const DLRole r{schema_name(), false};
+                expect(":");
+                DLConcept filler;
+                if (peek().kind == Token::Kind::id && onto::native_type(peek().text)) {
+                    filler.kind = DLConcept::Kind::datatype;
+                    filler.type = native_type();
+                } else {
+                    filler = named(schema_name());
+                }
+                std::optional<std::size_t> lo, hi;
+                if (accept("[")) {
+                    lo = natural();
+                    expect(".");
+                    expect(".");
+                    if (!accept("*")) hi = natural();
+                    expect("]");
+                    if (hi && *hi < *lo) fail("the most values are fewer than the fewest");
+                }
+                bool key = false, unique = false;
+                while (accept("@")) {
+                    if (peek().kind != Token::Kind::id) fail("expected @key or @unique");
+                    const std::string w = toks_[p_++].text;
+                    if (w == "key") key = true;
+                    else if (w == "unique") unique = true;
+                    else fail("expected @key or @unique");
+                }
+                expect(";");
+                DLConcept only;
+                only.kind = DLConcept::Kind::only;
+                only.role = r;
+                only.kids.push_back(filler);
+                sub(t, only, fl);
+                auto count = [&](DLConcept::Kind k, std::size_t n) {
+                    DLConcept c;
+                    c.kind = k;
+                    c.n = n;
+                    c.role = r;
+                    c.kids.push_back(filler);
+                    sub(t, c, fl);
+                };
+                if (lo && hi && *lo == *hi) count(DLConcept::Kind::exactly, *lo);
+                else {
+                    if (lo && *lo > 0) count(DLConcept::Kind::atleast, *lo);
+                    if (hi) count(DLConcept::Kind::atmost, *hi);
+                }
+                if (unique) {
+                    Axiom a;
+                    a.line = fl;
+                    a.kind = Axiom::Kind::functional;
+                    a.roles.push_back(DLRole{r.name, true});
+                    out.push_back(std::move(a));
+                }
+                if (key) keys.push_back(r);
+            }
+            if (!keys.empty()) {
+                Axiom a;
+                a.line = line;
+                a.kind = Axiom::Kind::key;
+                a.concepts.push_back(named(t));
+                a.roles = keys;
+                out.push_back(std::move(a));
+            }
+            return;
+        }
+        if (is("disjoint") && is("type", 1)) {
+            accept("disjoint");
+            accept("type");
+            Axiom a;
+            a.line = line;
+            a.kind = Axiom::Kind::disjoint;
+            a.concepts.push_back(named(schema_name()));
+            do a.concepts.push_back((expect(","), named(schema_name())));
+            while (is(","));
+            expect(";");
+            out.push_back(std::move(a));
+            return;
+        }
+        out.push_back(axiom());
+    }
     // role : 'inverse'? STRING ;
     DLRole dl_role() {
         DLRole r;
         r.inverse = accept("inverse");
-        r.name = string();
+        r.name = peek().kind == Token::Kind::string ? string() : id();
         return r;
     }
     // concept : conceptAnd ('or' conceptAnd)* ;  conceptAnd : conceptAtom ('and' conceptAtom)* ;
@@ -1232,6 +1354,9 @@ private:
         } else if (peek().kind == Token::Kind::id && onto::native_type(peek().text)) {
             c.kind = DLConcept::Kind::datatype;
             c.type = native_type();
+        } else if (is_id()) {  // a concept named without quotes
+            c.kind = DLConcept::Kind::name;
+            c.name = id();
         } else {
             fail("expected a concept");
         }
@@ -1290,12 +1415,61 @@ private:
         if (accept("possibly")) return Hml{Hml::Kind::possibly, false, {}, {hml_atom()}};
         if (accept("eventually")) return Hml{Hml::Kind::eventually, false, {}, {hml_atom()}};
         if (accept("<->")) return Hml{Hml::Kind::diamond, true, {}, {hml_atom()}};
+        // never a step (where c): always [a] { not c }, or always [a] ff; never { c }: always { not c }
+        if (accept("never")) {
+            Hml inner;
+            if (accept("{")) {
+                inner = Hml{Hml::Kind::data, false, {}, {}, {}};
+                inner.data = Cond{Cond::Kind::negation, "", {}, {}, {condition()}};
+                expect("}");
+            } else {
+                DeclareAct a = act();
+                Hml k{Hml::Kind::ff, false, {}, {}, {}};
+                if (a.where) {
+                    k = Hml{Hml::Kind::data, false, {}, {}, {}};
+                    k.data = Cond{Cond::Kind::negation, "", {}, {}, {*a.where}};
+                }
+                inner = Hml{Hml::Kind::box, false, {a.action}, {k}, {}};
+                inner.written = "never " + a.to_string();
+            }
+            Hml out{Hml::Kind::always, false, {}, {inner}, {}};
+            out.written = inner.kind == Hml::Kind::data ? "never { " + spec::to_string(inner.data.kids[0]) + " }" : inner.written;
+            inner.written.clear();
+            out.kids[0].written.clear();
+            return out;
+        }
+        // within_steps(N, φ): on every path, φ within N steps (φ ∨ (<->tt ∧ [-](φ ∨ …)), N times)
+        if (is("within_steps") && is("(", 1)) {
+            const Token& t = peek();
+            accept("within_steps");
+            expect("(");
+            const std::size_t n = natural();
+            if (n > 256) throw ParseError(t.line, t.column, "within_steps takes at most 256 steps");
+            expect(",");
+            const Hml goal = hml();
+            expect(")");
+            Hml w = goal;
+            for (std::size_t i = 0; i < n; ++i) {
+                Hml step{Hml::Kind::conjunction, false, {},
+                         {Hml{Hml::Kind::diamond, true, {}, {Hml{Hml::Kind::tt, false, {}, {}, {}}}, {}},
+                          Hml{Hml::Kind::box, true, {}, {w}, {}}},
+                         {}};
+                w = Hml{Hml::Kind::disjunction, false, {}, {goal, step}, {}};
+            }
+            w.written = "within_steps(" + std::to_string(n) + ", " + goal.to_string() + ")";
+            return w;
+        }
         // a Declare clause: ID '(' act (',' act)* (',' NUMBER)? ')'
         if (is_id() && is("(", 1)) {
             const Token& t = peek();
-            if (!templates.contains(t.text)) fail("unknown Declare template");
+            if (!templates.contains(t.text) && !template_aliases.contains(t.text)) fail("unknown Declare template");
             Hml h{Hml::Kind::declare, false, {}, {}, {}};
             h.name = id();
+            std::string alias;
+            if (auto it = template_aliases.find(h.name); it != template_aliases.end()) {
+                alias = h.name;
+                h.name = it->second;
+            }
             expect("(");
             h.args.push_back(act());
             while (accept(",")) {
@@ -1312,6 +1486,11 @@ private:
             if (h.count && h.name != "Existence" && h.name != "Absence" && h.name != "Exactly")
                 throw ParseError(t.line, t.column, h.name + " takes no count");
             if (h.count && *h.count == 0) throw ParseError(t.line, t.column, "a count is at least 1");
+            if (!alias.empty()) {
+                std::string args;
+                for (const auto& x : h.args) args += (args.empty() ? "" : ", ") + x.to_string();
+                h.written = alias + "(" + args + ")";
+            }
             return h;
         }
         // a variable of an equations block

@@ -1052,6 +1052,45 @@ static void test_ide() {
 
 // Data types: tagged unions and tuples in the variables, locals, parameters, results and ontology
 // fields (records); match, is, projections; and the general inductives of a Christine module.
+static void test_plain_english() {
+    using namespace spec;
+    // the plain forms lower to the formulas and axioms they stand for
+    const auto s = spec::parse(
+        "architecture P;\n"
+        "property a : never call S.f where { S.f.x > 1 };\n"
+        "property b : never { L.y < 0 };\n"
+        "property c : must_precede(call S.f, call S.g);\n"
+        "property d : must_follow(call S.f, call S.g);\n"
+        "property e : mutually_exclusive(call S.f, call S.g);\n"
+        "property f : must_happen(call S.g);\n"
+        "property g : within_steps(2, { L.y == 1 });\n"
+        "property h : never call S.g;\n"
+        "tbox bound 4 { type T extends U { k: Id [1..1] @key; c: C [2..*] @unique; v: INTEGER; } disjoint type A, B; witness T; }\n");
+    const auto& p = s.properties;
+    CHECK(p[0].formula.kind == Hml::Kind::always && p[0].formula.kids[0].kind == Hml::Kind::box &&
+          p[0].formula.kids[0].kids[0].kind == Hml::Kind::data &&
+          p[0].formula.kids[0].kids[0].data.kind == Cond::Kind::negation);
+    CHECK(p[0].formula.to_string() == "never call S.f where { S.f.x > 1 }");  // reports show what was written
+    CHECK(p[1].formula.kind == Hml::Kind::always && p[1].formula.kids[0].kind == Hml::Kind::data);
+    CHECK(p[2].formula.kind == Hml::Kind::declare && p[2].formula.name == "Precedence");
+    CHECK(p[3].formula.name == "Response" && p[4].formula.name == "NotCoExistence" && p[5].formula.name == "Existence");
+    CHECK(p[6].formula.kind == Hml::Kind::disjunction && p[6].formula.to_string() == "within_steps(2, { L.y == 1 })");
+    CHECK(p[7].formula.kids[0].kind == Hml::Kind::box && p[7].formula.kids[0].kids[0].kind == Hml::Kind::ff);
+    // T extends U; k: only, exactly 1; c: only, atleast 2, functional inverse; v: only; key T (k); disjoint; witness
+    std::map<Axiom::Kind, int> kinds;
+    for (const auto& x : s.tbox) ++kinds[x.kind];
+    CHECK(kinds[Axiom::Kind::sub] == 6 && kinds[Axiom::Kind::functional] == 1 && kinds[Axiom::Kind::key] == 1 &&
+          kinds[Axiom::Kind::disjoint] == 1 && kinds[Axiom::Kind::model] == 1);
+    bool exact = false, inv = false;
+    for (const auto& x : s.tbox) {
+        if (x.kind == Axiom::Kind::sub && x.concepts[1].kind == DLConcept::Kind::exactly) exact = x.concepts[1].n == 1 && x.concepts[1].role.name == "k";
+        if (x.kind == Axiom::Kind::functional) inv = x.roles[0].inverse && x.roles[0].name == "c";
+    }
+    CHECK(exact && inv);
+    CHECK(parse_fails_at("architecture P;\nproperty a : within_steps(300, tt);", 2));
+    CHECK(parse_fails_at("architecture P;\ntbox { type T { f: C [3..1]; } }", 2));
+}
+
 static void test_data_types() {
     const spec::Specification s = spec::parse(read("data_types.orch"));
     CHECK(s.types.size() == 2 && s.types[0].ctors.size() == 3 && s.types[1].tuple.size() == 2);
@@ -1139,6 +1178,7 @@ int main() {
     test_ide();
     test_data_types();
     test_inferred_ontologies();
+    test_plain_english();
     if (failures) {
         std::cerr << failures << " failure(s)\n";
         return 1;

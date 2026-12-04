@@ -36,6 +36,10 @@ ENTRIES = {
         "Declarative Models. In *Proceedings of the 6th Joint Workshop on Graph Data Management "
         "Experiences & Systems (GRADES) and Network Data Analytics (NDA)* (GRADES-NDA '23). "
         "ACM, New York, NY, USA. https://doi.org/10.1145/3594778.3594881"),
+    "bergami2024declared": (
+        "bergami 2024 c",
+        "Giacomo Bergami. 2024. DECLAREd: A Polytime LTLf Fragment. *Logics* 2, 2 (2024), 79–111. "
+        "https://doi.org/10.3390/logics2020004"),
     "bergami2024": (
         "bergami 2024 a",
         "Giacomo Bergami. 2024. Towards automating microservices orchestration through "
@@ -124,6 +128,12 @@ ENTRIES = {
         "Neal Ford, Rebecca Parsons, and Patrick Kua. 2017. *Building Evolutionary "
         "Architectures: Support Constant Change*. O'Reilly Media, Sebastopol, CA. "
         "https://www.oreilly.com/library/view/building-evolutionary-architectures/9781491986356/"),
+    "geatti2022": (
+        "geatti gianola gigante 2022",
+        "Luca Geatti, Alessandro Gianola, and Nicola Gigante. 2022. Linear Temporal Logic Modulo "
+        "Theories over Finite Traces. In *Proceedings of the Thirty-First International Joint "
+        "Conference on Artificial Intelligence* (IJCAI-22). 2641–2647. "
+        "https://doi.org/10.24963/ijcai.2022/366"),
     "gorrieri2015": (
         "gorrieri versari 2015",
         "Roberto Gorrieri and Cristian Versari. 2015. *Introduction to Concurrency Theory: "

@@ -121,7 +121,7 @@ if(NOT MSVC)
   target_compile_options(services_lib PRIVATE -Wall -Wextra -Wpedantic)
 endif()
 # The orchestration language (grammar/Orchestration.g4): parser, driver, CLI.
-add_library(spec_lib src/spec/parser.cpp src/spec/driver.cpp src/spec/declare.cpp src/spec/tbox.cpp src/spec/polyhedra.cpp src/spec/generate.cpp src/spec/place.cpp src/spec/ide.cpp src/spec/christine.cpp src/spec/caf.cpp src/spec/parametric.cpp src/spec/latex.cpp src/spec/symbolic.cpp
+add_library(spec_lib src/spec/parser.cpp src/spec/driver.cpp src/spec/declare.cpp src/spec/reducer.cpp src/spec/tbox.cpp src/spec/polyhedra.cpp src/spec/generate.cpp src/spec/place.cpp src/spec/ide.cpp src/spec/christine.cpp src/spec/caf.cpp src/spec/parametric.cpp src/spec/latex.cpp src/spec/symbolic.cpp
     src/spec/bisim.cpp)
 # Gather all .cpp and .c files in the 'src' directory
 file(GLOB CADICAL_SOURCES CONFIGURE_DEPENDS
@@ -256,6 +256,9 @@ if(MDF_BUILD_TESTS)
   target_link_libraries(spec_tests PRIVATE spec_lib)
   target_compile_definitions(spec_tests PRIVATE SPEC_DIR="${CMAKE_CURRENT_SOURCE_DIR}/examples/specs")
   add_test(NAME spec_tests COMMAND spec_tests)
+  add_executable(reducer_tests tests/test_reducer.cpp)
+  target_link_libraries(reducer_tests PRIVATE spec_lib)
+  add_test(NAME reducer_tests COMMAND reducer_tests)
   add_test(NAME orchestrate_data_mesh COMMAND orchestrate ${CMAKE_CURRENT_SOURCE_DIR}/examples/specs/data_mesh.orch)
   find_program(JAVA_EXECUTABLE java)
   if(JAVA_EXECUTABLE AND EXISTS /usr/share/java/antlr4-4.9.2.jar)

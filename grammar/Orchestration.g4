@@ -168,7 +168,11 @@ hmlAtom
     | '[' actions ']' hmlAtom
     | ( 'always' | 'possibly' | 'eventually' ) hmlAtom
     | '{' condition '}'           // HML modulo the data: a condition on the variables of the whole orchestration
-    | template=ID '(' act ( ',' act )* ( ',' NUMBER )? ')'   // a Declare clause (the template's name is checked)
+    | 'never' ( act | '{' condition '}' )   // always [a] { not c } (or [a] ff); never { c }: always { not c }
+    | 'within_steps' '(' NUMBER ',' hml ')' // on every path, the formula within N steps
+    | template=ID '(' act ( ',' act )* ( ',' NUMBER )? ')'   // a Declare clause (the template's name is checked;
+                                    // also must_follow = Response, must_precede = Precedence,
+                                    // mutually_exclusive = NotCoExistence, must_happen = Existence)
     | ID                          // a variable of an equations block
     | '(' hml ')'
     ;
@@ -187,7 +191,9 @@ act : actionSpec ( 'where' '{' condition '}' )? ;
 // model finding, in interpretations of at most `bound` individuals.
 tbox   : 'tbox' ( 'bound' NUMBER )? '{' axiom* '}' ;
 axiom
-    : dlConcept 'sub' dlConcept ';'
+    : 'type' schemaName ( 'extends' schemaName )? ( '{' schemaField* '}' | ';' )   // schema style
+    | 'disjoint' 'type' schemaName ( ',' schemaName )+ ';'
+    | dlConcept 'sub' dlConcept ';'
     | dlConcept 'equiv' dlConcept ';'
     | 'disjoint' dlConcept ( ',' dlConcept )+ ';'
     | 'functional' dlRole ';'
@@ -198,11 +204,15 @@ axiom
     | 'entails' dlConcept 'sub' dlConcept ';'               // a question: checked
     | 'witness' dlConcept ';'                               // a question: a smallest model with an instance
     ;
-dlRole    : 'inverse'? STRING ;
+// a field: typed (T sub only f . type), with [n..m] values (atleast n, atmost m), @unique (functional
+// inverse f) and @key (key T (f, …))
+schemaField : schemaName ':' ( nativeType | schemaName ) ( '[' NUMBER '.' '.' ( NUMBER | '*' ) ']' )? ( '@' ( 'key' | ID ) )* ';' ;
+schemaName  : ID | STRING ;
+dlRole    : 'inverse'? ( STRING | ID ) ;
 dlConcept : dlAnd ( 'or' dlAnd )* ;
 dlAnd     : dlAtom ( 'and' dlAtom )* ;
 dlAtom
-    : 'top' | 'bottom' | STRING | nativeType
+    : 'top' | 'bottom' | STRING | nativeType | ID
     | 'not' dlAtom
     | ( 'some' | 'only' ) dlRole '.' dlAtom
     | ( 'atleast' | 'atmost' | 'exactly' ) NUMBER dlRole ( '.' dlAtom )?

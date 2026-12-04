@@ -16,6 +16,7 @@
 #include <string>
 #include <vector>
 
+#include "spec/ltlf.hpp"
 #include "spec/polyhedra.hpp"
 #include "spec/spec.hpp"
 
@@ -37,6 +38,9 @@ struct Env {
 /// The LTLf meaning of a Declare clause, as HML (T): the binders of the
 /// result are recorded in env, the result mentions them as variables.
 Hml declare_to_hml(const Hml& clause, Env& env);
+
+/// An LTLf formula over the given atoms, as HML (T); its binders are recorded in env.
+Hml ltlf_to_hml(const ltlf::Ltl& f, const std::vector<DeclareAct>& atoms, Env& env);
 
 /// h with its Declare clauses translated and its path modalities written as
 /// fixpoints (always φ = νZ. φ ∧ [-]Z, possibly φ = μZ. φ ∨ <->Z,
@@ -103,6 +107,9 @@ Graph build(const Hml& expanded, const Env& env, const Alphabet& a, std::vector<
 /// found as a point of the conjunction of the steps' pieces over renamed
 /// copies of the variables (one per write), preferring integers.
 std::vector<std::map<std::string, double>> witness(const Graph& g, const std::vector<std::size_t>& trace);
+
+/// Whether some values make the trace's steps consistent along it (as witness finds them).
+bool consistent(const Graph& g, const std::vector<std::size_t>& trace);
 
 /// Up to `n` distinct accepted traces of length in [min, max] (as sequences of
 /// letters), by BoundedBFS and FastDepthGT.

@@ -47,6 +47,7 @@
 #include "spec/symbolic.hpp"
 #include "spec/christine.hpp"
 #include "spec/declare.hpp"
+#include "spec/reducer.hpp"
 #include "spec/tbox.hpp"
 #include "spec/generate.hpp"
 #include "spec/place.hpp"
@@ -261,6 +262,7 @@ std::string ActionSpec::to_string() const {
 }
 
 std::string Hml::to_string() const {
+    if (!written.empty()) return written;
     auto acts = [&] {
         if (any) return std::string("-");
         std::string s;
@@ -1301,6 +1303,11 @@ std::string Report::to_string() const {
         o << "\n== pruned connections\n";
         for (const auto& p : pruned) o << "  " << p << "\n";
     }
+    if (!requirements_together.empty()) {
+        o << "\n== the requirements together (Reducer)\n";
+        std::istringstream lines(requirements_together);
+        for (std::string l; std::getline(lines, l);) o << "  " << l << "\n";
+    }
     if (!discoveries.empty()) {
         o << "\n== probes, resolved at deployment\n";
         for (const auto& d : discoveries) o << d << "\n";
@@ -1928,6 +1935,20 @@ Report run_checked(const Specification& spec, const RunOptions& opt) {
         rep.composed = true;
     } catch (const std::exception& e) {
         rep.errors.push_back(std::string("composition refused: ") + e.what());
+    }
+    {  // the requirements together, before any run: short-circuits and contradictions, in polynomial time
+        std::vector<Hml> reqs;
+        for (const auto& p : spec.properties)
+            if (!p.deadlockfree) reqs.push_back(p.formula);
+        if (!reqs.empty()) {
+            const auto t0 = std::chrono::steady_clock::now();
+            const auto r = reducer::reduce(reqs, reducer::options_of(spec));
+            if (std::getenv("ORCH_TIMING"))
+                std::cerr << "reducer: " << std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count() << " s, "
+                          << r.theory_questions << " questions\n";
+            rep.requirements_unsatisfiable = r.verdict == reducer::Verdict::unsatisfiable;
+            rep.requirements_together = r.to_string();
+        }
     }
     for (const auto& d : s.discoveries()) {
         rep.discoveries.push_back(d.to_string());

@@ -17,75 +17,9 @@ namespace spec::declare {
 
 namespace {
 
-/// LTLf in negation normal form; the propositions are the clause's arguments.
-struct L {
-    enum class K { tt, ff, prop, nprop, conj, disj, next, wnext, until, release };
-    K k = K::tt;
-    std::size_t p = 0;  ///< prop, nprop
-    std::vector<L> kids;
-};
-
-L tt_() { return L{L::K::tt, 0, {}}; }
-L ff_() { return L{L::K::ff, 0, {}}; }
-L prop(std::size_t i) { return L{L::K::prop, i, {}}; }
-L conj(L a, L b) { return L{L::K::conj, 0, {std::move(a), std::move(b)}}; }
-L disj(L a, L b) { return L{L::K::disj, 0, {std::move(a), std::move(b)}}; }
-L next(L a) { return L{L::K::next, 0, {std::move(a)}}; }
-L wnext(L a) { return L{L::K::wnext, 0, {std::move(a)}}; }
-L until(L a, L b) { return L{L::K::until, 0, {std::move(a), std::move(b)}}; }
-L release(L a, L b) { return L{L::K::release, 0, {std::move(a), std::move(b)}}; }
-
-L neg(const L& a) {
-    switch (a.k) {
-        case L::K::tt: return ff_();
-        case L::K::ff: return tt_();
-        case L::K::prop: return L{L::K::nprop, a.p, {}};
-        case L::K::nprop: return prop(a.p);
-        case L::K::conj: return disj(neg(a.kids[0]), neg(a.kids[1]));
-        case L::K::disj: return conj(neg(a.kids[0]), neg(a.kids[1]));
-        case L::K::next: return wnext(neg(a.kids[0]));
-        case L::K::wnext: return next(neg(a.kids[0]));
-        case L::K::until: return release(neg(a.kids[0]), neg(a.kids[1]));
-        case L::K::release: return until(neg(a.kids[0]), neg(a.kids[1]));
-    }
-    return tt_();
-}
-L F(L a) { return until(tt_(), std::move(a)); }
-L G(L a) { return release(ff_(), std::move(a)); }
-L W(L a, L b) { return release(b, disj(a, b)); }  // a W b = b R (a ∨ b)
-L imp(const L& a, L b) { return disj(neg(a), std::move(b)); }
-L iff(const L& a, const L& b) { return conj(imp(a, b), imp(b, a)); }
-
-L existence(std::size_t n) { return n <= 1 ? F(prop(0)) : F(conj(prop(0), next(existence(n - 1)))); }
-
-/// The LTLf of each template (A = argument 0, B = argument 1).  Polyadic
-/// (Poly-DECLARE): a step may have several constituents, and a B together
-/// with the first A does not count as after it -- the precedences require
-/// the A strictly before (¬B W (A ∧ ¬B)).
-L ltlf(const std::string& t, std::size_t n, bool polyadic) {
-    const L A = prop(0), B = prop(1);
-    const L first = polyadic ? conj(A, neg(B)) : A;  // what releases a precedence
-    if (t == "Init") return A;
-    if (t == "End") return F(conj(A, next(wnext(ff_()))));  // the last step is A
-    if (t == "Existence") return existence(n);
-    if (t == "Absence") return neg(existence(n));
-    if (t == "Exactly") return conj(existence(n), neg(existence(n + 1)));
-    if (t == "Precedence") return W(neg(B), first);          // no B before an A
-    if (t == "ChainPrecedence") return G(imp(next(A), B));   // an A is immediately preceded by a B
-    if (t == "Response") return G(imp(A, F(B)));
-    if (t == "ChainResponse") return G(imp(A, next(B)));
-    if (t == "RespExistence") return imp(F(A), F(B));
-    if (t == "CoExistence") return conj(imp(F(A), F(B)), imp(F(B), F(A)));
-    if (t == "Succession") return conj(W(neg(B), first), G(imp(A, F(B))));
-    if (t == "ChainSuccession") return G(iff(A, next(B)));
-    if (t == "AltResponse") return G(imp(A, next(until(neg(A), B))));
-    if (t == "AltPrecedence") return conj(W(neg(B), first), G(imp(A, next(W(neg(A), B)))));
-    if (t == "Choice") return disj(F(A), F(B));
-    if (t == "ExclChoice") return conj(disj(F(A), F(B)), neg(conj(F(A), F(B))));
-    if (t == "NotCoExistence") return neg(conj(F(A), F(B)));
-    if (t == "NotSuccession") return G(imp(A, neg(F(B))));
-    throw std::invalid_argument("unknown Declare template " + t);
-}
+using namespace spec::ltlf;
+using L = Ltl;
+L ltlf(const std::string& t, std::size_t n, bool polyadic) { return ltlf::declare(t, n, polyadic); }
 
 // ---------------------------------------------------------------- HML builders
 
@@ -112,13 +46,13 @@ Hml h_acts(Hml::Kind k, const ActionSpec& a, bool complement, Hml kid) {
 /// T (the user's table): LTLf over the clause's arguments to HML.
 Hml T(const L& f, const std::vector<DeclareAct>& args, Env& env) {
     switch (f.k) {
-        case L::K::tt: return h_tt();
-        case L::K::ff: return h_ff();
-        case L::K::prop: {  // ∨_{a∋p} <a>tt: the step is the activity, its payload satisfies the condition
+        case Ltl::K::tt: return h_tt();
+        case Ltl::K::ff: return h_ff();
+        case Ltl::K::prop: {  // ∨_{a∋p} <a>tt: the step is the activity, its payload satisfies the condition
             const auto& a = args.at(f.p);
             return h_acts(Hml::Kind::diamond, a.action, false, a.where ? h_data(*a.where) : h_tt());
         }
-        case L::K::nprop: {
+        case Ltl::K::nprop: {
             // ∨_{a∌p} <a>tt: another activity, or this one with the condition false -- or no step at all:
             // the positions of the trace are its states, and the last one carries no step, where LTLf has
             // no position, so a negated proposition holds there vacuously ([-]ff)
@@ -128,18 +62,18 @@ Hml T(const L& f, const std::vector<DeclareAct>& args, Env& env) {
             Cond n{Cond::Kind::negation, "", {}, {}, {*a.where}};
             return h_bin(Hml::Kind::disjunction, std::move(other), h_acts(Hml::Kind::diamond, a.action, false, h_data(n)));
         }
-        case L::K::conj: return h_bin(Hml::Kind::conjunction, T(f.kids[0], args, env), T(f.kids[1], args, env));
-        case L::K::disj: return h_bin(Hml::Kind::disjunction, T(f.kids[0], args, env), T(f.kids[1], args, env));
-        case L::K::next: return h_dia(T(f.kids[0], args, env));
-        case L::K::wnext: return h_box(T(f.kids[0], args, env));
-        case L::K::until: {  // μZ. T(ψ) ∨ (T(φ) ∧ <->Z)
+        case Ltl::K::conj: return h_bin(Hml::Kind::conjunction, T(f.kids[0], args, env), T(f.kids[1], args, env));
+        case Ltl::K::disj: return h_bin(Hml::Kind::disjunction, T(f.kids[0], args, env), T(f.kids[1], args, env));
+        case Ltl::K::next: return h_dia(T(f.kids[0], args, env));
+        case Ltl::K::wnext: return h_box(T(f.kids[0], args, env));
+        case Ltl::K::until: {  // μZ. T(ψ) ∨ (T(φ) ∧ <->Z)
             const std::string z = env.fresh_name();
             Hml body = h_bin(Hml::Kind::disjunction, T(f.kids[1], args, env),
                              h_bin(Hml::Kind::conjunction, T(f.kids[0], args, env), h_dia(h_var(z))));
             env.defs[z] = Env::Def{true, std::move(body)};
             return h_var(z);
         }
-        case L::K::release: {  // νZ. T(ψ) ∧ (T(φ) ∨ [-]Z)
+        case Ltl::K::release: {  // νZ. T(ψ) ∧ (T(φ) ∨ [-]Z)
             const std::string z = env.fresh_name();
             Hml body = h_bin(Hml::Kind::conjunction, T(f.kids[1], args, env),
                              h_bin(Hml::Kind::disjunction, T(f.kids[0], args, env), h_box(h_var(z))));
@@ -151,6 +85,8 @@ Hml T(const L& f, const std::vector<DeclareAct>& args, Env& env) {
 }
 
 }  // namespace
+
+Hml ltlf_to_hml(const ltlf::Ltl& f, const std::vector<DeclareAct>& atoms, Env& env) { return T(f, atoms, env); }
 
 Hml declare_to_hml(const Hml& clause, Env& env) {
     return T(ltlf(clause.name, clause.count.value_or(1), env.polyadic), clause.args, env);
@@ -741,6 +677,23 @@ Graph build(const Hml& expanded, const Env& env, const Alphabet& a, std::vector<
                 if (live[d]) out.edges[renumber[q]].emplace_back(l, renumber[d]);
     out.initial = renumber[initial];
     return out;
+}
+
+bool consistent(const Graph& g, const std::vector<std::size_t>& trace) {
+    // as witness: a fresh copy of a variable at each write, the steps' pieces over the current copies
+    std::map<std::string, std::size_t> version;
+    std::vector<poly::Constraint> all;
+    for (std::size_t i : trace) {
+        const Letter& l = g.letters.at(i);
+        for (const auto& v : l.writes) ++version[v];
+        if (!l.cell) continue;
+        for (const auto& c : l.cell->constraints()) {
+            poly::Constraint r{poly::Linear{{}, c.e.constant}, c.strict};
+            for (const auto& [x, a] : c.e.coef) r.e.coef[x + "#" + std::to_string(version[x])] = a;
+            all.push_back(r);
+        }
+    }
+    return !poly::Polyhedron(all).empty();
 }
 
 std::vector<std::map<std::string, double>> witness(const Graph& g, const std::vector<std::size_t>& trace) {

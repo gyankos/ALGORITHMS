@@ -2,7 +2,30 @@
 
 [← the guide](README.md) · previous: [Ontologies](ontologies.md) · next: [The TBox](tbox.md)
 
-**In short.** You state what must always, never, or eventually happen ("a payment is always authorised first", "no transfer above 500", "the agent never reaches the console"). Each requirement is checked on every possible run; when one fails, you get the run that breaks it.
+**In short.** You state what must always, never, or eventually happen ("a payment is always authorised first", "no transfer above 500", "the agent never reaches the console"), in plain forms such as `never call Payments.send where { amount > 500 }` or `must_precede(call Auth.verify, call Payments.send)`. Each requirement is checked on every possible run; when one fails, you get the run that breaks it. Before any run, the requirements are also checked together, for contradictions.
+
+## Requirements in plain words
+
+Most requirements fit one of these forms; each stands for a formula of the logic below, and is
+checked and reported as you wrote it.
+
+| You write | It means | It stands for |
+|---|---|---|
+| `never call Damage.apply where { World.shot_team != 1 }` | that step, with that data, never happens | `always [call Damage.apply] { !(World.shot_team != 1) }` |
+| `never call Admin.reset` | that step never happens | `always [call Admin.reset] ff` |
+| `never { World.enemy_hp < 0 }` | that state is never reached | `always { !(World.enemy_hp < 0) }` |
+| `must_precede(A, B)` | no B before an A | `Precedence(A, B)` |
+| `must_follow(A, B)` | every A is followed, later, by a B | `Response(A, B)` |
+| `mutually_exclusive(A, B)` | not both A and B in one run | `NotCoExistence(A, B)` |
+| `must_happen(A)` | A happens in every run | `Existence(A)` |
+| `within_steps(N, { c })` | on every path, `c` holds within N steps | `c or (<-> tt and [-] (c or …))`, N times |
+
+A and B are steps (`call S.f`, `return S.f`, `event "…"`, …), each with an optional
+`where { condition }` on its data. [`examples/guide/plain.orch`](../../examples/guide/plain.orch)
+uses them all. The rest of this page is the logic they stand for, for what the forms do not
+cover.
+
+## The logic underneath
 
 Requirements are checked on the runs of the clients: the labelled transition system of the
 deployed system, every interleaving included. They are written in Hennessy–Milner Logic with
@@ -54,7 +77,7 @@ they are in one `atomic` region (see [Verification](verification.md#atomic-block
 ## Pathways
 
 Pathways state the connections an architecture must, or must not, have (after Chondamrongkul &
-Sun [[3](#ref-chondamrongkul2023)]). Each is an HML formula checked like a property:
+Sun [[4](#ref-chondamrongkul2023)]). Each is an HML formula checked like a property:
 
 ```
 pathways {
@@ -92,6 +115,70 @@ as μ). Data conditions may relate several events (`B.g.y == A.f.x + 1`): they a
 convex polyhedra, the Galois connection α (the smallest polyhedron containing a set of stores)
 and γ (its points).
 
+## Are the requirements consistent? (the Reducer)
+
+Before any run, the report checks the requirements together, in polynomial time: some clauses,
+taken together, force an activity never to happen, or contradict each other. This is the Reducer
+of DECLAREd [[2](#ref-bergami2024declared)], extended to data conditions, to Poly-DECLARE and to HML.
+
+```
+property checked : Existence(call Pharmacy.dispense);
+property chain_a : ChainResponse(call Pharmacy.dispense, call Log.write where { Log.level > 5 });
+property chain_b : ChainResponse(call Pharmacy.dispense, call Log.write where { Log.level < 3 });
+```
+
+```
+== the requirements together (Reducer)
+  unsatisfiable together (3 requirements over 3 atoms, 1 question to the theory):
+    ...
+    after call Pharmacy.dispense the next step must be both call Log.write where { Log.level > 5 }
+    and call Log.write where { Log.level < 3 }, which cannot share a step, so call Pharmacy.dispense
+    never happens; but it must happen: the requirements cannot hold together
+```
+
+When it finds nothing it says so; when it simplifies, it lists what the requirements reduce to.
+
+**How it reads what you write.** You write HML and Declare clauses, as everywhere else. On a run
+(a finite trace) the reducer reads them as LTLf: `always` is G, `[a] φ` is "if the step is a, φ
+after it", `{ c }` is a condition on the configuration, `where { c }` a condition on the one a step
+leads to. Only what holds on every run can be read this way: `always`, `[a]`, `{ c }`, Declare
+clauses, and `eventually` over those. A diamond (`<a> φ`, `possibly`) needs *some* run: each is
+checked with the others, one at a time. Some formulas are about branching, not runs, and are left
+alone: `[a] <b> tt` says that after an `a`, a `b` *could* happen, not that it does, and
+`eventually <a> tt` that every run passes a state where an `a` could happen. To require that `a`
+happens, write `Existence(a)`.
+
+**Modulo the data.** DECLAREd assumes that two different activities never happen in the same step.
+Here the rules ask instead whether two atoms can hold at the same position (`b where { x > 5 }`
+and `b where { x < 3 }` cannot), and whether one implies the other (every `b where { x > 5 }` is a
+`b where { x > 0 }`). Linear conditions are decided exactly by convex polyhedra, within the
+variables' ranges; the interval abstraction (a box per condition) is the cheaper, sound
+alternative.
+
+**In Poly-DECLARE** a step may have several constituents, so not every short-circuit survives:
+
+| Short-circuit | Monadic | Poly-DECLARE |
+|---|---|---|
+| `ChainResponse(a, b)`, `ChainResponse(a, c)`: `a` never happens | if `b`, `c` cannot share a step | only if their data conflicts |
+| a cycle of `Response`s: its activities never happen | if two consecutive ones cannot share a step | only if their data conflicts |
+| a cycle of `Precedence`s: its activities never happen | if two consecutive ones cannot share a step | always (the activation must come strictly before) |
+| `Precedence(a, b)` holds when every `b` is an `a` | yes | no |
+| `Init(a)`, `Init(b)`: contradiction | if `a`, `b` cannot share a step | only if their data conflicts |
+| absences and presences propagated through the templates, chain cycles, `Choice`, `NotCoExistence` | yes | yes |
+
+**What it does not decide.** The rules are sound, not complete: what they leave, `decide`
+(`spec/reducer.hpp`) settles by the requirements' graph, and a run whose data is consistent along
+it. When every step's condition is on the data it writes, that is exact. When a condition reads a
+value kept from an earlier step, LTLf modulo theories is only semi-decidable in general
+[[5](#ref-geatti2022)]: two such variables can encode a counter machine. The graph is finite; what is not is
+the data a run may carry through it.
+
+**How far you can trust it.** `tests/test_reducer.cpp` checks every rule, and compares the reducer
+with the automaton on 400 random requirement sets (monadic and Poly-DECLARE, with and without
+data): every contradiction it reports is confirmed by the graph, and every reduction is checked
+equivalent to its input on runs. That comparison found that the table had `AltPrecedence` wrong
+(its arguments swapped in the second half), now `(¬b W a) ∧ G(b → X̃(¬b W a))`.
+
 ## Equations
 
 Systems of mutually recursive equations are the modal μ-calculus written as equations; the
@@ -120,7 +207,7 @@ use_cases: Succession(call Projectiles.fire, call Entities.spawn) and Response(c
 ## Poly-DECLARE: steps that happen together
 
 `concurrency polyadic;` adds steps with several constituents, after Poly-DECLARE (Bergami et al.
-[[2](#ref-bergami2026)]): two steps of different threads that are enabled together and commute also happen as
+[[3](#ref-bergami2026)]): two steps of different threads that are enabled together and commute also happen as
 one step, labelled by both (`a ‖ b`). `together(a, b)` names such a step. A precedence is not
 released by a target that happens together with its activation. The report lists the calls that
 happen together, and the steps enabled together that do not commute and touch the same
@@ -185,6 +272,10 @@ branching bisimilarity (see [Verification](verification.md)).
 
 <a id="ref-bergami2023"></a>\[1\] Giacomo Bergami. 2023. Fast Synthetic Data-Aware Log Generation for Temporal Declarative Models. In *Proceedings of the 6th Joint Workshop on Graph Data Management Experiences & Systems (GRADES) and Network Data Analytics (NDA)* (GRADES-NDA '23). ACM, New York, NY, USA. https://doi.org/10.1145/3594778.3594881
 
-<a id="ref-bergami2026"></a>\[2\] Giacomo Bergami, Emma Packer, Kirsty Scott, and Silvia Del Din. 2026. Towards Explainable Sequential Learning. *Computer Science and Information Systems* 23, 1 (2026).
+<a id="ref-bergami2024declared"></a>\[2\] Giacomo Bergami. 2024. DECLAREd: A Polytime LTLf Fragment. *Logics* 2, 2 (2024), 79–111. https://doi.org/10.3390/logics2020004
 
-<a id="ref-chondamrongkul2023"></a>\[3\] Nacha Chondamrongkul and Jing Sun. 2023. Software evolutionary architecture: Automated planning for functional changes. *Science of Computer Programming* 230 (2023), 102978. https://doi.org/10.1016/j.scico.2023.102978
+<a id="ref-bergami2026"></a>\[3\] Giacomo Bergami, Emma Packer, Kirsty Scott, and Silvia Del Din. 2026. Towards Explainable Sequential Learning. *Computer Science and Information Systems* 23, 1 (2026).
+
+<a id="ref-chondamrongkul2023"></a>\[4\] Nacha Chondamrongkul and Jing Sun. 2023. Software evolutionary architecture: Automated planning for functional changes. *Science of Computer Programming* 230 (2023), 102978. https://doi.org/10.1016/j.scico.2023.102978
+
+<a id="ref-geatti2022"></a>\[5\] Luca Geatti, Alessandro Gianola, and Nicola Gigante. 2022. Linear Temporal Logic Modulo Theories over Finite Traces. In *Proceedings of the Thirty-First International Joint Conference on Artificial Intelligence* (IJCAI-22). 2641–2647. https://doi.org/10.24963/ijcai.2022/366

@@ -2,7 +2,40 @@
 
 [← the guide](README.md) · previous: [Requirements](requirements.md) · next: [Declarative](declarative.md)
 
-**In short.** An optional section describes what your data is made of (a wall has a position and a length; an entity has exactly one identifier). The tool checks that these descriptions are consistent and that the conclusions you expect from them hold.
+**In short.** An optional section describes what your data is made of (a wall has a position and a length; an entity has exactly one identifier), written like a schema: `type Entity { id: Id [1..1] @key; }`. The tool checks that these descriptions are consistent and that the conclusions you expect from them hold.
+
+## As a schema
+
+The structure is written like a schema: types, their fields, how many values each field has,
+and which fields are keys.
+
+```
+tbox bound 5 {
+  type Entity { id: Id [1..1] @key; components: Component [1..*]; }
+  type Player extends Entity;
+  type Enemy extends Entity;
+  disjoint type Player, Enemy;
+  witness Player;                     // a question: show me a smallest example
+  entails Player sub not Enemy;       // a question: does this follow?
+}
+```
+
+| You write | It means | The axiom it stands for |
+|---|---|---|
+| `type T { f: C; }` | the values of `f` are `C`s | `T sub only f . C` |
+| `f: C [1..1]` | exactly one value | `T sub exactly 1 f . C` |
+| `f: C [3..*]` | at least three | `T sub atleast 3 f . C` |
+| `f: C [0..2]` | at most two | `T sub atmost 2 f . C` |
+| `f: C @unique` | no two `T`s share a value | `functional inverse f` |
+| `f: C @key` | a `T` is identified by its key fields | `key T (f, …)` |
+| `type T extends P` | every `T` is a `P` | `T sub P` |
+| `disjoint type A, B` | nothing is both | `disjoint A, B` |
+
+A field's type is a type name or a native type (`INTEGER`, `STRING`, …). Types may overlap unless
+declared disjoint: without `disjoint type Entity, Id`, the smallest example may well be an
+`Entity` that is its own `Id`. Names may be written with or without quotes.
+
+## The axioms underneath
 
 Declare and HML describe behaviour; they cannot say what the data is made of: which
 constituents an entity has, multiplicities, ownership, keys. An optional `tbox bound N { … }`
