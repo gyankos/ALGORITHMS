@@ -8,6 +8,11 @@
 #include <string>
 
 #include "mdf/numeric.hpp"
+#include "mdf/safe_math.hpp"
+
+#include <cstdint>
+#include <limits>
+#include <random>
 
 using namespace mdf;
 
@@ -91,11 +96,55 @@ void test_number() {
     expect(threw, "1/0 throws", "");
 }
 
+/// The machine's numbers: binary64 correctly rounded from exact rationals (the processor's
+/// division of two exact doubles is correctly rounded: the reference), int64 truncation and
+/// overflow
+void test_machine() {
+    std::mt19937_64 rng(42);
+    const std::uint64_t lim = std::uint64_t{1} << 53;
+    for (int i = 0; i < 20000; ++i) {
+        const auto p = static_cast<long long>(rng() % lim), q = static_cast<long long>(rng() % (lim - 1) + 1);
+        const int shift = static_cast<int>(rng() % 2200) - 1100;  // down to subnormals and up to overflow
+        const double want = std::ldexp(static_cast<double>(p) / static_cast<double>(q), 0);
+        const Rational r{BigInt(p), BigInt(q)};
+        const double got = nearest_double(r);
+        expect(got == want, "nearest_double(" + r.to_string() + ")", std::to_string(got));
+        // scaled by a power of two: the processor's ldexp is exact on a normal result
+        const double scaled = std::ldexp(want, shift);
+        if (std::isnormal(scaled) && std::isnormal(want)) {
+            const Rational two = shift >= 0 ? Rational(BigInt::pow(BigInt(2), static_cast<std::uint64_t>(shift)), BigInt(1))
+                                            : Rational(BigInt(1), BigInt::pow(BigInt(2), static_cast<std::uint64_t>(-shift)));
+            expect(nearest_double(r * two) == scaled, "nearest_double(" + r.to_string() + " * 2^" + std::to_string(shift) + ")", "");
+        }
+    }
+    // the least subnormal, half of it (a tie: to even, 0), and a hair above half
+    const Rational tiny(BigInt(1), BigInt::pow(BigInt(2), 1074));
+    expect(nearest_double(tiny) == std::numeric_limits<double>::denorm_min(), "2^-1074", "");
+    expect(nearest_double(tiny * Rational(BigInt(1), BigInt(2))) == 0.0, "2^-1075 (a tie, to even)", "");
+    expect(nearest_double(tiny * Rational(BigInt(1000001), BigInt(2000000))) == std::numeric_limits<double>::denorm_min(), "just above 2^-1075", "");
+    expect(std::isinf(nearest_double(Rational(BigInt::pow(BigInt(2), 1024), BigInt(1)))), "2^1024 overflows", "");
+    // int64: truncation toward zero, the limits, overflow
+    auto m = [](const Number& v) { return to_machine(v, Machine::int64); };
+    expect(m(Number(Rational(BigInt(-7), BigInt(2)))).value == Number(-3), "-7/2 -> -3 (toward zero, as C++)", "");
+    expect(m(Number(BigInt(std::numeric_limits<long long>::max()))).admissible == 1, "2^63 - 1 fits", "");
+    const Safe over = m(Number(BigInt::pow(BigInt(2), 63)));
+    expect(over.admissible == 0 && over.value == Number(std::numeric_limits<long long>::max()), "2^63 overflows, saturated", "");
+    expect(m(Number::real(1e300)).admissible == 0, "1e300 overflows an INTEGER", "");
+    // binary64: 1/10 becomes the double nearest it, an exact rational; 3 stays 3
+    const Safe tenth = to_machine(Number(Rational(BigInt(1), BigInt(10))), Machine::binary64);
+    expect(tenth.admissible == 1 && tenth.value.exact() && tenth.value.to_double() == 0.1 && !(tenth.value == Number(Rational(BigInt(1), BigInt(10)))),
+           "1/10 -> the binary64 0.1 (not 1/10)", tenth.value.to_string());
+    expect(to_machine(Number(3), Machine::binary64).value == Number(3), "3 stays 3", "");
+    expect(to_machine(Number(BigInt::pow(BigInt(2), 1100)), Machine::binary64).admissible == 0, "2^1100 overflows a DOUBLE", "");
+    expect(to_machine(Number(BigInt::pow(BigInt(2), 1100)), Machine::exact).admissible == 1, "exact: unbounded", "");
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
     run_vectors(argc > 1 ? argv[1] : "tests/numeric/vectors.txt");
     test_number();
+    test_machine();
     std::cout << checks - failures << '/' << checks << " numeric checks passed\n";
     return failures == 0 ? 0 : 1;
 }

@@ -178,7 +178,7 @@ data is finite, and the question is decidable, though PSPACE-hard in the number 
 it is bit-precise (bounded model checking, k-induction, IC3), not enumerating values. That is what
 the machine mode does.
 
-**With machine data** (`orchestrate SPEC --requirements --machine 64`), an `INTEGER` is a
+**With machine data** — the default (`orchestrate SPEC --requirements`; `--machine BITS` for another word, `--exact` or `arithmetic exact;` for the exact tower) —, an `INTEGER` is a
 two's-complement word, and `∞` in a range is the word's maximum (`-∞` its minimum). The
 requirements' graph and the data become one transition system, in the AIGER format of the
 hardware model-checking competitions: the graph's state and the data are its registers, the step

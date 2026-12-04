@@ -87,6 +87,34 @@ inline Safe apply(Fn f, const Number& x, const Number& y, const MathConfig& cfg 
     return apply(f, std::vector<Number>{x, y}, cfg);
 }
 
+/// The numbers a variable holds: exact (the tower, unbounded: ℕ ⊂ ℤ ⊂ ℚ, and Reals), or the
+/// machine's -- a 64-bit two's-complement integer, an IEEE-754 binary64 -- as the generated C++
+/// holds them.
+enum class Machine { exact, int64, binary64 };
+
+/// A value stored into a variable of that kind, as C++ converts it:
+///   int64: an integer within [-2^63, 2^63 - 1] is kept; a non-integer is truncated toward zero
+///     (C++'s conversion, and its integer division); beyond the range -- undefined behaviour in
+///     C++ -- the step is inadmissible and the value saturates at the limit;
+///   binary64: the value rounded to the nearest binary64 (ties to even, correctly rounded from an
+///     exact rational); beyond the largest finite value the step is inadmissible and the value
+///     saturates there (safe mathematics: never an infinity);
+///   exact: unchanged.  Structured values are unchanged.
+Safe to_machine(const Number& v, Machine m);
+
+/// The default mappings at the boundary of Christine's functions (the simulation and the generated
+/// C++ both use these): a number passed where Data.Bin's `bin`, Data.Z's `z` or Data.Float's
+/// `float` is expected becomes that value (a natural -- floor(max(0, x)) --, an integer -- toward
+/// zero --, the binary64 nearest), as the structured value Type.Ctor(…) of the runtime; any other
+/// type (or a value already structured) passes unchanged.
+Number christine_value(const Number& v, const std::string& type);
+/// A value of `bin`, `z` or `float` returned by a Christine function, as a number (a float's
+/// infinity or NaN is inadmissible: safe mathematics has neither); anything else unchanged.
+Safe number_value(const Number& v);
+
+/// The binary64 nearest to an exact rational (ties to even), the overflow to ±infinity.
+double nearest_double(const Rational& q);
+
 /// Three-way comparison (-1, 0, 1) used by the relational operators: exact between exact
 /// numbers; when a Real is involved, values within the tolerances of MathConfig are equal.
 int compare_tolerant(const Number& a, const Number& b, const MathConfig& cfg = {});

@@ -1,4 +1,4 @@
-architecture Lists;
+architecture Lists; arithmetic exact;   // counters and naturals that grow without bound: the exact tower, not 64-bit words
 christine {
 Module L.
 Fixpoint upto (n : nat) : list nat := match n with | Zero => nil nat | Succ k => cons nat k (upto k) end.

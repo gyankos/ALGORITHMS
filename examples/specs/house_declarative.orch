@@ -4,7 +4,7 @@
 // calls' order (Response, Precedence), their arguments (where), the checks at the boundaries (the
 // guards of the conditional calls: always [call …] { … }), the effects (always [return …] { … }).
 // tests/test_spec.cpp compares it with house_scene.orch (R), as ecs_declarative.orch with the shooter.
-architecture DeclaredHouse;
+architecture DeclaredHouse; arithmetic exact;   // counters and naturals that grow without bound: the exact tower, not 64-bit words
 embedding bigram;
 tariff 0.001 per step;
 concurrency polyadic;

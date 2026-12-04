@@ -6,7 +6,7 @@
 //   - Stats.fact: no polynomial bound (fact k · k), certified by running the machine on the
 //     inputs of the contract (requires b in [0, 5] exact)
 //   - Stats.plus_0_r: a theorem (its proof erased): returns 1
-architecture ChristineStats;
+architecture ChristineStats; arithmetic exact;   // Christine's naturals, unbounded: the exact tower
 
 @inject "Stats.christine";
 location L;

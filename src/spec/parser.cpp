@@ -41,7 +41,7 @@ struct Token {
 /// keyword, never an ID (as in ANTLR, where literals take precedence).
 const std::set<std::string> keywords = {
     "architecture", "embedding", "bigram", "numberbatch", "average", "tariff", "per", "step", "threshold",
-    "synchronisation", "automatic", "none", "ontology", "concept", "LIST", "CONCEPT", "STRING", "DOUBLE",
+    "synchronisation", "automatic", "none", "arithmetic", "machine", "ontology", "concept", "LIST", "CONCEPT", "STRING", "DOUBLE",
     "INTEGER", "BOOLEAN", "DATE", "YEAR", "MONTH", "DAY", "WEEK", "location", "var", "in", "exact", "inf",
     "service", "at", "local", "record", "function", "requires", "ensures", "result", "bounds", "skip", "if",
     "else", "while", "atomic", "return", "call", "probe", "true", "false", "intent", "pathways", "require",
@@ -288,6 +288,13 @@ private:
             if (accept("automatic")) s.automatic_sync = true;
             else if (accept("none")) s.automatic_sync = false;
             else fail("expected 'automatic' or 'none'");
+            expect(";");
+        } else if (is("arithmetic")) {
+            // arithmetic : 'arithmetic' ('machine' | 'exact') ';' ;
+            ++p_;
+            if (accept("machine")) s.machine_arithmetic = true;
+            else if (accept("exact")) s.machine_arithmetic = false;
+            else fail("expected 'machine' or 'exact'");
             expect(";");
         } else if (is("ontology")) s.ontologies.push_back(ontology());
         else if (is("location")) s.locations.push_back(location());

@@ -5,7 +5,7 @@
 // activity -- the hub ontology of the rules: its name and its data -- with
 // the services, and keeps the first placement whose generated code is
 // certified; tests/test_spec.cpp compares it with ecs_shooter.orch.
-architecture PlacedShooter;
+architecture PlacedShooter; arithmetic exact;   // counters and naturals that grow without bound: the exact tower, not 64-bit words
 
 embedding bigram;
 tariff 0.001 per step;

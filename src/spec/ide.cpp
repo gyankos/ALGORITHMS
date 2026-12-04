@@ -351,6 +351,7 @@ Value blocks(const Specification& s, const Source& src, const Report& rep, std::
         if (d.tariff) h << "tariff " << d.tariff->to_double() << " per step;\n";
         if (d.threshold) h << "threshold " << *d.threshold << ";\n";
         if (!d.automatic_sync) h << "synchronisation none;\n";
+        if (!d.machine_arithmetic) h << "arithmetic exact;\n";
         if (d.polyadic) h << "concurrency polyadic;\n";
         block("architecture", d.name, h.str(), false, Value::array());
     }

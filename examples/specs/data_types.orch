@@ -1,6 +1,6 @@
 // Data types: tagged unions (Type.Ctor tags) and tuples, in a location's variable, in the locals,
 // parameters and results of the functions, and in a field of an ontology (its records).
-architecture Shapes;
+architecture Shapes; arithmetic exact;   // counters and naturals that grow without bound: the exact tower, not 64-bit words
 type Shape = circle(INTEGER) | rect(INTEGER, INTEGER) | empty;
 type Point = (INTEGER * INTEGER);
 ontology "Drawing" { concept "Item" { "Form": Shape "Origin": Point "Colour": INTEGER } }

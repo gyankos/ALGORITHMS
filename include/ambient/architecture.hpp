@@ -264,6 +264,8 @@ public:
                          std::vector<InputMode> modes = {}, bool repeat = false);
 
     const RegisterTable& registers() const noexcept { return regs_; }
+    /// the kind of numbers a register holds (machine integers, binary64, or exact)
+    void machine(nat x, mdf::Machine m) { regs_.machine(x, m); }
     const std::vector<Component>& components() const noexcept { return components_; }
     const std::vector<std::string>& locations() const noexcept { return locations_; }
     const std::vector<Client>& clients() const noexcept { return clients_; }
@@ -287,6 +289,10 @@ public:
     /// Verify every function; with SyncPolicy::automatic, as protected by the
     /// atomic regions the compiler inserts (no interference inside them).
     std::vector<FunctionReport> verify(const mdf::MathConfig& math = {}, SyncPolicy sync = SyncPolicy::none) const;
+    /// one pass of verify: the results of the functions without an output contract assumed as
+    /// `inferred`, those this pass computes in `results`
+    std::vector<FunctionReport> verify_pass(const mdf::MathConfig& math, SyncPolicy sync, const std::map<std::string, Interval>& inferred,
+                                            std::map<std::string, Interval>& results) const;
 
     Compiled compile(const CompileOptions& opt = {}) const;
 

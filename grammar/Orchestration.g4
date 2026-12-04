@@ -19,7 +19,7 @@ grammar Orchestration;
 specification : 'architecture' ID ';' declaration* EOF ;
 
 declaration
-    : embedding | tariff | threshold | synchronisation
+    : embedding | tariff | threshold | synchronisation | arithmetic
     | ontology | location | service
     | intent | pathways | property
     | equations | generate | tbox | concurrency | christine
@@ -50,6 +50,9 @@ embedding       : 'embedding' ( 'bigram' | 'numberbatch' STRING 'average'? ) ';'
 tariff          : 'tariff' number 'per' 'step' ';' ;          // the fee of a certified step
 threshold       : 'threshold' number ';' ;                    // the highest alignment cost a probe accepts
 synchronisation : 'synchronisation' ( 'automatic' | 'none' ) ';' ;
+// the numbers of INTEGER and DOUBLE: the machine's (64-bit integers, binary64), as the generated
+// C++ holds them -- the default -- or the exact tower (unbounded integers, rationals)
+arithmetic      : 'arithmetic' ( 'machine' | 'exact' ) ';' ;
 
 // ---------------------------------------------------------------- ontologies (the barbara syntax)
 

@@ -92,10 +92,24 @@ double IdentifierEmbedding::normalised_distance(const std::string& l, const std:
 
 // =========================================================================== declarations
 
+void ServiceArchitecture::apply_machine(nat x, NativeType t) {
+    mdf::Machine m = mdf::Machine::exact;
+    if (exact_regs_.contains(x)) t = NativeType::STRING;
+    if (machine_ && t == NativeType::INTEGER) m = mdf::Machine::int64;
+    if (machine_ && t == NativeType::DOUBLE) m = mdf::Machine::binary64;
+    arch_.machine(x, m);
+}
+
+void ServiceArchitecture::arithmetic(bool machine) {
+    machine_ = machine;
+    for (const auto& [x, t] : types_) apply_machine(x, t);
+}
+
 nat ServiceArchitecture::variable(const std::string& location, const std::string& name, std::optional<mdf::Number> init,
                                   std::optional<amb::arch::Interval> invariant, NativeType type, bool exact) {
     const nat x = arch_.variable(location, name, std::move(init), std::move(invariant), exact);
     types_[x] = type;
+    apply_machine(x, type);
     return x;
 }
 
@@ -122,6 +136,7 @@ const Ontology& ServiceArchitecture::ontology(const std::string& service) const 
 nat ServiceArchitecture::local(const std::string& service, const std::string& name, NativeType type) {
     const nat x = arch_.local(service, name);
     types_[x] = type;
+    apply_machine(x, type);
     return x;
 }
 
@@ -133,6 +148,7 @@ Record ServiceArchitecture::record(const std::string& service, const std::string
         if (m.is_concept() || (as_list(m.type) == m.type && m.type != NativeType::WEEK)) continue;  // nested concepts, lists
         const nat x = arch_.local(service, name + "." + field);
         types_[x] = m.type;
+        apply_machine(x, m.type);
         r.fields.emplace_back(field, x);
     }
     return r;

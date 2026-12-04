@@ -1,7 +1,7 @@
 // Fig. 1 of G. Bergami, "Towards automating microservices orchestration through
 // data-driven evolutionary architectures", SOCA 18 (2024): a data mesh, in the
 // orchestration language (grammar/Orchestration.g4).
-architecture DataMesh;
+architecture DataMesh; arithmetic exact;   // counters and naturals that grow without bound: the exact tower, not 64-bit words
 
 embedding bigram;
 tariff 0.01 per step;

@@ -37,6 +37,12 @@ nat RegisterTable::add(Register r) {
     return id;
 }
 
+void RegisterTable::machine(nat x, mdf::Machine m) {
+    Register& r = regs_.at(x);
+    r.machine = m;
+    if (r.init) r.init = mdf::to_machine(*r.init, m).value;
+}
+
 std::optional<nat> RegisterTable::find(const std::string& name) const {
     auto it = by_name_.find(name);
     if (it == by_name_.end()) return std::nullopt;
@@ -160,8 +166,14 @@ std::vector<std::pair<DataStep, Concrete>> concrete_steps(const Concrete& c, con
                 }
                 case Effect::Kind::assign: {
                     const std::size_t extra = extern_cost(*e.value, d.store, math);
-                    const mdf::Safe v = mdf::eval(*e.value, d.store, math);
+                    mdf::Safe v = mdf::eval(*e.value, d.store, math);
                     if (!v.admissible && ds.admissible) { ds.admissible = 0; ds.reason = v.reason; }
+                    // stored as the register's kind holds it: a machine integer, a binary64
+                    if (regs[e.reg].machine != mdf::Machine::exact) {
+                        const mdf::Safe m = mdf::to_machine(v.value, regs[e.reg].machine);
+                        if (!m.admissible && ds.admissible) { ds.admissible = 0; ds.reason = names(e.reg) + ": " + m.reason; }
+                        v.value = m.value;
+                    }
                     d.store[e.reg] = v.value;
                     ds.action += " {" + names(e.reg) + ":=" + v.value.to_string() + "}";
                     if (extra) ds.action += " {cost +" + std::to_string(extra) + "}";
@@ -173,7 +185,9 @@ std::vector<std::pair<DataStep, Concrete>> concrete_steps(const Concrete& c, con
                     const auto& word = inputs.word(owner);
                     std::size_t& cursor = own ? d.cursors[owner] : d.next_input;
                     if (cursor >= word.size()) { enabled = false; break; }
-                    const mdf::Number& v = word[cursor];
+                    const mdf::Safe in = mdf::to_machine(word[cursor], regs[e.reg].machine);
+                    if (!in.admissible && ds.admissible) { ds.admissible = 0; ds.reason = names(e.reg) + ": " + in.reason; }
+                    const mdf::Number& v = in.value;
                     bool ok = true;
                     if (e.mode == InputMode::local_fresh)
                         for (const auto& [x, w] : d.store) ok = ok && !(w == v);

@@ -4,7 +4,7 @@
 // which guards, and what each function does to the world come from the
 // requirements below; the generated While code is then deployed and verified
 // like the hand-written one.
-architecture GeneratedShooter;
+architecture GeneratedShooter; arithmetic exact;   // counters and naturals that grow without bound: the exact tower, not 64-bit words
 
 embedding bigram;
 tariff 0.001 per step;

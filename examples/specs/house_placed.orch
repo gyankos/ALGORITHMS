@@ -4,7 +4,7 @@
 // alignment of its words and of its data with the services' names and ontologies; an activity
 // becomes the function S.<verb>.  tests/test_spec.cpp compares it with house_scene.orch (R), as
 // ecs_placed.orch with the shooter.
-architecture PlacedHouse;
+architecture PlacedHouse; arithmetic exact;   // counters that grow without bound: the exact tower
 embedding bigram;
 tariff 0.001 per step;
 concurrency polyadic;

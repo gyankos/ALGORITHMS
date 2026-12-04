@@ -520,6 +520,7 @@ struct Builder {
             if (ontologies.contains(o.name)) error(0, "ontology \"" + o.name + "\" declared twice");
             ontologies.emplace(o.name, onto::Ontology::parse(o.text));
         }
+        s->arithmetic(spec.machine_arithmetic);
         for (const auto& l : spec.locations) {
             s->location(l.name);
             for (const auto& v : l.variables) {
@@ -537,8 +538,19 @@ struct Builder {
                 o = it->second;
             }
             s->service(sv.name, sv.location, o);
-            for (const auto& [n, t] : sv.locals) names.locals[sv.name][n] = s->local(sv.name, n, t);
-            for (const auto& [n, c] : sv.records) names.records[sv.name].emplace(n, s->record(sv.name, n, c));
+            for (const auto& [n, t] : sv.locals) {
+                names.locals[sv.name][n] = s->local(sv.name, n, t);
+                if (sv.exact_locals.contains(n)) s->exact_numbers(names.locals[sv.name][n]);
+            }
+            const bool christine_records = sv.ontology && std::any_of(spec.ontologies.begin(), spec.ontologies.end(), [&](const OntologyDecl& o) {
+                return o.name == *sv.ontology && o.from_christine;
+            });
+            for (const auto& [n, c] : sv.records) {
+                const auto r = s->record(sv.name, n, c);
+                names.records[sv.name].emplace(n, r);
+                if (christine_records)  // a Christine record's numbers: Data.Nat
+                    for (const auto& [f, x] : r.fields) s->exact_numbers(x);
+            }
         }
         // the functions, once every service is known
         for (const auto& sv : spec.services)

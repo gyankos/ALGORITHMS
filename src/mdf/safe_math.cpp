@@ -3,6 +3,9 @@
 #include "mdf/safe_math.hpp"
 
 #include <cfloat>
+#include <cstdint>
+#include <tuple>
+#include <limits>
 #include <cmath>
 #include <cstdlib>
 #include <stdexcept>
@@ -287,6 +290,157 @@ const std::vector<Fn>& all_fns() {
         return v;
     }();
     return fns;
+}
+
+double nearest_double(const Rational& q) {
+    if (q.sign() == 0) return 0.0;
+    const bool negative = q.sign() < 0;
+    const BigInt n = q.num().abs(), d = q.den();
+    // q ≈ m 2^-k with m of 62 or 63 bits: k from the magnitudes, then adjusted
+    static const BigInt lo = BigInt::pow(BigInt(2), 62), hi = BigInt::pow(BigInt(2), 63);
+    const double ln = std::log2(n.to_double() > 0 && std::isfinite(n.to_double()) ? n.to_double() : 1.0) +
+                      (std::isfinite(n.to_double()) ? 0.0 : static_cast<double>(n.digits()) * 3.3219280948873626);
+    const double ld = std::log2(d.to_double() > 0 && std::isfinite(d.to_double()) ? d.to_double() : 1.0) +
+                      (std::isfinite(d.to_double()) ? 0.0 : static_cast<double>(d.digits()) * 3.3219280948873626);
+    long long k = 62 - static_cast<long long>(std::floor(ln - ld));
+    auto quotient = [&](long long kk) {
+        const BigInt num = kk >= 0 ? n * BigInt::pow(BigInt(2), static_cast<std::uint64_t>(kk)) : n;
+        const BigInt den = kk >= 0 ? d : d * BigInt::pow(BigInt(2), static_cast<std::uint64_t>(-kk));
+        return BigInt::divmod_trunc(num, den);
+    };
+    auto [m, r] = quotient(k);
+    for (int guard = 0; guard < 200 && (m < lo || !(m < hi)); ++guard) {
+        k += m < lo ? 1 : -1;
+        std::tie(m, r) = quotient(k);
+    }
+    // round to odd: a sticky bit in the last place, so the one rounding below (to 53 bits, or
+    // fewer for a subnormal) is the correct one -- the 64-bit significand of long double holds m
+    unsigned long long bits = static_cast<unsigned long long>(*m.to_ll()) | (r.is_zero() ? 0ULL : 1ULL);
+    static_assert(std::numeric_limits<long double>::digits >= 64, "the round-to-odd step needs a 64-bit significand");
+    const long double exact = std::ldexp(static_cast<long double>(bits), static_cast<int>(-k));
+    const double out = static_cast<double>(exact);
+    return negative ? -out : out;
+}
+
+Safe to_machine(const Number& v, Machine m) {
+    if (m == Machine::exact || v.is_data()) return {v, 1, {}};
+    if (m == Machine::int64) {
+        static const BigInt max = BigInt(std::numeric_limits<long long>::max()), min = BigInt(std::numeric_limits<long long>::min());
+        BigInt i;
+        if (auto e = v.exact()) {
+            i = BigInt::divmod_trunc(e->num(), e->den()).first;  // toward zero
+        } else {
+            const double x = v.to_double();
+            if (!(std::fabs(x) < 9.3e18)) {  // beyond any int64 (and not NaN: Reals are finite)
+                return {Number(x < 0 ? min : max), 0, "overflow: " + v.to_string() + " is beyond a 64-bit INTEGER"};
+            }
+            i = *BigInt::from_double(std::trunc(x));
+        }
+        if (max < i) return {Number(max), 0, "overflow: " + v.to_string() + " is beyond a 64-bit INTEGER"};
+        if (i < min) return {Number(min), 0, "overflow: " + v.to_string() + " is beyond a 64-bit INTEGER"};
+        return {Number(i), 1, {}};
+    }
+    // binary64
+    double x;
+    if (auto e = v.exact()) x = nearest_double(*e);
+    else x = v.to_double();
+    if (!std::isfinite(x)) {
+        const double big = std::numeric_limits<double>::max();
+        return {Number::real(x < 0 ? -big : big), 0, "overflow: " + v.to_string() + " is beyond a binary64 DOUBLE"};
+    }
+    // an integral double stays an exact integer (3.0 is 3), as the tower keeps numbers
+    if (std::trunc(x) == x && std::fabs(x) < 9.0e15) return {Number(static_cast<long long>(x)), 1, {}};
+    if (auto q = Rational::from_double(x)) return {Number(*q), 1, {}};
+    return {Number::real(x), 1, {}};
+}
+
+namespace {
+
+Number bin_value(BigInt n) {  // least significant bit outermost: B1 (B0 (… BZ))
+    std::vector<bool> bits;
+    while (!n.is_zero()) {
+        auto [q, r] = BigInt::divmod_trunc(n, BigInt(2));
+        bits.push_back(!r.is_zero());
+        n = q;
+    }
+    Number acc = make_data("bin.BZ", {});
+    for (auto it = bits.rbegin(); it != bits.rend(); ++it) acc = make_data(*it ? "bin.B1" : "bin.B0", {acc});
+    return acc;
+}
+
+Number z_value(const BigInt& i) { return make_data(i.is_negative() ? "z.Zneg" : "z.Zpos", {bin_value(i.abs())}); }
+
+BigInt integer_toward_zero(const Number& v) {
+    if (auto e = v.exact()) return BigInt::divmod_trunc(e->num(), e->den()).first;
+    return *BigInt::from_double(std::trunc(v.to_double()));
+}
+
+std::optional<BigInt> bin_number(const Number& v) {
+    const Data* d = v.data();
+    if (!d) return std::nullopt;
+    if (d->tag == "bin.BZ") return BigInt(0);
+    if ((d->tag == "bin.B0" || d->tag == "bin.B1") && d->fields.size() == 1) {
+        auto rest = bin_number(d->fields[0]);
+        if (!rest) return std::nullopt;
+        return *rest * BigInt(2) + BigInt(d->tag == "bin.B1" ? 1 : 0);
+    }
+    return std::nullopt;
+}
+
+std::optional<BigInt> z_number(const Number& v) {
+    const Data* d = v.data();
+    if (!d || d->fields.size() != 1 || (d->tag != "z.Zpos" && d->tag != "z.Zneg")) return std::nullopt;
+    auto m = bin_number(d->fields[0]);
+    if (!m) return std::nullopt;
+    return d->tag == "z.Zneg" ? -*m : *m;
+}
+
+}  // namespace
+
+Number christine_value(const Number& v, const std::string& type) {
+    if (v.is_data()) return v;
+    if (type == "bin") return bin_value(v.sign() <= 0 ? BigInt(0) : integer_toward_zero(v));
+    if (type == "z") return z_value(integer_toward_zero(v));
+    if (type == "float") {
+        const double x = to_machine(v, Machine::binary64).value.to_double();
+        const Number sign(std::signbit(x) ? 1 : 0);  // bool: false (0), true (1)
+        if (x == 0) return make_data("float.FZero", {sign});
+        int e = 0;
+        const double f = std::frexp(std::fabs(x), &e);  // |x| = f 2^e, f in [1/2, 1)
+        long long m = static_cast<long long>(std::ldexp(f, 53)), ee = e - 53;
+        if (ee < -1074) {  // subnormal: the least exponent
+            m = static_cast<long long>(std::ldexp(std::fabs(x), 1074));
+            ee = -1074;
+        }
+        return make_data("float.FFin", {sign, bin_value(BigInt(m)), z_value(BigInt(ee))});
+    }
+    return v;
+}
+
+Safe number_value(const Number& v) {
+    const Data* d = v.data();
+    if (!d) return {v, 1, {}};
+    if (auto n = bin_number(v)) return {Number(*n), 1, {}};
+    if (auto i = z_number(v)) return {Number(*i), 1, {}};
+    if (d->tag == "float.FZero") return {Number(0), 1, {}};
+    if (d->tag == "float.FFin" && d->fields.size() == 3) {
+        auto m = bin_number(d->fields[1]);
+        auto e = z_number(d->fields[2]);
+        if (m && e) {
+            const auto ee = e->to_ll();
+            if (!ee) return {Number(0), 0, "a float's exponent beyond any machine"};
+            const BigInt p = BigInt::pow(BigInt(2), static_cast<std::uint64_t>(*ee < 0 ? -*ee : *ee));
+            Rational q = *ee < 0 ? Rational(*m, p) : Rational(*m * p, BigInt(1));
+            if (!d->fields[0].is_zero()) q = -q;
+            return {Number(q), 1, {}};
+        }
+    }
+    if (d->tag == "float.FInf") {
+        const double big = std::numeric_limits<double>::max();
+        return {Number::real(d->fields.empty() || d->fields[0].is_zero() ? big : -big), 0, "an infinite float (saturated)"};
+    }
+    if (d->tag == "float.FNaN") return {Number(0), 0, "a NaN float"};
+    return {v, 1, {}};
 }
 
 int compare_tolerant(const Number& a, const Number& b, const MathConfig& cfg) {

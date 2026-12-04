@@ -5,7 +5,7 @@
 architecture Dead;
 location Shop {
   var stock : INTEGER = 50 in [0, 100] exact;
-  var audits : INTEGER = 0 in [0, inf) exact;
+  var audits : INTEGER = 0 in [0, 1000000] exact;   // a 64-bit INTEGER: bounded
 }
 service Stock at Shop {
   function reserve(n : INTEGER) -> INTEGER
@@ -32,7 +32,7 @@ service Stock at Shop {
 }
 service Audit at Shop {
   function count() -> INTEGER {
-    audits := audits + 1;
+    audits := min(audits + 1, 1000000);
     return audits;
   }
 }

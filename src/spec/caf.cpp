@@ -92,6 +92,11 @@ Number unreachable(Ctx& ctx, const char* where);
 /// f(args) in the safe mathematics; an inadmissible step is a runtime error (where: the expression)
 Number ap(Ctx& ctx, mdf::Fn f, const std::vector<Number>& args, const char* where);
 Number fn(Ctx& ctx, const std::string& name, const std::vector<Number>& args, const char* where);
+/// a value stored into an INTEGER (kind 1: a 64-bit integer) or a DOUBLE (kind 2: a binary64), as
+/// the verified semantics stores it (mdf::to_machine); an overflow is a runtime error
+Number machine(Ctx& ctx, const Number& v, int kind, const char* where);
+/// a bin, z or float returned by a Christine function, as a number (mdf::number_value)
+Number numeric(Ctx& ctx, const Number& v, const char* where);
 /// a op b (op: < <= == != >= >), tolerant as the simulation's comparisons
 bool cmp(const Number& a, const Number& b, const char* op);
 /// x in the interval ("" for an infinite bound)
@@ -177,6 +182,19 @@ Number ap(Ctx& ctx, mdf::Fn f, const std::vector<Number>& args, const char* wher
         for (const auto& x : args) a += (a.empty() ? "" : ", ") + x.to_string();
         ctx.error(std::string(where) + " with " + a + ": " + r.reason);
     }
+    return r.value;
+}
+
+Number numeric(Ctx& ctx, const Number& v, const char* where) {
+    const mdf::Safe r = mdf::number_value(v);
+    if (!r.admissible) ctx.error(std::string(where) + ": " + r.reason);
+    return r.value;
+}
+
+Number machine(Ctx& ctx, const Number& v, int kind, const char* where) {
+    if (kind == 0) return v;
+    const mdf::Safe r = mdf::to_machine(v, kind == 1 ? mdf::Machine::int64 : mdf::Machine::binary64);
+    if (!r.admissible) ctx.error(std::string(where) + ": " + r.reason);
     return r.value;
 }
 
@@ -353,6 +371,26 @@ struct Gen {
         throw std::invalid_argument(sc.svc->name + "." + sc.fn->name + ": unknown variable " + t.to_string());
     }
 
+    /// the machine kind of a variable (0: exact, 1: INTEGER as int64, 2: DOUBLE as binary64), as the
+    /// verified semantics (onto::ServiceArchitecture::arithmetic) gives it
+    int machine_kind(const Scope& sc, const Target& t) const {
+        if (!s.machine_arithmetic || private_ || t.field) return 0;
+        auto of = [](onto::NativeType ty) { return ty == onto::NativeType::INTEGER ? 1 : ty == onto::NativeType::DOUBLE ? 2 : 0; };
+        for (const auto& p : sc.fn->params)
+            if (p.name == t.name) return p.concept_name ? 0 : of(p.type);
+        for (const auto& [n, ty] : sc.svc->locals)
+            if (n == t.name) return of(ty);
+        if (const Location* l = location(sc.svc->location))
+            for (const auto& v : l->variables)
+                if (v.name == t.name) return of(v.type);
+        return 0;
+    }
+    std::string stored(const Scope& sc, const Target& t, const std::string& value) const {
+        const int k = machine_kind(sc, t);
+        if (!k) return value;
+        return "orch::machine(ctx, " + value + ", " + std::to_string(k) + ", " + quote(sc.svc->name + "." + sc.fn->name + ": " + t.to_string()) + ")";
+    }
+
     /// a record argument (a whole record), or nullopt
     std::optional<std::pair<std::string, std::string>> record_value(const Scope& sc, const Expr& e) const {
         if (e.kind != Expr::Kind::target || e.target.field) return std::nullopt;
@@ -388,7 +426,22 @@ struct Gen {
                     }
                 }
                 // a verified private function (Christine, compiled): its C++ function
-                if (e.ext) return private_name(sc.svc->name, e.target.name) + "(ctx, {" + a + "})";
+                if (e.ext) {
+                    // the default mappings at Christine's boundary, as the simulation makes them
+                    const PrivateFunction* pf = nullptr;
+                    for (const auto& x : rep.christine)
+                        if (x.service == sc.svc->name && x.name == e.target.name) pf = &x;
+                    std::string args;
+                    for (std::size_t i = 0; i < e.kids.size(); ++i) {
+                        const std::string t = pf && i < pf->param_types.size() ? pf->param_types[i] : "";
+                        const std::string x = expr(sc, e.kids[i]);
+                        args += (i ? ", " : "") + (t == "bin" || t == "z" || t == "float" ? "mdf::christine_value(" + x + ", " + quote(t) + ")" : x);
+                    }
+                    const std::string call = private_name(sc.svc->name, e.target.name) + "(ctx, {" + args + "})";
+                    const std::string r = pf ? pf->result_type : "";
+                    if (r == "bin" || r == "z" || r == "float") return "orch::numeric(ctx, " + call + ", " + where + ")";
+                    return call;
+                }
                 return "orch::fn(ctx, " + quote(e.target.name) + ", {" + a + "}, " + where + ")";
             }
         }
@@ -482,7 +535,7 @@ struct Gen {
             out << pad << "  orch::merge(ctx, rp);\n";
             out << pad << "  const std::optional<orch::Number> r = rp.result == \"-\" ? std::nullopt : std::optional<orch::Number>(orch::num(rp.result));\n";
         }
-        if (target) out << pad << "  if (r) " << lvalue(sc, *target) << " = *r;\n";
+        if (target) out << pad << "  if (r) " << lvalue(sc, *target) << " = " << stored(sc, *target, "*r") << ";\n";
         if (target) check_var(out, sc, pad + "  ", *target);
         out << pad << "}\n";
     }
@@ -545,7 +598,7 @@ struct Gen {
                 case Statement::Kind::skip: break;
                 case Statement::Kind::assign:
                     if (!private_ && !transaction_) out << pad << "ctx.steps += 1;\n";
-                    out << pad << lvalue(sc, *st.target) << " = " << expr(sc, st.value) << ";\n";
+                    out << pad << lvalue(sc, *st.target) << " = " << stored(sc, *st.target, expr(sc, st.value)) << ";\n";
                     check_var(out, sc, pad, *st.target);
                     break;
                 case Statement::Kind::invoke: {

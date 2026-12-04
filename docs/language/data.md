@@ -2,7 +2,7 @@
 
 [← the guide](README.md) · previous: [Architecture](architecture.md) · next: [Ontologies](ontologies.md)
 
-**In short.** Numbers are exact where they can be, and no function ever returns NaN or infinity. You state the ranges your inputs and variables must stay in; the tool proves they do, for every input, before anything runs. Structured values (a shape that is a circle or a rectangle, a pair of coordinates) have their own types, and you take them apart with `match`.
+**In short.** An `INTEGER` is a 64-bit integer and a `DOUBLE` a binary64, as in the generated C++, and the tool proves nothing overflows (`arithmetic exact;` for unbounded numbers); expressions are exact where they can be, and no function ever returns NaN or infinity. You state the ranges your inputs and variables must stay in; the tool proves they do, for every input, before anything runs. Structured values (a shape that is a circle or a rectangle, a pair of coordinates) have their own types, and you take them apart with `match`.
 
 ## Numbers and safe mathematics
 
@@ -27,6 +27,38 @@ returns a safe value (the one Lean's Mathlib uses for its total functions) and f
 
 The full table, the tolerance rules and the interpreter are in the
 [mdf library](../libraries/mdf.md#numbers-and-safe-mathematics).
+
+## Machine numbers, by default
+
+An `INTEGER` is a 64-bit two's-complement integer and a `DOUBLE` an IEEE-754 binary64, as the
+generated C++ holds them; the verification, the simulation and the C++ agree on every value
+(`mdf::to_machine`, used by all three). Expressions are computed exactly; a value is converted when
+it is stored:
+
+* into an `INTEGER`: truncated toward zero (C++'s conversion, and its integer division); beyond
+  [−2⁶³, 2⁶³ − 1] — undefined behaviour in C++ — the step is **inadmissible**, the value
+  saturated at the limit, and the generated code reports a runtime error;
+* into a `DOUBLE`: rounded to the nearest binary64 (ties to even, correctly rounded from the exact
+  value, so `1/10` becomes the binary64 0.1, not 1/10); beyond the largest finite value, the step
+  is inadmissible and the value saturated (never an infinity).
+
+So **the contracts must prove that nothing overflows**: every store into an `INTEGER` or a `DOUBLE`
+is an obligation of the interval analysis, beside the invariants. A counter needs a bound —
+`var frames : INTEGER = 0 in [0, 1000000];` and `frames := min(frames + 1, 1000000);` — and a function
+whose result is stored needs one too: its `ensures`, or what the analysis infers from its body
+(callees first). `0 in [0, inf)` is not enough any more: that is the exact tower's range.
+
+`arithmetic exact;` asks for the exact tower instead: unbounded integers and rationals, as
+before; numbers that grow without bound (Peano naturals from Christine, counters of a simulation
+that runs for ever) are its use. A Christine function's natural is `Data.Nat` (unbounded) either
+way, and the fields of the records generated from Christine's are exact too: where the program
+stores one into an `INTEGER` of its own, that store is the one checked. At the boundary of a
+Christine function, a number passed where `Data.Bin`'s `bin`, `Data.Z`'s `z` or `Data.Float`'s
+`float` is expected becomes that value, and such a result becomes a number again
+(`mdf::christine_value`, `mdf::number_value`), in the simulation and in the C++ alike.
+
+The requirements are decided with machine data too (`orchestrate SPEC --requirements`; `--exact`
+for the tower): see [Requirements](requirements.md).
 
 ## Contracts and invariants
 

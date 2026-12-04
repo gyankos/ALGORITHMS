@@ -338,3 +338,19 @@ equations game {
   nu Safe = { World.enemy_hp >= 0 } and [-] Safe;
 }
 ```
+
+## `arithmetic`
+
+The numbers of `INTEGER` and `DOUBLE`: the machine's by default (64-bit integers, binary64, as
+the generated C++ holds them; the tool proves nothing overflows), or the exact tower
+(unbounded integers and rationals), when numbers must grow without bound.
+
+- Use unbounded numbers
+- Counters may grow for ever
+- Compute exactly, with no overflow limit
+
+> The simulation counts frames for ever: use exact, unbounded numbers.
+
+```orch
+arithmetic exact;
+```

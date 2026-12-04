@@ -507,6 +507,10 @@ struct Translator {
     std::map<nat, std::string> key;      ///< ↦ "arg:<site>:<i>", "result", "bound:<x>"
     std::set<nat> havoc_sources;
     std::map<const Stm*, int> sites;
+    /// the results of the functions without an output contract, as their own analysis bounds them
+    /// ("C.f" ↦ interval): assumed at their calls (sound: computed under their input contracts,
+    /// which every call is checked to meet)
+    const std::map<std::string, Interval>* inferred = nullptr;
 
     nat fresh() { return next++; }
 
@@ -564,7 +568,10 @@ struct Translator {
                 }
                 if (s.result) {
                     const nat r = fresh();
-                    contract.input(r, g.api.output.value_or(Interval::top()));
+                    Interval assumed = g.api.output.value_or(Interval::top());
+                    if (!g.api.output && inferred)
+                        if (auto it = inferred->find(s.component + "." + s.function); it != inferred->end()) assumed = it->second;
+                    contract.input(r, assumed);
                     add(mdf::assign(*s.result, mdf::Var(r)));
                 }
                 if (!out) out = mdf::dskip();
@@ -577,12 +584,42 @@ struct Translator {
 
 }  // namespace
 
+/// The values a register of that kind can hold (none: unbounded)
+std::optional<Interval> machine_range(mdf::Machine m) {
+    using mdf::BigInt;
+    if (m == mdf::Machine::int64)
+        return Interval::closed(mdf::Rational(BigInt(std::numeric_limits<long long>::min())), mdf::Rational(BigInt(std::numeric_limits<long long>::max())));
+    if (m == mdf::Machine::binary64) {
+        const auto big = mdf::Rational::from_double(std::numeric_limits<double>::max());
+        return Interval::closed(-*big, *big);
+    }
+    return std::nullopt;
+}
+
 std::vector<FunctionReport> Architecture::verify(const mdf::MathConfig& math, SyncPolicy sync) const {
     validate();
+    // a function without an output contract: its result as its own analysis bounds it, assumed at
+    // its calls; each pass assumes what the previous one proved (sound at every pass), so a chain of
+    // calls k deep is bounded after k + 1 passes (here at most 4; cycles keep what they reach)
+    std::map<std::string, Interval> inferred;
+    std::vector<FunctionReport> out;
+    for (int pass = 0; pass < 4; ++pass) {
+        std::map<std::string, Interval> next;
+        out = verify_pass(math, sync, inferred, next);
+        if (next == inferred) break;
+        inferred = std::move(next);
+    }
+    return out;
+}
+
+std::vector<FunctionReport> Architecture::verify_pass(const mdf::MathConfig& math, SyncPolicy sync, const std::map<std::string, Interval>& inferred,
+                                                      std::map<std::string, Interval>& results) const {
     std::vector<FunctionReport> out;
     for (const Component& c : components_)
         for (const Function& f : c.functions) {
             Translator t{*this, c, f, interfering(*this, c.name, c.location), static_cast<nat>(regs_.size() + 16), {}, {}, {}, {}, {}};
+            t.inferred = &inferred;
+            std::optional<nat> result_reg;
             const std::set<nat> racy_vars = sync == SyncPolicy::automatic ? racy(c.location) : std::set<nat>{};
             const Stm fbody = racy_vars.empty() ? f.body : protect(f.body, racy_vars, c.name + "." + f.name, regs_, nullptr);
             int n = 0;
@@ -594,17 +631,26 @@ std::vector<FunctionReport> Architecture::verify(const mdf::MathConfig& math, Sy
                 else t.contract.input(p, Interval::top());
             }
             for (nat x = 0; x < regs_.size(); ++x)
-                if (regs_[x].owner == c.location && regs_[x].private_to.empty())
-                    t.contract.input(x, invariant(x).value_or(Interval::top()), exact_.contains(x));
-            // bounds: internal constraints and the invariants of written location variables
+                if (regs_[x].owner == c.location && regs_[x].private_to.empty()) {
+                    Interval in = invariant(x).value_or(Interval::top());
+                    if (auto m = machine_range(regs_[x].machine)) in = in.meet(*m);  // stored values are machine values
+                    t.contract.input(x, in, exact_.contains(x));
+                }
+            for (nat p : f.params)
+                if (auto m = machine_range(regs_[p].machine)) t.contract.inputs[p].range = t.contract.inputs[p].range.meet(*m);
+            // bounds: internal constraints, the invariants of written location variables, and the
+            // machine's range of every written INTEGER or DOUBLE: a store beyond it overflows (C++'s
+            // undefined behaviour, an inadmissible step here), so the analysis must prove it never does
             std::set<nat> r, w;
             accesses(fbody, r, w);
             for (nat x : w) {
                 std::optional<Interval> b = invariant(x);
                 if (auto it = f.api.internal.find(x); it != f.api.internal.end()) b = b ? b->meet(it->second) : it->second;
+                const auto m = x < regs_.size() ? machine_range(regs_[x].machine) : std::nullopt;
+                if (m) b = b ? b->meet(*m) : *m;
                 if (!b) continue;
                 t.contract.bound(x, *b);
-                t.what[x] = (invariant(x) ? "invariant of " : "bound of ") + regs_[x].name;
+                t.what[x] = (invariant(x) ? "invariant of " : f.api.internal.contains(x) ? "bound of " : "no overflow of ") + regs_[x].name;
                 t.key[x] = "bound:" + std::to_string(x);
             }
             for (const auto& [x, b] : f.api.internal)
@@ -621,6 +667,9 @@ std::vector<FunctionReport> Architecture::verify(const mdf::MathConfig& math, Sy
                     t.contract.bound(ret, *f.api.output);
                     t.what[ret] = "result";
                     t.key[ret] = "result";
+                } else {
+                    t.contract.bound(ret, Interval::top());  // (no obligation: its interval, for the callers)
+                    result_reg = ret;
                 }
             }
             const mdf::Program prog(body);
@@ -634,6 +683,10 @@ std::vector<FunctionReport> Architecture::verify(const mdf::MathConfig& math, Sy
             FunctionReport fr;
             fr.function = c.name + "." + f.name;
             for (const auto& o : rep.obligations) {
+                if (result_reg && o.var == *result_reg) {
+                    results[c.name + "." + f.name] = o.computed;
+                    continue;
+                }
                 if (havoc_labels.contains(o.label)) continue;
                 FunctionReport::Item it{t.what.count(o.var) ? t.what[o.var] : regs_[o.var].name, o.label, o.required,
                                         o.computed, o.proven};

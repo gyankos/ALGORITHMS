@@ -8,16 +8,16 @@ tariff 0.001 per step;                         // the fee of one certified step
 
 location Branch;
 location Bank {
-  var alice : INTEGER = 100 in [0, inf) exact; // an invariant: never negative
-  var bob : INTEGER = 50 in [0, inf) exact;
-  var audited : INTEGER = 0 in [0, inf) exact;
+  var alice : INTEGER = 100 in [0, 1000000] exact; // an invariant: never negative (nor beyond a bound: no overflow)
+  var bob : INTEGER = 50 in [0, 1000000] exact;
+  var audited : INTEGER = 0 in [0, 1000000] exact;
 }
 
 service Audit at Bank {
   function note(amount : INTEGER) -> INTEGER
     requires amount in [1, 200] exact;
   {
-    audited := audited + 1;
+    audited := min(audited + 1, 1000000);
     return audited;
   }
 }
@@ -27,13 +27,13 @@ service Accounts at Bank {
   local n : INTEGER;
   function transfer(amount : INTEGER) -> INTEGER
     requires amount in [1, 200] exact;          // the contract: what a caller may ask
-    ensures result in [0, inf);
+    ensures result in [0, 1000000];              // what is left: a balance
   {
     moved := 0;
     atomic {                                    // one transaction: nobody sees half a transfer
       if (alice >= amount) {
         alice := max(alice - amount, 0);        // (intervals are not relational: max says alice >= amount)
-        bob := bob + amount;
+        bob := min(bob + amount, 1000000);
         moved := amount;
       }
     }

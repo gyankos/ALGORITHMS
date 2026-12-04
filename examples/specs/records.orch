@@ -1,6 +1,6 @@
 // A record of one ontology passed to a parameter of a concept of another:
 // the fields correspond by alignment.  And the operators of HML.
-architecture R;
+architecture R; arithmetic exact;   // counters and naturals that grow without bound: the exact tower, not 64-bit words
 embedding bigram;
 ontology "A" { concept "Pair" { "Left": INTEGER "Right": INTEGER } }
 ontology "B" { concept "Couple" { "Left": INTEGER "Right": INTEGER } }

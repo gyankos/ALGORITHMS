@@ -9,14 +9,14 @@ tariff 0.001 per step;
 synchronisation automatic;
 
 location Bank {
-  var balance : INTEGER = 100 in [0, inf) exact;
+  var balance : INTEGER = 100 in [0, 1000000] exact;  // a 64-bit INTEGER: bounded, proven never to overflow
 }
 
 service Teller at Bank {
   function deposit(amount : INTEGER) -> INTEGER
     requires amount in [1, 1000] exact;
   {
-    balance := balance + amount;
+    balance := min(balance + amount, 1000000);
     return balance;
   }
 }

@@ -14,7 +14,7 @@ ontology "Assistant" { concept "Task" { "Payee": INTEGER "Amount": INTEGER } }
 ontology "Payments" { concept "Payment" { "Payee": INTEGER "Amount": INTEGER } }
 
 location Sandbox;
-location Bank { var paid : INTEGER = 0 in [0, inf) exact; }
+location Bank { var paid : INTEGER = 0 in [0, 1000000] exact; }
 location Ops { var flags : INTEGER = 0; }
 
 service Agent at Sandbox ontology "Assistant" {
@@ -50,7 +50,7 @@ service Payments at Bank ontology "Payments" {
   function send_payment(payee : INTEGER, amount : INTEGER) -> INTEGER
     requires amount in [0, 500] exact;
   {
-    paid := paid + amount;
+    paid := min(paid + amount, 1000000);
     return amount;
   }
 }

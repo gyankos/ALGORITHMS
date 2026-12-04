@@ -1168,6 +1168,7 @@ std::optional<bool> equivalent(const std::vector<Hml>& a, const std::vector<Hml>
 Options options_of(const Specification& s) {
     Options o;
     o.polyadic = s.polyadic;
+    o.machine = s.machine_arithmetic;  // the data as the generated C++ holds it, unless `arithmetic exact;`
     auto real = [](onto::NativeType t) { return t == onto::NativeType::DOUBLE || t == onto::NativeType::LIST_DOUBLE; };
     for (const auto& l : s.locations)
         for (const auto& v : l.variables) {

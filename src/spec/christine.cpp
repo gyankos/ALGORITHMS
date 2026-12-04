@@ -2425,7 +2425,10 @@ public:
                 fn_ = &f;
                 f.body = statements(f.body);
             }
-            for (const auto& l : new_locals_[svc.name]) svc.locals.emplace_back(l, onto::NativeType::INTEGER);
+            for (const auto& l : new_locals_[svc.name]) {
+                svc.locals.emplace_back(l, onto::NativeType::INTEGER);
+                svc.exact_locals.insert(l);
+            }
         }
         s_.christine.clear();
         std::vector<PrivateFunction> out;
@@ -2542,6 +2545,7 @@ private:
             o.name = m;
             o.text = "\"" + m + "\" {\n" + c + "}";
             o.written = o.text;
+            o.from_christine = true;
             s_.ontologies.push_back(o);
         }
     }
@@ -2842,8 +2846,14 @@ private:
             auto go = [run, program](const std::vector<mdf::Number>& xs) -> std::pair<BigInt, std::size_t> {
                 if (run->proposition) return {BigInt(1), 0};
                 std::vector<BigInt> args;
-                // a natural number: floor(max(0, x)); a structured value (Type.Ctor(…)): its code
-                for (const auto& x : xs) args.push_back(code_of(*program, x));
+                // a natural number: floor(max(0, x)); a structured value (Type.Ctor(…)): its code; a
+                // number where Data.Bin's bin, Data.Z's z or Data.Float's float is expected: that
+                // value (mdf::christine_value: the default mappings, as the generated C++ makes them)
+                for (std::size_t i = 0; i < xs.size(); ++i) {
+                    const int ind = i < program->param_inds.size() ? program->param_inds[i] : -1;
+                    const std::string type = ind >= 0 ? short_name(program->inds[static_cast<std::size_t>(ind)].name) : std::string();
+                    args.push_back(code_of(*program, mdf::christine_value(xs[i], type)));
+                }
                 std::lock_guard<std::mutex> g(run->mu);
                 if (auto it = run->memo.find(args); it != run->memo.end()) return it->second;
                 return run->memo[args] = run->bm->run(args);
@@ -2854,7 +2864,8 @@ private:
             x->natural = prog->result_ind < 0 || prog->inds[static_cast<std::size_t>(prog->result_ind)].enc != Ind::Enc::general;
             x->apply = [go, program](const std::vector<mdf::Number>& xs) {
                 try {
-                    return mdf::Safe{value_of(*program, program->result_ind, go(xs).first), 1, {}};
+                    // a bin, z or float result: a number (mdf::number_value)
+                    return mdf::number_value(value_of(*program, program->result_ind, go(xs).first));
                 } catch (const std::exception& e) {
                     return mdf::Safe{mdf::Number(0), 0, e.what()};
                 }
@@ -2906,6 +2917,8 @@ private:
             pf.cost = cost::show(cert.blocks);
             pf.big_o = cert.tight ? cost::theta(cert.blocks) : cost::big_o(cert.blocks);
             pf.theorem = prog->proposition;
+            for (int ind : prog->param_inds) pf.param_types.push_back(ind >= 0 ? short_name(prog->inds[static_cast<std::size_t>(ind)].name) : "");
+            pf.result_type = prog->result_ind >= 0 ? short_name(prog->inds[static_cast<std::size_t>(prog->result_ind)].name) : "";
             pf.notes = cert.notes;
             for (const auto& n : prog->notes) pf.notes.push_back(n);
         }

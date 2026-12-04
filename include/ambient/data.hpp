@@ -43,6 +43,7 @@
 
 #include "ambient/calculus.hpp"
 #include "mdf/eval.hpp"
+#include "mdf/safe_math.hpp"
 
 namespace amb {
 
@@ -52,12 +53,17 @@ struct Register {
     std::string private_to;  ///< the component it is private to ("" for an ambient variable)
     std::optional<mdf::Number> init;
     bool travels = false;    ///< payload of a messenger ambient (used outside its owner)
+    /// the numbers it holds: every value stored into it is converted (mdf::to_machine): a 64-bit
+    /// INTEGER, a binary64 DOUBLE, or exact
+    mdf::Machine machine = mdf::Machine::exact;
 };
 
 class RegisterTable {
 public:
     nat add(Register r);
     const Register& operator[](nat x) const { return regs_.at(x); }
+    /// the kind of numbers of a register (its initial value converted, as every store will be)
+    void machine(nat x, mdf::Machine m);
     std::size_t size() const noexcept { return regs_.size(); }
     std::optional<nat> find(const std::string& name) const;
     Naming naming() const;

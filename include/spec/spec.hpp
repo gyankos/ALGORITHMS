@@ -12,6 +12,7 @@
 #pragma once
 
 #include <map>
+#include <set>
 #include <memory>
 #include <functional>
 #include <map>
@@ -225,6 +226,10 @@ struct Service {
     std::optional<std::string> ontology;
     std::vector<std::pair<std::string, onto::NativeType>> locals;
     std::map<std::string, std::string> local_datatypes;          ///< a local of a data type ↦ the type
+    /// locals holding a Christine function's result (a Peano natural: Data.Nat, unbounded): exact
+    /// numbers even under `arithmetic machine` -- where the program stores one into an INTEGER of
+    /// its own, that store is the one checked for overflow
+    std::set<std::string> exact_locals;
     std::vector<std::pair<std::string, std::string>> records;  ///< name ↦ concept
     std::vector<FunctionDecl> functions;
     std::size_t close = 0;  ///< the offset of its closing brace in the source
@@ -235,6 +240,7 @@ struct OntologyDecl {
     std::string text;  ///< in the barbara syntax, for onto::Ontology::parse
     std::string written;  ///< as written (its fields of a data type by their types' names)
     bool inferred = false;  ///< not written: inferred from the field accesses (infer_ontologies)
+    bool from_christine = false;  ///< generated from a Christine module's records: its numbers are Data.Nat (exact)
 };
 
 /// A user's request: a client asking service.function on its own data.
@@ -396,6 +402,9 @@ struct Specification {
     std::optional<Rational> tariff;     ///< the fee per certified step
     std::optional<double> threshold;    ///< the highest alignment cost a probe accepts
     bool automatic_sync = true;
+    /// `arithmetic machine;` (the default): an INTEGER is a 64-bit integer, a DOUBLE a binary64, as
+    /// the generated C++ holds them; `arithmetic exact;`: the exact tower (unbounded ℤ, ℚ)
+    bool machine_arithmetic = true;
     bool polyadic = false;  ///< concurrency polyadic: steps that commute happen together (Poly-DECLARE)
     std::vector<OntologyDecl> ontologies;
     std::vector<Location> locations;
@@ -583,6 +592,10 @@ struct PrivateFunction {
     std::string code;       ///< the While code, as a private function
     std::string cost, big_o;  ///< the certified bound on its machine's steps (blocks), in its arguments @0, @1, …
     bool theorem = false;   ///< a proven proposition: returns 1
+    /// the inductive types (short names) of the parameters and the result ("" : none): a bin, z or
+    /// float is mapped from and to numbers at the call (mdf::christine_value, mdf::number_value)
+    std::vector<std::string> param_types;
+    std::string result_type;
     std::vector<std::string> called_from;  ///< "S.f"
     std::vector<std::string> notes;
     /// the While code as a declaration (parameters a0, a1, …; `locals` its registers), each loop

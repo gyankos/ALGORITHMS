@@ -19,7 +19,7 @@
 //                                        no shared state across locations (ambients)
 //   manages ∘ hasChild ⊑ manages         every spawn goes through the EntityManager:
 //                                        Precedence(call Projectiles.fire, call Entities.spawn)
-architecture InjectedShooter;
+architecture InjectedShooter; arithmetic exact;   // counters and naturals that grow without bound: the exact tower, not 64-bit words
 
 embedding bigram;
 tariff 0.001 per step;

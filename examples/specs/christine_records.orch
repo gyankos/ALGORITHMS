@@ -14,7 +14,7 @@ Definition graduate (p : Person) : Person := match p with | mkPerson a s => mkPe
 }
 ontology "Campus" { concept "Member" { "Age": INTEGER "Student": BOOLEAN } }
 location Office;
-location Hall { var enrolled : INTEGER = 0 in [0, inf) exact; }
+location Hall { var enrolled : INTEGER = 0 in [0, 10000] exact; }  // a 64-bit INTEGER: bounded
 service Registry at Office ontology "People" {
   record q : "Person";
   local n : INTEGER;
@@ -30,8 +30,10 @@ service Registry at Office ontology "People" {
   }
 }
 service Campus at Hall ontology "Campus" {
-  function enrol(m : concept "Member") -> INTEGER {
-    if (m."Student" == 1) { enrolled := enrolled + 1; }
+  function enrol(m : concept "Member") -> INTEGER
+    ensures result in [0, 10000];
+  {
+    if (m."Student" == 1) { enrolled := min(enrolled + 1, 10000); }
     return enrolled;
   }
 }

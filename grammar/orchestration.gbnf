@@ -10,7 +10,7 @@
 # @example: architecture Shop;\nlocation Store { var stock : INTEGER = 10 in [0, 100] exact; }\nservice Orders at Store {\n  function buy(qty : INTEGER) -> INTEGER requires qty in [1, 5] exact; {\n    if (stock >= qty) { stock := stock - qty; }\n    return stock;\n  }\n}\nintent customer : Orders.buy(2);\nproperty never_negative : never { Store.stock < 0 };
 root ::= ws "architecture" sp ID ws ";" (ws declaration)* ws
 
-declaration ::= embedding | tariff | threshold | synchronisation | ontology | location | service | intent | pathways | property | equations | generate | tbox | concurrency | christine | type-decl
+declaration ::= embedding | tariff | threshold | synchronisation | arithmetic | ontology | location | service | intent | pathways | property | equations | generate | tbox | concurrency | christine | type-decl
 christine ::= CHRISTINE-MODULE | "christine" ws STRING ws ";"
 concurrency ::= "concurrency" (sp "polyadic" | sp "interleaving") ws ";"
 # @doc: A data type: a tagged union of constructors with fields, or a tuple.
@@ -35,6 +35,14 @@ tariff ::= "tariff" sp number sp "per" sp "step" ws ";"
 
 threshold ::= "threshold" sp number ws ";"
 synchronisation ::= "synchronisation" (sp "automatic" | sp "none") ws ";"
+# @doc: The numbers of `INTEGER` and `DOUBLE`: the machine's by default (64-bit integers, binary64, as the generated C++ holds them; the tool proves nothing overflows), or the exact tower (unbounded integers and rationals), when numbers must grow without bound.
+# @nl: Use unbounded numbers
+# @nl: Counters may grow for ever
+# @nl: Compute exactly, with no overflow limit
+# @ask: The simulation counts frames for ever: use exact, unbounded numbers.
+# @example: arithmetic exact;
+arithmetic ::= "arithmetic" (sp "machine" | sp "exact") ws ";"
+
 # @doc: The concepts of a domain and their fields, which services can use and which are aligned across services by meaning.
 # @nl: The data of {domain} has {concept} with {fields}
 # @nl: An ontology {name} with a concept {concept} whose fields are {fields}

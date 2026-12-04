@@ -10,7 +10,7 @@ embedding bigram;
 location Arm {
   var heading : DOUBLE = 0 in [-4, 4];       // radians: atan2 lies in [-pi, pi]
   var speed : DOUBLE = 0 in [0, 15];         // |(dx, dy)| for dx, dy in [-10, 10]
-  var cycles : INTEGER = 0 in [0, inf) exact;
+  var cycles : INTEGER = 0 in [0, 1000000] exact;
 }
 
 service Controller at Arm {
@@ -24,7 +24,7 @@ service Controller at Arm {
     while (i < n) {
       heading := atan2(dy, dx);
       speed := min(sqrt(pow(dx, 2) + pow(dy, 2)), 15);
-      cycles := cycles + 1;
+      cycles := min(cycles + 1, 1000000);
       i := i + 1;
     }
     return heading;

@@ -5,7 +5,7 @@
 // functions with their APIs and their While bodies are all derived from the
 // rules, then deployed and verified.  tests/test_spec.cpp compares the result
 // with the hand-written ecs_shooter.orch.
-architecture DeclaredShooter;
+architecture DeclaredShooter; arithmetic exact;   // counters and naturals that grow without bound: the exact tower, not 64-bit words
 
 embedding bigram;
 tariff 0.001 per step;

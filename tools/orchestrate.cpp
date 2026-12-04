@@ -6,9 +6,10 @@
 // every user's computation, with the fee.
 // GNU GPL v3 or later (see COPYING).
 //
-// usage: orchestrate SPEC [--numberbatch FILE] [--max-states N] [--parametric-states N (0: none)] [--parametric-seconds S] [--keep-dead] [--parse-only] [--expand] [--json] [--deployed] [--caf DIR] [--parametric] [--requirements [--machine BITS] [--threads N] [--no-ic3] [--float 32|64] [--depth K]]
+// usage: orchestrate SPEC [--numberbatch FILE] [--max-states N] [--parametric-states N (0: none)] [--parametric-seconds S] [--keep-dead] [--parse-only] [--expand] [--json] [--deployed] [--caf DIR] [--parametric] [--requirements [--machine BITS | --exact] [--threads N] [--no-ic3] [--float 32|64] [--depth K]]
 //   --requirements  only decide whether the requirements can hold together (the Reducer, then
-//                   their graph); --machine BITS: with machine integers (bit-precise, BMC and
+//                   their graph), with machine data by default (64-bit INTEGER, binary64 DOUBLE; --exact:
+//                   the exact tower); --machine BITS: with BITS-bit integers (bit-precise, BMC and
 //                   k-induction on CaDiCaL, IC3 in a child process), --threads N (0: IC3 alone),
 //                   --no-ic3, --float 32|64 (a DOUBLE: binary32 or binary64), --depth K (longest run, largest k)
 //   --expand  print the specification with its @inject "file" directives expanded
@@ -32,6 +33,7 @@ int main(int argc, char** argv) {
     bool parse_only = false, expand_only = false, json = false, deployed = false, parametric = false;
     bool requirements = false;
     unsigned machine_bits = 0, threads = 2;
+    bool exact_numbers = false;
     bool ic3 = true;
     unsigned float_bits = 64;
     std::size_t depth = 32;
@@ -51,17 +53,18 @@ int main(int argc, char** argv) {
         else if (a == "--requirements") requirements = true;
         else if (a == "--machine" && i + 1 < argc) machine_bits = static_cast<unsigned>(std::strtoul(argv[++i], nullptr, 10));
         else if (a == "--no-ic3") ic3 = false;
+        else if (a == "--exact") exact_numbers = true;
         else if (a == "--float" && i + 1 < argc) float_bits = static_cast<unsigned>(std::strtoul(argv[++i], nullptr, 10));
         else if (a == "--threads" && i + 1 < argc) threads = static_cast<unsigned>(std::strtoul(argv[++i], nullptr, 10));
         else if (a == "--depth" && i + 1 < argc) depth = std::strtoull(argv[++i], nullptr, 10);
         else if (file.empty() && a[0] != '-') file = a;
         else {
-            std::cerr << "usage: orchestrate SPEC [--numberbatch FILE] [--max-states N] [--parametric-states N (0: none)] [--parametric-seconds S] [--keep-dead] [--parse-only] [--expand] [--json] [--deployed] [--caf DIR] [--parametric] [--requirements [--machine BITS] [--threads N] [--no-ic3] [--float 32|64] [--depth K]]\n";
+            std::cerr << "usage: orchestrate SPEC [--numberbatch FILE] [--max-states N] [--parametric-states N (0: none)] [--parametric-seconds S] [--keep-dead] [--parse-only] [--expand] [--json] [--deployed] [--caf DIR] [--parametric] [--requirements [--machine BITS | --exact] [--threads N] [--no-ic3] [--float 32|64] [--depth K]]\n";
             return 2;
         }
     }
     if (file.empty()) {
-        std::cerr << "usage: orchestrate SPEC [--numberbatch FILE] [--max-states N] [--parametric-states N (0: none)] [--parametric-seconds S] [--keep-dead] [--parse-only] [--expand] [--json] [--deployed] [--caf DIR] [--parametric] [--requirements [--machine BITS] [--threads N] [--no-ic3] [--float 32|64] [--depth K]]\n";
+        std::cerr << "usage: orchestrate SPEC [--numberbatch FILE] [--max-states N] [--parametric-states N (0: none)] [--parametric-seconds S] [--keep-dead] [--parse-only] [--expand] [--json] [--deployed] [--caf DIR] [--parametric] [--requirements [--machine BITS | --exact] [--threads N] [--no-ic3] [--float 32|64] [--depth K]]\n";
         return 2;
     }
     if (deployed) {
@@ -98,8 +101,12 @@ int main(int argc, char** argv) {
         for (const auto& p : s.properties)
             if (!p.deadlockfree) reqs.push_back(p.formula);
         auto o = spec::reducer::options_of(s);
-        o.machine = machine_bits > 0;
-        if (o.machine) o.machine_bits = machine_bits;
+        // machine data by default (the specification's `arithmetic`); --exact: the exact tower
+        if (exact_numbers) o.machine = false;
+        if (machine_bits > 0) {
+            o.machine = true;
+            o.machine_bits = machine_bits;
+        }
         o.threads = threads;
         o.ic3 = ic3;
         o.float_bits = float_bits == 32 ? 32 : 64;

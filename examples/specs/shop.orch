@@ -1,7 +1,7 @@
 // A till checking out a basket item by item: each item is taken from the
 // warehouse through a probe, resolved by alignment at deployment.  The loop
 // makes the certified cost depend on the data: O(items).
-architecture Shop;
+architecture Shop; arithmetic exact;   // counters and naturals that grow without bound: the exact tower, not 64-bit words
 
 embedding bigram;
 tariff 0.002 per step;

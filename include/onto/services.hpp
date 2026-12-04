@@ -170,6 +170,14 @@ public:
     void max_cost(double c) { max_cost_ = c; }
     double max_cost() const noexcept { return max_cost_; }
 
+    /// The numbers of the variables (and locals, parameters, fields): the machine's -- an INTEGER a
+    /// 64-bit integer, a DOUBLE a binary64, as the generated C++ holds them -- by default, or the
+    /// exact tower (`arithmetic exact;`).  Applies to the registers declared before and after.
+    void arithmetic(bool machine);
+    bool machine_arithmetic() const noexcept { return machine_; }
+    /// a register that holds exact numbers whatever the arithmetic (a Christine natural)
+    void exact_numbers(nat x) { exact_regs_.insert(x); apply_machine(x, types_.count(x) ? types_.at(x) : NativeType::STRING); }
+
     void location(const std::string& name) { arch_.location(name); }
     nat variable(const std::string& location, const std::string& name, std::optional<mdf::Number> init = {},
                  std::optional<amb::arch::Interval> invariant = {}, NativeType type = NativeType::DOUBLE, bool exact = false);
@@ -247,6 +255,9 @@ private:
     amb::arch::Architecture arch_;
     std::vector<Svc> services_;
     std::map<nat, NativeType> types_;
+    bool machine_ = true;
+    std::set<nat> exact_regs_;
+    void apply_machine(nat x, NativeType t);
     struct ClientDecl {
         std::string name, service, function;
         std::vector<amb::InputMode> modes;
