@@ -291,6 +291,7 @@ public:
     std::vector<FunctionReport> verify(const mdf::MathConfig& math = {}, SyncPolicy sync = SyncPolicy::none) const;
     /// one pass of verify: the results of the functions without an output contract assumed as
     /// `inferred`, those this pass computes in `results`
+    std::string named(const std::string& src) const;
     std::vector<FunctionReport> verify_pass(const mdf::MathConfig& math, SyncPolicy sync, const std::map<std::string, Interval>& inferred,
                                             std::map<std::string, Interval>& results) const;
 

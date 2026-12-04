@@ -113,6 +113,7 @@ struct Expr {
     char op = 0;                  ///< binary: + - * /
     std::vector<Expr> kids;       ///< neg (1), binary (2), apply (the arguments)
     int line = 0;
+    bool decimal = false;         ///< number: written with a decimal point (a double in C++, 2.0 too)
     /// apply: a verified private function (Christine, compiled), applied in one step (target.name: its name)
     std::shared_ptr<const mdf::Extern> ext;
 };
@@ -673,6 +674,9 @@ struct Report {
     std::vector<std::string> dead_code;
     /// the certified cost of each function ("S.f"), in its registers' names (S.f.p, L.x)
     std::map<std::string, amb::cost::Cost> function_costs;
+    /// the numbers each register holds ("L.x", "S.local", "S.f.p", "S.record.Field"): 0 exact,
+    /// 1 a 64-bit INTEGER, 2 a binary64 DOUBLE -- what the generated C++ converts to (spec/machine_ops.hpp)
+    std::map<std::string, int> machine_kinds;
     TBoxReport tbox;
     ConcurrencyReport concurrency;
     /// the code generated for the functions without a body (the specification then verified is its spec)

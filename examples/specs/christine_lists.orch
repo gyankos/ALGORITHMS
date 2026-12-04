@@ -2,7 +2,7 @@ architecture Lists; arithmetic exact;   // counters and naturals that grow witho
 christine {
 Module L.
 Fixpoint upto (n : nat) : list nat := match n with | Zero => nil nat | Succ k => cons nat k (upto k) end.
-Fixpoint sum (l : list nat) : nat := match l with | nil => Zero | cons x xs => plus x (sum xs) end.
+Fixpoint total (l : list nat) : nat := match l with | nil => Zero | cons x xs => plus x (total xs) end.
 }
 location Here;
 service Calc at Here {
@@ -17,7 +17,7 @@ service Calc at Here {
       list.cons(x, rest) => { h := x; }
       list.nil => { h := 0; }
     }
-    s := L.sum(list.cons(10, l));
+    s := L.total(list.cons(10, l));
     return s + h;
   }
 }

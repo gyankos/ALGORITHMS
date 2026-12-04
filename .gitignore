@@ -6,3 +6,4 @@ __pycache__/
 tools/ide/node_modules/
 tools/nl2orch/data/
 tools/nl2orch/dsl-lora-adapter/
+Testing/

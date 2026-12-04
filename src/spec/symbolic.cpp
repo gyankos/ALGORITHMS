@@ -3,6 +3,7 @@
 #include "spec/symbolic.hpp"
 
 #include <algorithm>
+#include <limits>
 #include <chrono>
 #include <cstdlib>
 #include <iostream>
@@ -45,7 +46,8 @@ bool constant(const Linear& a) { return a.coef.empty(); }
 Constraint le(const Linear& e, bool strict, const std::set<std::string>& reals) {
     if (strict) {
         bool integral = e.constant.is_integer();
-        for (const auto& [x, c] : e.coef) integral = integral && c.is_integer() && !reals.contains(x);
+        // (a fresh symbol, $h…, stands for any result -- a real one too)
+        for (const auto& [x, c] : e.coef) integral = integral && c.is_integer() && !reals.contains(x) && x.rfind("$h", 0) != 0;
         if (integral) return Constraint{add(e, num(Q(1))), false};
     }
     return Constraint{e, strict};
@@ -134,7 +136,7 @@ public:
                         case mdf::Aop::tim:
                             if (constant(x.value)) out.push_back({w, scale(y.value, x.value.constant)});
                             else if (constant(y.value)) out.push_back({w, scale(x.value, y.value.constant)});
-                            else out.push_back({w, havoc("a product of parameters")});
+                            else out.push_back({w, havoc("a product of parameters", integral(x.value) && integral(y.value))});
                             break;
                     }
                 }
@@ -147,6 +149,13 @@ public:
         for (const auto& cs : args)
             for (const auto& c : cs)
                 if (c.data) return {Case{{}, havoc(a.ext ? a.ext->name + " of a structured value" : std::string("a function of a structured value"))}};
+        if (!a.ext && (a.fn == mdf::Fn::int64 || a.fn == mdf::Fn::binary64) && args.size() == 1) {
+            // the machine's conversion (spec/machine_ops.hpp): by cases, as at a store
+            std::vector<Case> out;
+            for (const auto& c : args[0])
+                for (auto& x : machine(c.value, a.fn == mdf::Fn::int64 ? mdf::Machine::int64 : mdf::Machine::binary64, c.when)) out.push_back(std::move(x));
+            return out;
+        }
         // the cases of the arguments, combined
         std::vector<std::pair<Conj, std::vector<Linear>>> combos{{{}, {}}};
         for (const auto& cs : args) {
@@ -246,7 +255,8 @@ public:
                 out.push_back({w1, vs[0]});
                 out.push_back({w2, scale(vs[0], Q(-1))});
             } else {
-                out.push_back({w, havoc(f + " of a parameter")});
+                const bool integer_result = f == "quot" || f == "idiv" || f == "floor" || f == "ceil" || f == "round" || f == "trunc" || f == "sign";
+                out.push_back({w, havoc(f + " of a parameter", integer_result)});
             }
         }
         return out;
@@ -395,9 +405,49 @@ private:
         return out;
     }
 
-    Linear havoc(const std::string& why) {
+public:
+    /// v takes integer values only (integer coefficients, of integer parameters)
+    bool integral(const Linear& v) const {
+        bool out = v.constant.is_integer();
+        for (const auto& [x, c] : v.coef) out = out && c.is_integer() && !reals_.contains(x) && x.rfind("$h", 0) != 0;
+        return out;
+    }
+    /// v converted to the numbers of a machine kind, by cases, as mdf::to_machine converts it: an
+    /// integer within the range is kept, beyond it saturates (the step is inadmissible there); an
+    /// integer within ±2^53 is a binary64 exactly; anything else is approximated
+    std::vector<Case> machine(const Linear& v, mdf::Machine m, const Conj& w) {
+        if (m == mdf::Machine::exact) return {Case{w, v}};
+        if (constant(v)) {
+            const mdf::Safe r = mdf::to_machine(mdf::Number(v.constant), m);
+            if (auto q = r.value.exact()) return {Case{w, num(*q)}};
+            return {Case{w, havoc("a real result")}};
+        }
+        const bool int64 = m == mdf::Machine::int64;
+        if (!integral(v)) return {Case{w, havoc(int64 ? "a truncation of a non-integer to INTEGER" : "a rounding to binary64", int64)}};
+        const Q hi = int64 ? Q(mdf::BigInt(std::numeric_limits<long long>::max())) : Q(mdf::BigInt(1LL << 53));
+        const Q lo = int64 ? Q(mdf::BigInt(std::numeric_limits<long long>::min())) : -hi;
+        std::vector<Case> out;
+        Conj in = w, above = w, below = w;
+        in.push_back(Constraint{add(v, num(hi), Q(-1)), false});           // v ≤ hi
+        in.push_back(Constraint{add(num(lo), v, Q(-1)), false});           // lo ≤ v
+        above.push_back(Constraint{add(add(num(hi), num(Q(1))), v, Q(-1)), false});  // v ≥ hi + 1
+        below.push_back(Constraint{add(v, num(lo - Q(1)), Q(-1)), false});           // v ≤ lo - 1
+        out.push_back({in, v});
+        if (int64) {
+            out.push_back({above, num(hi)});
+            out.push_back({below, num(lo)});
+        } else {
+            out.push_back({above, havoc("a rounding to binary64")});
+            out.push_back({below, havoc("a rounding to binary64")});
+        }
+        return out;
+    }
+
+private:
+    /// a fresh symbol: any value ($h…), or any integer ($k…: the result of quot, floor, …)
+    Linear havoc(const std::string& why, bool integral = false) {
         approx_.insert(why);
-        const std::string h = "$h" + std::to_string(++fresh_);
+        const std::string h = (integral ? "$k" : "$h") + std::to_string(++fresh_);
         return Linear{{{h, Q(1)}}, Q(0)};
     }
 };
@@ -596,7 +646,7 @@ std::string witness(const State& s) {
     if (!p) return "";
     std::string out;
     for (const auto& [x, v] : *p)
-        if (x.rfind("$h", 0) != 0) out += (out.empty() ? "" : ", ") + x.substr(1) + " = " + v.to_string();
+        if (x.rfind("$h", 0) != 0 && x.rfind("$k", 0) != 0) out += (out.empty() ? "" : ", ") + x.substr(1) + " = " + v.to_string();
     return out;
 }
 
@@ -807,8 +857,15 @@ Lts explore(const amb::P& system, const amb::Defs& defs, const amb::RegisterTabl
                             }
                             break;
                         }
-                        case amb::Effect::Kind::assign:
+                        case amb::Effect::Kind::assign: {
+                            // stored as the register's kind holds it, as the concrete runs store it
+                            std::vector<Case> cases;
                             for (auto& c : ev.expr(*e.value)) {
+                                if (c.data) cases.push_back(std::move(c));
+                                else
+                                    for (auto& x : ev.machine(c.value, regs[e.reg].machine, c.when)) cases.push_back(std::move(x));
+                            }
+                            for (auto& c : cases) {
                                 Branch n = b;
                                 n.s.pc.insert(n.s.pc.end(), c.when.begin(), c.when.end());
                                 if (!c.when.empty() && !feasible(n.s.pc)) continue;
@@ -823,6 +880,7 @@ Lts explore(const amb::P& system, const amb::Defs& defs, const amb::RegisterTabl
                                 next.push_back(std::move(n));
                             }
                             break;
+                        }
                         case amb::Effect::Kind::input: {
                             // a client's argument: a parameter, any value (its contract, the guard after)
                             Branch n = b;

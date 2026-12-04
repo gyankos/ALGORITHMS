@@ -1,0 +1,36 @@
+(* W-types for Christine.  The original named Bool, Empty and Unit without defining or importing
+   them; here they are imported (Data.Bool, Data.Unit) or defined. *)
+
+Module Data.W.
+
+import Data.Bool.
+import Data.Unit.
+
+Inductive Empty := .
+
+Inductive W (A: Type) (B: forall (x: A), Type) :=
+| Sup (x: A) (f: forall (y: B x), W A B).
+
+Definition B_nat (b: Bool) : Type :=
+  match b with
+  | false => Empty
+  | true => Unit
+  end.
+
+Definition zero_w : W Bool B_nat :=
+  Sup Bool B_nat false (fun (e: Empty) => match e with end).
+
+Definition succ_w (n: W Bool B_nat) : W Bool B_nat :=
+  Sup Bool B_nat true (fun (u: Unit) => n).
+
+Definition wTwo : W Bool B_nat := succ_w (succ_w zero_w).
+Definition wOne : W Bool B_nat := succ_w zero_w.
+
+Fixpoint wplus (m: W Bool B_nat) (n: W Bool B_nat) : W Bool B_nat :=
+  match m with
+  | Sup b f =>
+    match b with
+    | false => n
+    | true  => succ_w (wplus (f tt) n)
+    end
+  end.

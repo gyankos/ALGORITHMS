@@ -1,0 +1,6 @@
+(* Unit type for Christine.  The prelude defines unit and tt; the original redefined them here,
+   and a name is defined once: Unit is the prelude's. *)
+
+Module Data.Unit.
+
+Definition Unit := unit.

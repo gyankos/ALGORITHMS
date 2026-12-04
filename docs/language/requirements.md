@@ -155,22 +155,30 @@ and `b where { x < 3 }` cannot), and whether one implies the other (every `b whe
 variables' ranges; the interval abstraction (a box per condition) is the cheaper, sound
 alternative.
 
-**In Poly-DECLARE** a step may have several constituents, so not every short-circuit survives:
+**In Poly-DECLARE** (`concurrency polyadic;`) a step may have several constituents, each with its
+own data, so **no short-circuit rule applies**: each of DECLAREd's rests on two activities never
+sharing a step, and here any two may, whatever their data say. The Reducer then derives nothing
+and reports only the blatant contradictions, a requirement and its negation —
+`Existence(a)` with `Absence(a)` (A and ¬A) — and says so (`no blatant contradiction (…;
+Poly-DECLARE: no short-circuit rule applies, only A and ¬A is checked)`); everything else is left
+to the requirements' graph. In the monadic reading (the default) it applies DECLAREd's rules, modulo
+the data:
 
-| Short-circuit | Monadic | Poly-DECLARE |
+| Rule | Monadic | Poly-DECLARE |
 |---|---|---|
-| `ChainResponse(a, b)`, `ChainResponse(a, c)`: `a` never happens | if `b`, `c` cannot share a step | only if their data conflicts |
-| a cycle of `Response`s: its activities never happen | if two consecutive ones cannot share a step | only if their data conflicts |
-| a cycle of `Precedence`s: its activities never happen | if two consecutive ones cannot share a step | always (the activation must come strictly before) |
+| `ChainResponse(a, b)`, `ChainResponse(a, c)`: `a` never happens | if `b`, `c` cannot share a step | no |
+| a cycle of `Response`s: its activities never happen | if two consecutive ones cannot share a step | no |
 | `Precedence(a, b)` holds when every `b` is an `a` | yes | no |
-| `Init(a)`, `Init(b)`: contradiction | if `a`, `b` cannot share a step | only if their data conflicts |
-| absences and presences propagated through the templates, chain cycles, `Choice`, `NotCoExistence` | yes | yes |
+| `Init(a)`, `Init(b)`: contradiction | if `a`, `b` cannot share a step | no |
+| a cycle of `Precedence`s: its activities never happen | if two consecutive ones cannot share a step | no |
+| absences and presences propagated through the templates, chain cycles, `Choice`, `NotCoExistence` | yes | no |
+| `Existence(a)` and `Absence(a)` | yes | yes |
 
 **What it does not decide.** The rules are sound, not complete: what they leave, `decide`
 (`spec/reducer.hpp`) settles by the requirements' graph, and a run whose data is consistent along
 it. When every step's condition is on the data it writes, that is exact. When a condition reads a
 value kept from an earlier step, LTLf modulo theories is only semi-decidable in general
-[[11](#ref-geatti2022)]: two variables over an infinite domain can encode a counter machine. The graph is
+[[12](#ref-geatti2022)]: two variables over an infinite domain can encode a counter machine. The graph is
 finite; what is not is the data a run may carry through it, because the language computes with
 exact rationals and unbounded integers. Over finite domains (bounded integers, and the machine's
 own integers and floating-point numbers, at most 2⁶⁴ values each) the product of the graph and the
@@ -187,7 +195,7 @@ invariant constraint. Three engines read it:
 
 * *bounded model checking* [[4](#ref-biere1999)] looks for an accepted run of k steps, k = 0, 1, 2, …, and
   returns it with its values;
-* *k-induction* [[16](#ref-sheeran2000)] proves there is none: none within k steps of the start, and no k + 1
+* *k-induction* [[17](#ref-sheeran2000)] proves there is none: none within k steps of the start, and no k + 1
   distinct configurations whose last alone is accepting. On a finite system this is complete,
   though the k it needs can be as large as the system's longest loop-free path. Both are unrolled
   into SAT problems on CaDiCaL [[5](#ref-biere2024)];
@@ -226,7 +234,7 @@ and binary64, and finds them equal to the processor's results bit for bit (94,24
 and the unpacking equal to each value's exact rational (6,000 values). Conditions do not use
 these operations (they are exact); the operations are the reference that Christine's `Data.Float`
 is checked against. The SMT-LIB theory of floating point [[8](#ref-brain2015)] is the reference. BLACK
-[[12](#ref-geatti2024)] decides LTLf by the same kind of SAT encoding, of a tableau rather than of an automaton.
+[[13](#ref-geatti2024)] decides LTLf by the same kind of SAT encoding, of a tableau rather than of an automaton.
 
 **Are the solvers' answers trusted?** No: every answer is checked by code independent of the
 solver that gave it, and an answer that does not check is reported as *unknown*, with the reason.
@@ -235,7 +243,7 @@ solver that gave it, and an answer that does not check is reported as *unknown*,
   graph with exact rationals: the run must be accepted, step by step.
 * *k-induction's "no run"*: the base (no accepting run up to depth k) and the step (k safe steps
   are followed by a safe one) are solved again by a fresh CaDiCaL that writes an LRAT proof
-  [[17](#ref-cruzfilipe2017)], and each proof is checked by `src/spec/lrat.cpp`, which replays
+  [[11](#ref-cruzfilipe2017)], and each proof is checked by `src/spec/lrat.cpp`, which replays
   every derived clause by unit propagation over the clauses it names.
 * *IC3's "no run"*: IC3ref is made to give its inductive invariant (the property and the clauses
   of its converged frame), and three LRAT proofs are checked: the invariant holds initially, every
@@ -254,11 +262,11 @@ not trusted: CaDiCaL writes none for these problems.
   IC3 cannot be stopped from inside, so its process is killed; once the other engines have given
   up, it has five more seconds;
 * *a portfolio*: more threads run bounded model checking with differently configured solvers, as
-  ManySAT does [[13](#ref-hamadi2009)] (`--threads N`). Lemma-sharing portfolios of 20 IC3s showed speed-ups of
+  ManySAT does [[14](#ref-hamadi2009)] (`--threads N`). Lemma-sharing portfolios of 20 IC3s showed speed-ups of
   over 300 against one IC3 on hardware model-checking benchmarks [[9](#ref-chaki2016)]; here there is one;
 * *the SAT problem itself*: cube-and-conquer splits it into many independent cubes
-  [[14](#ref-heule2011)], and distributed solvers such as Mallob scale to about two thousand cores
-  [[15](#ref-schreiber2021)]. These are not built in here; a large instance can be handed to them.
+  [[15](#ref-heule2011)], and distributed solvers such as Mallob scale to about two thousand cores
+  [[16](#ref-schreiber2021)]. These are not built in here; a large instance can be handed to them.
 
 `tests/test_reducer.cpp` checks the machine mode at the word's limits with 1, 2 and 4 threads and
 with IC3 alone, checks that IC3 proves what k-induction cannot within its depth, and compares the
@@ -381,16 +389,16 @@ branching bisimilarity (see [Verification](verification.md)).
 
 <a id="ref-chondamrongkul2023"></a>\[10\] Nacha Chondamrongkul and Jing Sun. 2023. Software evolutionary architecture: Automated planning for functional changes. *Science of Computer Programming* 230 (2023), 102978. https://doi.org/10.1016/j.scico.2023.102978
 
-<a id="ref-geatti2022"></a>\[11\] Luca Geatti, Alessandro Gianola, and Nicola Gigante. 2022. Linear Temporal Logic Modulo Theories over Finite Traces. In *Proceedings of the Thirty-First International Joint Conference on Artificial Intelligence* (IJCAI-22). 2641–2647. https://doi.org/10.24963/ijcai.2022/366
+<a id="ref-cruzfilipe2017"></a>\[11\] Luís Cruz-Filipe, Marijn J. H. Heule, Warren A. Hunt Jr., Matt Kaufmann, and Peter Schneider-Kamp. 2017. Efficient Certified RAT Verification. In *Automated Deduction – CADE 26* (Lecture Notes in Computer Science, Vol. 10395). Springer, Cham, 220–236. https://doi.org/10.1007/978-3-319-63046-5_14
 
-<a id="ref-geatti2024"></a>\[12\] Luca Geatti, Nicola Gigante, Angelo Montanari, and Gabriele Venturato. 2024. SAT Meets Tableaux for Linear Temporal Logic Satisfiability. *Journal of Automated Reasoning* 68, 2 (2024). https://doi.org/10.1007/s10817-023-09691-1
+<a id="ref-geatti2022"></a>\[12\] Luca Geatti, Alessandro Gianola, and Nicola Gigante. 2022. Linear Temporal Logic Modulo Theories over Finite Traces. In *Proceedings of the Thirty-First International Joint Conference on Artificial Intelligence* (IJCAI-22). 2641–2647. https://doi.org/10.24963/ijcai.2022/366
 
-<a id="ref-hamadi2009"></a>\[13\] Youssef Hamadi, Saïd Jabbour, and Lakhdar Sais. 2009. ManySAT: a Parallel SAT Solver. *Journal on Satisfiability, Boolean Modeling and Computation* 6, 4 (2009), 245–262. https://doi.org/10.3233/SAT190070
+<a id="ref-geatti2024"></a>\[13\] Luca Geatti, Nicola Gigante, Angelo Montanari, and Gabriele Venturato. 2024. SAT Meets Tableaux for Linear Temporal Logic Satisfiability. *Journal of Automated Reasoning* 68, 2 (2024). https://doi.org/10.1007/s10817-023-09691-1
 
-<a id="ref-heule2011"></a>\[14\] Marijn J. H. Heule, Oliver Kullmann, Siert Wieringa, and Armin Biere. 2011. Cube and Conquer: Guiding CDCL SAT Solvers by Lookaheads. In *Hardware and Software: Verification and Testing (HVC 2011)* (Lecture Notes in Computer Science, Vol. 7261). Springer, Berlin, Heidelberg, 50–65. https://doi.org/10.1007/978-3-642-34188-5_8
+<a id="ref-hamadi2009"></a>\[14\] Youssef Hamadi, Saïd Jabbour, and Lakhdar Sais. 2009. ManySAT: a Parallel SAT Solver. *Journal on Satisfiability, Boolean Modeling and Computation* 6, 4 (2009), 245–262. https://doi.org/10.3233/SAT190070
 
-<a id="ref-schreiber2021"></a>\[15\] Dominik Schreiber and Peter Sanders. 2021. Scalable SAT Solving in the Cloud. In *Theory and Applications of Satisfiability Testing (SAT 2021)*. Springer, Cham, 518–534. https://doi.org/10.1007/978-3-030-80223-3_35
+<a id="ref-heule2011"></a>\[15\] Marijn J. H. Heule, Oliver Kullmann, Siert Wieringa, and Armin Biere. 2011. Cube and Conquer: Guiding CDCL SAT Solvers by Lookaheads. In *Hardware and Software: Verification and Testing (HVC 2011)* (Lecture Notes in Computer Science, Vol. 7261). Springer, Berlin, Heidelberg, 50–65. https://doi.org/10.1007/978-3-642-34188-5_8
 
-<a id="ref-sheeran2000"></a>\[16\] Mary Sheeran, Satnam Singh, and Gunnar Stålmarck. 2000. Checking Safety Properties Using Induction and a SAT-Solver. In *Formal Methods in Computer-Aided Design (FMCAD 2000)* (Lecture Notes in Computer Science, Vol. 1954). Springer, Berlin, Heidelberg, 108–125. https://doi.org/10.1007/3-540-40922-X_8
+<a id="ref-schreiber2021"></a>\[16\] Dominik Schreiber and Peter Sanders. 2021. Scalable SAT Solving in the Cloud. In *Theory and Applications of Satisfiability Testing (SAT 2021)*. Springer, Cham, 518–534. https://doi.org/10.1007/978-3-030-80223-3_35
 
-<a id="ref-cruzfilipe2017"></a>\[17\] Luís Cruz-Filipe, Marijn J. H. Heule, Warren A. Hunt Jr., Matt Kaufmann, and Peter Schneider-Kamp. 2017. Efficient Certified RAT Verification. In *Automated Deduction – CADE 26* (Lecture Notes in Computer Science, Vol. 10395). Springer, Cham, 220–236. https://doi.org/10.1007/978-3-319-63046-5_14
+<a id="ref-sheeran2000"></a>\[17\] Mary Sheeran, Satnam Singh, and Gunnar Stålmarck. 2000. Checking Safety Properties Using Induction and a SAT-Solver. In *Formal Methods in Computer-Aided Design (FMCAD 2000)* (Lecture Notes in Computer Science, Vol. 1954). Springer, Berlin, Heidelberg, 108–125. https://doi.org/10.1007/3-540-40922-X_8

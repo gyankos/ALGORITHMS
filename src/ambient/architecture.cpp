@@ -506,6 +506,9 @@ struct Translator {
     std::map<nat, std::string> what;     ///< synthetic or bounded variable ↦ description
     std::map<nat, std::string> key;      ///< ↦ "arg:<site>:<i>", "result", "bound:<x>"
     std::set<nat> havoc_sources;
+    /// the arguments passed to a function without an input contract ("C.f#i"): what they can be,
+    /// for the callee (verify: its inputs, when no client calls it)
+    std::map<nat, std::string> probes;
     std::map<const Stm*, int> sites;
     /// the results of the functions without an output contract, as their own analysis bounds them
     /// ("C.f" ↦ interval): assumed at their calls (sound: computed under their input contracts,
@@ -558,7 +561,13 @@ struct Translator {
                 auto add = [&](mdf::Stm x) { out = out ? mdf::concat(*out, std::move(x)) : std::move(x); };
                 for (std::size_t i = 0; i < s.args.size(); ++i) {
                     auto it = g.api.inputs.find(g.params[i]);
-                    if (it == g.api.inputs.end()) continue;
+                    if (it == g.api.inputs.end()) {
+                        const nat a = fresh();
+                        contract.bound(a, Interval::top());  // (no obligation: its interval, for the callee)
+                        probes[a] = s.component + "." + s.function + "#" + std::to_string(i);
+                        add(mdf::assign(a, s.args[i]));
+                        continue;
+                    }
                     const nat a = fresh();
                     contract.bound(a, it->second.range);
                     what[a] = "argument " + std::to_string(i + 1) + " of " + s.component + "." + s.function + " (call " +
@@ -612,6 +621,26 @@ std::vector<FunctionReport> Architecture::verify(const mdf::MathConfig& math, Sy
     return out;
 }
 
+/// an expression's source with its registers' names (x3 ↦ S.f.n)
+std::string Architecture::named(const std::string& src) const {
+    std::string out;
+    for (std::size_t i = 0; i < src.size();) {
+        if (src[i] == 'x' && (i == 0 || !std::isalnum(static_cast<unsigned char>(src[i - 1]))) && i + 1 < src.size() &&
+            std::isdigit(static_cast<unsigned char>(src[i + 1]))) {
+            std::size_t j = i + 1;
+            while (j < src.size() && std::isdigit(static_cast<unsigned char>(src[j]))) ++j;
+            if (j == src.size() || !std::isalnum(static_cast<unsigned char>(src[j]))) {
+                const nat x = std::stoull(src.substr(i + 1, j - i - 1));
+                out += x < regs_.size() ? regs_[x].name : src.substr(i, j - i);
+                i = j;
+                continue;
+            }
+        }
+        out += src[i++];
+    }
+    return out;
+}
+
 std::vector<FunctionReport> Architecture::verify_pass(const mdf::MathConfig& math, SyncPolicy sync, const std::map<std::string, Interval>& inferred,
                                                       std::map<std::string, Interval>& results) const {
     std::vector<FunctionReport> out;
@@ -625,9 +654,16 @@ std::vector<FunctionReport> Architecture::verify_pass(const mdf::MathConfig& mat
             int n = 0;
             number_sites(fbody, t.sites, n);
             // inputs: the parameters, and the variables of the location (within their invariants)
-            for (nat p : f.params) {
+            // a function no client calls, without an input contract: its arguments are what its
+            // callers pass (each pass assumes what the previous one computed: sound at every pass)
+            const bool internal = std::none_of(clients_.begin(), clients_.end(),
+                                               [&](const Client& k) { return k.component == c.name && k.function == f.name; });
+            for (std::size_t i = 0; i < f.params.size(); ++i) {
+                const nat p = f.params[i];
                 auto it = f.api.inputs.find(p);
                 if (it != f.api.inputs.end()) t.contract.inputs[p] = it->second;
+                else if (auto jt = inferred.find(c.name + "." + f.name + "#" + std::to_string(i)); internal && jt != inferred.end())
+                    t.contract.input(p, jt->second);
                 else t.contract.input(p, Interval::top());
             }
             for (nat x = 0; x < regs_.size(); ++x)
@@ -683,6 +719,11 @@ std::vector<FunctionReport> Architecture::verify_pass(const mdf::MathConfig& mat
             FunctionReport fr;
             fr.function = c.name + "." + f.name;
             for (const auto& o : rep.obligations) {
+                if (auto pr = t.probes.find(o.var); pr != t.probes.end()) {
+                    auto [it, fresh] = results.emplace(pr->second, o.computed);
+                    if (!fresh) it->second = it->second.join(o.computed);
+                    continue;
+                }
                 if (result_reg && o.var == *result_reg) {
                     results[c.name + "." + f.name] = o.computed;
                     continue;
@@ -693,6 +734,15 @@ std::vector<FunctionReport> Architecture::verify_pass(const mdf::MathConfig& mat
                 if (!o.proven) {
                     fr.verified = false;
                     if (t.key.count(o.var)) fr.unproven.insert(t.key[o.var]);
+                }
+                fr.obligations.push_back(std::move(it));
+            }
+            for (const auto& [o, src] : rep.operations) {
+                // an operation of the machine (spec/machine_ops.hpp): its result within the range
+                FunctionReport::Item it{"no overflow of " + named(src), o.label, o.required, o.computed, o.proven};
+                if (!o.proven) {
+                    fr.verified = false;
+                    fr.unproven.insert("op:" + std::to_string(o.label) + ":" + src);
                 }
                 fr.obligations.push_back(std::move(it));
             }

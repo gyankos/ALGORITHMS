@@ -1,8 +1,8 @@
 Running Christine tests...
 ⊢ Check: True
-TYPE: Bool
+TYPE: U1
 ⊢ Check: False
-TYPE: Bool
+TYPE: U1
 ⊢ Check: Succ (Succ (Succ Zero))
 TYPE: nat
 ⊢ Check: plus (Succ (Succ (Succ Zero))) (Succ (Succ (Succ (Succ Zero))))

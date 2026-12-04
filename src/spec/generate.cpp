@@ -825,6 +825,26 @@ Synthesis synthesise(const Specification& in) {
         for (const auto& i : s.intents)  // a user's data: as many parameters as values
             if (i.service + "." + i.function == e)
                 while (f.params.size() < i.data.size()) f.params.push_back(Parameter{"arg" + std::to_string(f.params.size() + 1), onto::NativeType::INTEGER, std::nullopt});
+        // `always [call S.f] { S.f.p in I && … }` on every call: p's precondition, the contract the
+        // analyses assume (a property alone is checked on the runs, not assumed of every client)
+        std::function<void(const Cond&)> requires_of = [&](const Cond& c) {
+            if (c.kind == Cond::Kind::conjunction)
+                for (const auto& k : c.kids) requires_of(k);
+            if (c.kind != Cond::Kind::member || c.sides.size() != 1 || c.sides[0].kind != Expr::Kind::target) return;
+            const Target& t = c.sides[0].target;
+            if (t.path.size() != 3 || t.path[0] != endpoint_service(e) || t.path[1] != f.name) return;
+            if (std::none_of(f.params.begin(), f.params.end(), [&](const Parameter& x) { return x.name == t.path[2] && !x.concept_name; })) return;
+            if (std::any_of(f.contract.begin(), f.contract.end(), [&](const ContractItem& x) { return x.kind == ContractItem::Kind::requires_ && x.name == t.path[2]; }))
+                return;
+            ContractItem ci;
+            ci.kind = ContractItem::Kind::requires_;
+            ci.name = t.path[2];
+            ci.range = c.range;
+            ci.exact = true;
+            f.contract.push_back(ci);
+        };
+        for (const auto& a : r.attached)
+            if (!a.on_return && !a.caller && a.function == e) requires_of(a.cond);
         if (result) f.result_type = onto::NativeType::INTEGER;
         s.services[*service_index(sn)].functions.push_back(f);
         to_generate.insert(e);

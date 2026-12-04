@@ -31,14 +31,25 @@ machine ran (which the measured runs add) and the certified bound (which the cer
 Christine never enters the state space.
 
 * **Extraction.** A definition is lowered to a first-order functional program: types and proofs
-  erased, non-recursive definitions inlined, fixpoints specialised for the functions they are
-  given (`map f l`), eliminators as matches. A theorem is a proposition: its proof is erased, and
+  erased, fixpoints specialised for the functions they are given (`map f l`), eliminators as
+  matches. A definition taking values is compiled once and called, like a fixpoint that does not
+  recur, and a computed argument is bound once (`let`) and shared by its uses — values are
+  immutable; inlining both at every use repeated their code, exponentially in the depth of the
+  calls. Only constants and definitions taking functions are inlined. A theorem is a proposition: its proof is erased, and
   the call returns 1.
 * **Execution.** The program is compiled to blocks run by a small-step machine (COtt); the private
   While function is that machine, and in the CAF project the same function in C++.
 * **Data.** A Peano number is its numeral, an enumeration (`bool`) its constructor's index; the
   general inductive types are [data types](data.md#data-types-tagged-unions-and-tuples) of the
-  services, converted at the boundary.
+  services, converted at the boundary. A number passed where `Data.Bin`'s `bin`, `Data.Z`'s `z`
+  or `Data.Float`'s `float` is expected becomes that value, and such a result becomes a number
+  again (`mdf::christine_value`, `mdf::number_value`), in the simulation and in the C++ alike;
+  `examples/specs/christine_numbers.orch` checks it end to end for `bin` and `z` (every argument
+  of the contracts in the parametric runs, the generated C++ against the simulation).
+  **Limit:** inside the machine a structured value is one integer (nested pairs, Cantor-style), and
+  `Data.Float`'s operations are too large for it today — the machine of one `fadd` does not fit in
+  16 GB. Floats are checked in Christine itself (`tests/test_christine.cpp`, 2,160 operations against
+  the processor), not yet through a service.
 
 ## Inductive types as data types
 
@@ -50,7 +61,7 @@ types of the services: `list`, `tree`, … with their constructors as tags.
 christine {
 Module L.
 Fixpoint upto (n : nat) : list nat := match n with | Zero => nil nat | Succ k => cons nat k (upto k) end.
-Fixpoint sum (l : list nat) : nat := match l with | nil => Zero | cons x xs => plus x (sum xs) end.
+Fixpoint total (l : list nat) : nat := match l with | nil => Zero | cons x xs => plus x (total xs) end.
 }
 service Calc at Here {
   local l : list;
@@ -60,7 +71,7 @@ service Calc at Here {
       list.cons(x, rest) => { h := x; }
       list.nil => { h := 0; }
     }
-    s := L.sum(list.cons(10, l));
+    s := L.total(list.cons(10, l));
 ```
 
 The private functions are printed as structured recursive While (and C++ for CAF): a match per

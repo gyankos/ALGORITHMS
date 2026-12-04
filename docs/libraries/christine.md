@@ -72,9 +72,16 @@ that rounded the product first: a tiny product must still decide the last bit). 
 an involution, `|−x| = |x|`, NaN absorbs and is unordered; computed: `0.1 + 0.2 ≠ 0.3`,
 `√2·√2 ≠ 2`, `√4 = 2`, and the fused multiply-add's case, all to nearest.
 
-A module's global names are resolved where it is imported (as in the original): a module using
-`Data.Float` imports `Data.Bin` and `Data.Z` too, and the three avoid the prelude's names
-(`bleb`, not `leb`, which is the prelude's on Peano numbers).
+**A name is defined once.** A module is checked in an environment of its own — the prelude and the
+modules it imports, nothing its importer loaded before — so it means the same whoever imports it;
+its definitions are then joined to the importer's. Defining a name twice in a module, defining a
+name the prelude or an imported module defines (Coq and Matita let the later definition hide the
+earlier one), and importing two modules that define one name are errors
+(`{:redefinition, "plus", "R1", "already defined in Coq"}`, `{:name_clash, …}`), for the library's
+modules as for yours: `Data.Bin` says `bleb`, not `leb`, which is the prelude's on Peano numbers.
+Importing a module brings the names of the modules it imports (`Data.Float` brings `Data.Bin`'s
+and `Data.Z`'s): its terms name them, and since no name has two meanings, nothing is hidden.
+`--original` keeps the original's behaviour, for the golden tests.
 
 **COtt.** `christine::HeadReduction` (`include/christine/semantics.hpp`) is the head reduction
 as a COtt small-step semantics (δ, ζ, β, μ, ι, ν, κ); `:trace e` in the REPL prints its steps.

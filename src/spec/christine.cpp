@@ -6,6 +6,7 @@
 #include <unistd.h>
 
 #include <algorithm>
+#include <unordered_set>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -33,15 +34,20 @@ std::size_t Ind::Ctor::kept() const { return static_cast<std::size_t>(std::count
 
 namespace {
 BigInt two() { return BigInt(2); }
-BigInt power_above(const BigInt& x) {  // the least power of two > x (1 for x = 0)
-    BigInt p(1);
-    while (p <= x) p = p * two();
-    return p;
-}
-std::size_t bitlen(const BigInt& x) {
-    std::size_t n = 0;
-    for (BigInt p(1); p <= x; p = p * two()) ++n;
+std::size_t bitlen(const BigInt& x) {  // the least n with 2^n > x (0 for x <= 0)
+    if (x <= BigInt(0)) return 0;
+    // 10^(d-1) <= x: start from a power of two at most that (a few doublings, not one per bit)
+    std::size_t n = static_cast<std::size_t>(static_cast<double>(x.digits() - 1) * 3.321928094887362);
+    n = n > 2 ? n - 2 : 0;
+    BigInt p = BigInt::pow(two(), n);
+    while (p <= x) {
+        p = p * two();
+        ++n;
+    }
     return n;
+}
+BigInt power_above(const BigInt& x) {  // the least power of two > x (1 for x = 0)
+    return x <= BigInt(0) ? BigInt(1) : BigInt::pow(two(), bitlen(x));
 }
 }  // namespace
 
@@ -60,8 +66,7 @@ std::pair<BigInt, BigInt> unpair(const BigInt& v) {
     auto [w, r0] = BigInt::divmod_euclid(v, two() * pK);
     (void)r0;
     auto [w2, L] = BigInt::divmod_euclid(w, pK);
-    BigInt pL(1);
-    for (BigInt i(0); i < L; i = i + BigInt(1)) pL = pL * two();
+    const BigInt pL = BigInt::pow(two(), static_cast<std::uint64_t>(*L.to_ll()));
     auto [y, x] = BigInt::divmod_euclid(w2, pL);
     return {x, y};
 }
@@ -452,6 +457,29 @@ private:
                 while (christine::is(c, NK::Pi)) c = c->b;
                 if (is_proposition(c)) return erased();
             }
+            // a definition taking values: compiled once and called, like a fixpoint that does not
+            // recur (inlined at every use, its body was repeated -- exponentially in the depth of the
+            // calls: Data.Float's operations)
+            if (christine::is(d, NK::Lam))
+                if (auto [full, ty] = global_type(*q); ty) {
+                    std::size_t pis = 0, values = 0;
+                    for (T t = *ty; christine::is(t, NK::Pi); t = t->b) {
+                        ++pis;
+                        if (classify(t->a) == 'v') ++values;
+                    }
+                    if (pis == lams && values > 0) {
+                        auto node = std::make_shared<christine::Node>();
+                        node->k = NK::Fixpoint;
+                        node->name = *q;
+                        node->a = *ty;
+                        node->b = d;
+                        auto f = std::make_shared<LVal>();
+                        f->k = LVal::K::fix;
+                        f->term = node;
+                        f->key = *q;
+                        return f;
+                    }
+                }
             return lower(d, {});  // a definition: inlined
         }
         if (env_.env.get(name) || qualified_ind(name)) return erased();  // a type
@@ -548,7 +576,29 @@ private:
             case LVal::K::ih: throw std::invalid_argument("an induction hypothesis used as a function");
             case LVal::K::closure: {
                 Scope s = f->sc;
-                s[f->term->name] = classify(f->term->a) == 'e' ? erased() : a;
+                if (classify(f->term->a) == 'e') {
+                    s[f->term->name] = erased();
+                    return lower(f->term->b, s);
+                }
+                // a computed argument is bound once (let x = a in body), not copied into every use:
+                // values are immutable, so each use may share it -- copying it made each inlined
+                // definition repeat its arguments' computations, exponentially in the nesting
+                if (a->k == LVal::K::value && a->e.k != IExpr::K::var && a->e.k != IExpr::K::num && a->e.k != IExpr::K::unit) {
+                    const std::string x = fresh(f->term->name);
+                    s[f->term->name] = value(var_e(x));
+                    const LP r = lower(f->term->b, s);
+                    if (r->k == LVal::K::value) {
+                        IExpr l;
+                        l.k = IExpr::K::let;
+                        l.name = x;
+                        l.args = {a->e, r->e};
+                        return value(std::move(l));
+                    }
+                    // (a function or a partial application: the argument substituted, as before)
+                    s[f->term->name] = a;
+                    return lower(f->term->b, s);
+                }
+                s[f->term->name] = a;
                 return lower(f->term->b, s);
             }
             case LVal::K::ctor:
@@ -1116,9 +1166,11 @@ private:
     }
     void note(const std::string& r) {
         auto& v = m_.regs[static_cast<std::size_t>(fun_)];
-        if (std::find(v.begin(), v.end(), r) == v.end()) v.push_back(r);
+        auto& seen = noted_[fun_];  // (a set beside the list: the large modules have many temporaries)
+        if (seen.insert(r).second) v.push_back(r);
         m_.registers.insert(r);
     }
+    std::map<int, std::unordered_set<std::string>> noted_;
     int open() {
         Block b;
         b.id = static_cast<int>(m_.blocks.size()) + 1;
@@ -2089,8 +2141,13 @@ std::optional<Certificate> certify_by_enumeration(const Program& p, const Machin
     std::vector<long long> at;
     for (const auto& [lo, hi] : box) at.push_back(lo);
     while (true) {
+        // each argument as the boundary maps it (a natural; a bin, a z: mdf::christine_value)
         std::vector<BigInt> args;
-        for (auto v : at) args.emplace_back(v);
+        for (std::size_t i = 0; i < at.size(); ++i) {
+            const int ind = i < p.param_inds.size() ? p.param_inds[i] : -1;
+            const std::string type = ind >= 0 ? short_name(p.inds[static_cast<std::size_t>(ind)].name) : std::string();
+            args.push_back(code_of(p, mdf::christine_value(mdf::Number(at[i]), type)));
+        }
         auto [v, n, b] = bm.run_measured(args);
         worst = std::max(worst, n);
         bits = std::max(bits, b);
@@ -2111,7 +2168,6 @@ std::optional<Certificate> certify_by_enumeration(const Program& p, const Machin
     c.result = cost::num(result.to_double());
     c.notes.push_back("certified by running the machine (COtt) on each of the " + std::to_string(points) + " inputs of the contract: at most " +
                       std::to_string(worst) + " blocks");
-    (void)p;
     c.tight = true;  // (exact: the worst case itself)
     return c;
 }
@@ -2813,13 +2869,16 @@ private:
             // no polynomial bound: the worst case over the arguments' ranges (the contract), if finite
             std::vector<std::pair<long long, long long>> box;
             bool finite = true;
-            for (const auto& k : e.kids) {
-                auto r = range(k);
-                if (!r) {
+            for (std::size_t i = 0; i < e.kids.size(); ++i) {
+                auto r = range(e.kids[i]);
+                const int ind = i < prog->param_inds.size() ? prog->param_inds[i] : -1;
+                const std::string type = ind >= 0 ? short_name(prog->inds[static_cast<std::size_t>(ind)].name) : std::string();
+                if (!r || type == "float") {  // (a float's values are not enumerated)
                     finite = false;
                     break;
                 }
-                box.emplace_back(std::max(0LL, r->first), std::max(0LL, r->second));
+                // a z keeps its sign; a natural or a bin is floor(max(0, x))
+                box.emplace_back(type == "z" ? r->first : std::max(0LL, r->first), type == "z" ? r->second : std::max(0LL, r->second));
             }
             if (finite)
                 if (auto c2 = certify_by_enumeration(*prog, m, box)) {

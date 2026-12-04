@@ -235,6 +235,12 @@ ENTRIES = {
         "Susmit Sarkar, and Rok Strniša. 2010. Ott: Effective tool support for the working "
         "semanticist. *Journal of Functional Programming* 20, 1 (2010), 70–122. "
         "https://doi.org/10.1017/S0956796809990293"),
+    "cruzfilipe2017": (
+        "cruz-filipe heule hunt kaufmann schneider-kamp 2017",
+        "Luís Cruz-Filipe, Marijn J. H. Heule, Warren A. Hunt Jr., Matt Kaufmann, and Peter "
+        "Schneider-Kamp. 2017. Efficient Certified RAT Verification. In *Automated Deduction – CADE 26* "
+        "(Lecture Notes in Computer Science, Vol. 10395). Springer, Cham, 220–236. "
+        "https://doi.org/10.1007/978-3-319-63046-5_14"),
     "sheeran2000": (
         "sheeran singh stalmarck 2000",
         "Mary Sheeran, Satnam Singh, and Gunnar Stålmarck. 2000. Checking Safety Properties Using "

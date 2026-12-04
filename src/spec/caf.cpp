@@ -1,6 +1,7 @@
 // formallogic -- "Generate CAF (C++)" (spec/caf.hpp).
 // GNU GPL v3 or later (see COPYING).
 #include "spec/caf.hpp"
+#include "spec/machine_ops.hpp"
 
 #include <algorithm>
 #include <filesystem>
@@ -371,19 +372,49 @@ struct Gen {
         throw std::invalid_argument(sc.svc->name + "." + sc.fn->name + ": unknown variable " + t.to_string());
     }
 
-    /// the machine kind of a variable (0: exact, 1: INTEGER as int64, 2: DOUBLE as binary64), as the
-    /// verified semantics (onto::ServiceArchitecture::arithmetic) gives it
+    /// the machine kind of a variable (0: exact, 1: INTEGER as int64, 2: DOUBLE as binary64): its
+    /// register's, as the verified semantics gave it (Report::machine_kinds)
     int machine_kind(const Scope& sc, const Target& t) const {
-        if (!s.machine_arithmetic || private_ || t.field) return 0;
-        auto of = [](onto::NativeType ty) { return ty == onto::NativeType::INTEGER ? 1 : ty == onto::NativeType::DOUBLE ? 2 : 0; };
+        if (!s.machine_arithmetic || private_) return 0;
+        const std::string field = t.field ? "." + *t.field : "";
+        std::string name;
         for (const auto& p : sc.fn->params)
-            if (p.name == t.name) return p.concept_name ? 0 : of(p.type);
-        for (const auto& [n, ty] : sc.svc->locals)
-            if (n == t.name) return of(ty);
-        if (const Location* l = location(sc.svc->location))
-            for (const auto& v : l->variables)
-                if (v.name == t.name) return of(v.type);
-        return 0;
+            if (p.name == t.name) name = sc.svc->name + "." + sc.fn->name + "." + p.name + field;
+        if (name.empty())
+            for (const auto& [n, ty] : sc.svc->locals)
+                if (n == t.name) name = sc.svc->name + "." + n;
+        if (name.empty())
+            for (const auto& [n, c] : sc.svc->records)
+                if (n == t.name) name = sc.svc->name + "." + n + field;
+        if (name.empty())
+            if (const Location* l = location(sc.svc->location))
+                for (const auto& v : l->variables)
+                    if (v.name == t.name) name = l->name + "." + v.name;
+        const auto it = rep.machine_kinds.find(name);
+        return it == rep.machine_kinds.end() ? 0 : it->second;
+    }
+    std::optional<machine::KindOf> kinds(const Scope& sc) const {
+        if (!s.machine_arithmetic || private_) return std::nullopt;
+        return machine::KindOf([this, sc](const Target& t) {
+            const int k = machine_kind(sc, t);
+            return k == 1 ? machine::Kind::int64 : k == 2 ? machine::Kind::binary64 : machine::Kind::exact;
+        });
+    }
+    /// e as the data's semantics computes it, operation by operation (spec/machine_ops.hpp), stored
+    /// into `store` if given
+    std::string expr(const Scope& sc, const Expr& e, const Target* store = nullptr) const {
+        const auto k = kinds(sc);
+        if (!k) return expr_code(sc, e);
+        std::optional<machine::Kind> sk;
+        if (store) {
+            const int m = machine_kind(sc, *store);
+            sk = m == 1 ? machine::Kind::int64 : m == 2 ? machine::Kind::binary64 : machine::Kind::exact;
+        }
+        return expr_code(sc, machine::typed(e, *k, sk));
+    }
+    std::string cond(const Scope& sc, const Cond& c) const {
+        const auto k = kinds(sc);
+        return cond_code(sc, k ? machine::typed(c, *k) : c);
     }
     std::string stored(const Scope& sc, const Target& t, const std::string& value) const {
         const int k = machine_kind(sc, t);
@@ -403,19 +434,19 @@ struct Gen {
         return std::nullopt;
     }
 
-    std::string expr(const Scope& sc, const Expr& e) const {
+    std::string expr_code(const Scope& sc, const Expr& e) const {
         const std::string where = quote(sc.svc->name + "." + sc.fn->name + ": " + to_string(e));
         switch (e.kind) {
             case Expr::Kind::number: return "orch::num(" + quote(e.value.to_string()) + ")";
             case Expr::Kind::target: return lvalue(sc, e.target);
-            case Expr::Kind::neg: return "orch::ap(ctx, mdf::Fn::neg, {" + expr(sc, e.kids[0]) + "}, " + where + ")";
+            case Expr::Kind::neg: return "orch::ap(ctx, mdf::Fn::neg, {" + expr_code(sc, e.kids[0]) + "}, " + where + ")";
             case Expr::Kind::binary: {
                 const char* f = e.op == '+' ? "add" : e.op == '-' ? "sub" : e.op == '*' ? "mul" : "div";
-                return std::string("orch::ap(ctx, mdf::Fn::") + f + ", {" + expr(sc, e.kids[0]) + ", " + expr(sc, e.kids[1]) + "}, " + where + ")";
+                return std::string("orch::ap(ctx, mdf::Fn::") + f + ", {" + expr_code(sc, e.kids[0]) + ", " + expr_code(sc, e.kids[1]) + "}, " + where + ")";
             }
             case Expr::Kind::apply: {
                 std::string a;
-                for (const auto& k : e.kids) a += (a.empty() ? "" : ", ") + expr(sc, k);
+                for (const auto& k : e.kids) a += (a.empty() ? "" : ", ") + expr_code(sc, k);
                 if (e.ext && e.ext->builtin != mdf::Extern::Builtin::none) {
                     // the structured values: the runtime's operations
                     switch (e.ext->builtin) {
@@ -434,7 +465,7 @@ struct Gen {
                     std::string args;
                     for (std::size_t i = 0; i < e.kids.size(); ++i) {
                         const std::string t = pf && i < pf->param_types.size() ? pf->param_types[i] : "";
-                        const std::string x = expr(sc, e.kids[i]);
+                        const std::string x = expr_code(sc, e.kids[i]);
                         args += (i ? ", " : "") + (t == "bin" || t == "z" || t == "float" ? "mdf::christine_value(" + x + ", " + quote(t) + ")" : x);
                     }
                     const std::string call = private_name(sc.svc->name, e.target.name) + "(ctx, {" + args + "})";
@@ -448,21 +479,21 @@ struct Gen {
         return "orch::Number(0)";
     }
 
-    std::string cond(const Scope& sc, const Cond& c) const {
+    std::string cond_code(const Scope& sc, const Cond& c) const {
         switch (c.kind) {
             case Cond::Kind::tt: return "true";
             case Cond::Kind::ff: return "false";
-            case Cond::Kind::compare: return "orch::cmp(" + expr(sc, c.sides[0]) + ", " + expr(sc, c.sides[1]) + ", " + quote(c.op) + ")";
+            case Cond::Kind::compare: return "orch::cmp(" + expr_code(sc, c.sides[0]) + ", " + expr_code(sc, c.sides[1]) + ", " + quote(c.op) + ")";
             case Cond::Kind::member:
-                return "orch::in(" + expr(sc, c.sides[0]) + ", " + quote(bound_text(c.range.lo())) + ", " + (c.range.lo().open ? "true" : "false") + ", " +
+                return "orch::in(" + expr_code(sc, c.sides[0]) + ", " + quote(bound_text(c.range.lo())) + ", " + (c.range.lo().open ? "true" : "false") + ", " +
                        quote(bound_text(c.range.hi())) + ", " + (c.range.hi().open ? "true" : "false") + ")";
-            case Cond::Kind::negation: return "!(" + cond(sc, c.kids[0]) + ")";
+            case Cond::Kind::negation: return "!(" + cond_code(sc, c.kids[0]) + ")";
             case Cond::Kind::conjunction:
             case Cond::Kind::disjunction: {
                 // (both sides evaluated, as the simulation does)
                 std::string out = "orch_all({";
                 if (c.kind == Cond::Kind::disjunction) out = "orch_any({";
-                for (std::size_t i = 0; i < c.kids.size(); ++i) out += (i ? ", " : "") + cond(sc, c.kids[i]);
+                for (std::size_t i = 0; i < c.kids.size(); ++i) out += (i ? ", " : "") + cond_code(sc, c.kids[i]);
                 return out + "})";
             }
         }
@@ -598,7 +629,7 @@ struct Gen {
                 case Statement::Kind::skip: break;
                 case Statement::Kind::assign:
                     if (!private_ && !transaction_) out << pad << "ctx.steps += 1;\n";
-                    out << pad << lvalue(sc, *st.target) << " = " << stored(sc, *st.target, expr(sc, st.value)) << ";\n";
+                    out << pad << lvalue(sc, *st.target) << " = " << stored(sc, *st.target, expr(sc, st.value, &*st.target)) << ";\n";
                     check_var(out, sc, pad, *st.target);
                     break;
                 case Statement::Kind::invoke: {

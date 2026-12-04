@@ -119,10 +119,10 @@ void test_nat() {
 void test_structures() {
     auto c = module("Module S.\n"
                     "Fixpoint upto (n : nat) : list nat := match n with | Zero => nil nat | Succ k => cons nat k (upto k) end.\n"
-                    "Fixpoint sum (l : list nat) : nat := match l with | nil => Zero | cons x xs => plus x (sum xs) end.\n"
+                    "Fixpoint total (l : list nat) : nat := match l with | nil => Zero | cons x xs => plus x (total xs) end.\n"
                     "Fixpoint len (l : list nat) : nat := match l with | nil => Zero | cons x xs => Succ (len xs) end.\n"
                     "Fixpoint rev_acc (l : list nat) (acc : list nat) : list nat := match l with | nil => acc | cons x xs => rev_acc xs (cons nat x acc) end.\n"
-                    "Definition sum_upto (n : nat) : nat := sum (upto n).\n"
+                    "Definition sum_upto (n : nat) : nat := total (upto n).\n"
                     "Definition len_rev (n : nat) : nat := len (rev_acc (upto n) (nil nat)).\n"
                     "Definition first_of_rev (n : nat) : nat := match rev_acc (upto n) (nil nat) with | nil => 100 | cons x xs => x end.\n"
                     "Inductive tree : Set := | leaf : tree | node : tree -> nat -> tree -> tree.\n"
@@ -188,10 +188,10 @@ void test_theta() {
     auto c = module("Module Theta.\n"
                     "Fixpoint double (n : nat) : nat := match n with | Zero => Zero | Succ k => Succ (Succ (double k)) end.\n"
                     "Fixpoint upto (n : nat) : list nat := match n with | Zero => nil nat | Succ k => cons nat k (upto k) end.\n"
-                    "Fixpoint sum (l : list nat) : nat := match l with | nil => Zero | cons x xs => plus x (sum xs) end.\n"
+                    "Fixpoint total (l : list nat) : nat := match l with | nil => Zero | cons x xs => plus x (total xs) end.\n"
                     "Fixpoint len (l : list nat) : nat := match l with | nil => Zero | cons x xs => Succ (len xs) end.\n"
                     "Fixpoint rev_acc (l : list nat) (acc : list nat) : list nat := match l with | nil => acc | cons x xs => rev_acc xs (cons nat x acc) end.\n"
-                    "Definition sum_upto (n : nat) : nat := sum (upto n).\n"
+                    "Definition sum_upto (n : nat) : nat := total (upto n).\n"
                     "Definition len_rev (n : nat) : nat := len (rev_acc (upto n) (nil nat)).\n"
                     "Inductive tree : Type := | leaf : tree | node : tree -> nat -> tree -> tree.\n"
                     "Fixpoint full (n : nat) : tree := match n with | Zero => leaf | Succ k => node (full k) n (full k) end.\n"
@@ -261,8 +261,8 @@ void test_specification() {
 christine {
 Module M.
 Fixpoint upto (n : nat) : list nat := match n with | Zero => nil nat | Succ k => cons nat k (upto k) end.
-Fixpoint sum (l : list nat) : nat := match l with | nil => Zero | cons x xs => plus x (sum xs) end.
-Definition triangle (n : nat) : nat := sum (upto (Succ n)).
+Fixpoint total (l : list nat) : nat := match l with | nil => Zero | cons x xs => plus x (total xs) end.
+Definition triangle (n : nat) : nat := total (upto (Succ n)).
 }
 location L;
 service S at L {

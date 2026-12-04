@@ -121,6 +121,10 @@ struct VerificationReport {
     bool verified = true;                               ///< every obligation proven
     std::vector<Obligation> obligations;                ///< by label
     std::vector<std::pair<nat, std::string>> warnings;  ///< (label, possible inadmissible operation / unset read)
+    /// every machine conversion of an operation (int64(e), binary64(e): spec/machine_ops.hpp): e
+    /// must be within the machine's range, or the operation overflows (C++'s undefined behaviour);
+    /// each with the operation's source.  Part of `verified`.
+    std::vector<std::pair<Obligation, std::string>> operations;
     std::map<nat, AbsStore> before;                     ///< the abstract store before each block (by label)
     AbsStore final_store = AbsStore::unreachable();     ///< after the program
     std::string to_string() const;

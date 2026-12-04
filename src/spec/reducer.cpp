@@ -165,6 +165,9 @@ struct Theory {
         if (i == j) r = satisfiable(i);
         else if (a.state != b.state) r = true;  // a configuration, and a step from it: independent
         else if (a.state) r = jointly(a.where, b.where);
+        // Poly-DECLARE: any two steps may be constituents of one step, each with its own data, so
+        // no rule may rest on two of them not sharing a step -- no short-circuit applies
+        else if (o.polyadic) r = true;
         else r = actions_together(a.action, b.action) && jointly(a.where, b.where);
         return compat[{i, j}] = r;
     }
@@ -722,7 +725,26 @@ struct Engine {
         for (auto& m : more) generic.push_back(std::move(m));
     }
 
+    /// Poly-DECLARE: only the blatant contradictions -- a requirement and its negation, an activity
+    /// required (Existence, Exactly, Init, End) and forbidden (Absence) --, nothing derived
+    void blatant() {
+        grow();
+        for (const auto& c : clauses) {
+            if (contradiction) return;
+            if (c.t == "Existence" || c.t == "Exactly" || c.t == "Init" || c.t == "End") {
+                if (absent[c.a]) fail(show(c) + ", but another requirement says " + name(c.a) + " never happens (A and ¬A)");
+                present[c.a] = 1;
+            } else if (c.t == "Absence" && c.count == 1) {
+                if (present[c.a]) fail(show(c) + ", but another requirement says " + name(c.a) + " happens (A and ¬A)");
+                absent[c.a] = 1;
+            }
+        }
+    }
     void run() {
+        if (o.polyadic) {
+            blatant();
+            return;
+        }
         changed = true;
         std::size_t rounds = 0;
         while (changed && !contradiction) {
@@ -868,6 +890,7 @@ std::string Result::to_string() const {
                           " atom" + (atoms == 1 ? "" : "s") + ", " + std::to_string(theory_questions) + " question" + (theory_questions == 1 ? "" : "s") + " to the theory";
     if (verdict == Verdict::unsatisfiable) o << "unsatisfiable together (" << n << "):\n";
     else if (verdict == Verdict::valid) o << "always true (" << n << ")\n";
+    else if (log.empty() && polyadic) o << "no blatant contradiction (" << n << "; Poly-DECLARE: no short-circuit rule applies, only A and ¬A is checked)\n";
     else if (log.empty()) o << "no short-circuit found (" << n << ")\n";
     else o << "reduced to " << after << " (" << n << "):\n";
     for (const auto& l : log) o << "  " << l << "\n";
@@ -935,6 +958,7 @@ Result reduce(const std::vector<Hml>& requirements, const Options& options) {
 
     Engine u = engine_for(std::nullopt);
     res.atoms = atoms.size();
+    res.polyadic = options.polyadic;
     res.log = u.log;
     if (u.contradiction) {
         res.verdict = Verdict::unsatisfiable;

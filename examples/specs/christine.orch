@@ -17,13 +17,13 @@ Fixpoint upto (n : nat) : list nat :=
   | Succ k => cons nat k (upto k)
   end.
 
-Fixpoint sum (l : list nat) : nat :=
+Fixpoint total (l : list nat) : nat :=
   match l with
   | nil => Zero
-  | cons x xs => plus x (sum xs)
+  | cons x xs => plus x (total xs)
   end.
 
-Definition sum_upto (n : nat) : nat := sum (upto n).
+Definition sum_upto (n : nat) : nat := total (upto n).
 
 Fixpoint fact (n : nat) : nat :=
   match n with

@@ -116,6 +116,14 @@ Interval recip(const Interval& y) {
 
 const Interval ZERO = Interval::point(Rational());
 const Interval NONNEG = Interval::at_least(Rational());
+
+/// The values a machine number can hold: [-2^63, 2^63 - 1], or the finite binary64 values
+Interval machine_interval(Machine m) {
+    if (m == Machine::int64)
+        return Interval::closed(Rational(BigInt(std::numeric_limits<long long>::min())), Rational(BigInt(std::numeric_limits<long long>::max())));
+    const Rational big = *Rational::from_double(std::numeric_limits<double>::max());
+    return Interval::closed(-big, big);
+}
 const Interval NEG = Interval::at_most(Rational(), true);
 const Interval POS = Interval::at_least(Rational(), true);
 
@@ -606,6 +614,34 @@ AbsVal abstract_apply_raw(Fn f, const std::vector<AbsVal>& a, const MathConfig& 
             const Interval x = f == Fn::fact ? add(X, Interval::point(Rational(1))) : X;
             if (has_nonpositive_integer(x)) warn("may be evaluated at a pole of Γ");
             return {Interval::top(), false};
+        }
+        case Fn::int64:
+        case Fn::binary64: {
+            // the conversion is monotone (truncation toward zero; rounding to nearest), and it
+            // saturates beyond the range -- where the step is inadmissible: an obligation
+            const Machine m = f == Fn::int64 ? Machine::int64 : Machine::binary64;
+            const Interval range = machine_interval(m);
+            // (whether X is within the range is an obligation of the analysis: mdf/contract.hpp)
+            const Interval in = X.meet(range);
+            if (in.is_empty()) return {Interval::empty(), true};
+            auto conv = [&](const Bound& b) -> Bound {
+                if (!b.finite()) return b;
+                const Number v = to_machine(Number(b.value), m).value;
+                const Rational q = v.exact() ? *v.exact() : *Rational::from_double(v.to_double());
+                return Bound::closed(q);
+            };
+            return {Interval(conv(in.lo()), conv(in.hi())), true};
+        }
+        case Fn::quot: {
+            const Interval& Y = a[1].range;
+            if (Y.contains(Rational())) {
+                warn("may divide by zero");
+                return {Interval::top(), exact_args};
+            }
+            const Interval q = mul(X, recip(Y));
+            Interval r = monotone_exact(q, [](const Rational& v) { return v.sign() < 0 ? v.ceil() : v.floor(); });
+            if (!exact_args) r = add(r, Interval::closed(Rational(-1), Rational(1))).round_outward();
+            return {r, exact_args};
         }
     }
     return {Interval::top(), false};

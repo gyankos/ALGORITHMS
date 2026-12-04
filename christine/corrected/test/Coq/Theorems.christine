@@ -133,7 +133,7 @@ Qed.
 
 Print mult_comm.
 
-Axiom le_trans : forall n m p, le n m -> le m p -> le n p.
+(* le_trans is the prelude's axiom (the original declared it again here: a name is defined once) *)
 
 Print le_trans.
 

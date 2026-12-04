@@ -15,6 +15,7 @@
 #include <cstdint>
 #include <chrono>
 #include <fstream>
+#include <unistd.h>
 #include <iostream>
 #include <sstream>
 
@@ -375,12 +376,48 @@ void test_repl() {
 
 void test_failing_proof() {
     std::string out;
-    const auto c = compile_module("Module Bad.\nInductive nat := | O | S (n : nat).\n"
-                                  "Theorem bad : forall n : nat, eq nat n O.\nProof.\nintro n.\nreflexivity.\nQed.\n",
+    const auto c = compile_module("Module Bad.\nInductive pnat := | PO | PS (n : pnat).\n"
+                                  "Theorem bad : forall n : pnat, eq pnat n PO.\nProof.\nintro n.\nreflexivity.\nQed.\n",
                                   out);
     check(!c.ok, "a wrong proof fails");
     check(c.error.find("tactic_error") != std::string::npos, "with a tactic error: " + c.error);
     check(out.find("Tactic error in bad at 'reflexivity'") != std::string::npos, "and says where: " + out);
+}
+
+/// A name is defined once: redefining one of the prelude's, of an imported library module's, or one
+/// of the module's own fails; two imported modules defining one name clash; and a module means the
+/// same whoever imports it (it sees its own imports only)
+void test_redefinition() {
+    auto error_of = [](const std::string& src, const Paths& paths = Paths::standard()) {
+        std::string out;
+        const auto c = compile_module(src, out, paths);
+        return c.ok ? std::string() : c.error;
+    };
+    auto has = [](const std::string& e, const std::string& what) { return e.find(what) != std::string::npos; };
+    std::string e = error_of("Module R1.\nDefinition plus (n : nat) : nat := n.\n");
+    check(has(e, "redefinition") && has(e, "Coq"), "redefining the prelude's plus fails: " + e);
+    e = error_of("Module R2.\nDefinition f (n : nat) : nat := n.\nDefinition f (n : nat) : nat := Zero.\n");
+    check(has(e, "redefinition") && has(e, "twice"), "defining f twice fails: " + e);
+    e = error_of("Module R3.\nImport Data.Bin.\nDefinition bleb (n : nat) : nat := n.\n");
+    check(has(e, "redefinition") && has(e, "Data.Bin"), "redefining a library module's name fails: " + e);
+    e = error_of("Module R4.\nInductive nat : Set := | Zip : nat.\n");
+    check(has(e, "redefinition"), "redefining a type of the prelude fails: " + e);
+    check(error_of("Module R5.\nImport Data.Bin.\nImport Data.Z.\nImport Data.Float.\nDefinition mine (n : nat) : nat := n.\n").empty(),
+          "the library's modules load together, with a new name");
+    // two modules of one name: a clash; a module using a name it does not import: an error
+    const fs::path tmp = fs::temp_directory_path() / ("christine-clash-" + std::to_string(::getpid()));
+    fs::create_directories(tmp);
+    auto write = [&](const std::string& name, const std::string& text) { std::ofstream(tmp / (name + ".christine")) << text; };
+    write("ClashA", "Module ClashA.\nDefinition same (n : nat) : nat := n.\nDefinition helper (n : nat) : nat := Succ n.\n");
+    write("ClashB", "Module ClashB.\nDefinition same (n : nat) : nat := Zero.\n");
+    write("UsesHelper", "Module UsesHelper.\nDefinition twice (n : nat) : nat := helper (helper n).\n");
+    Paths paths = Paths::standard();
+    paths.dirs.insert(paths.dirs.begin(), tmp.string());
+    e = error_of("Module R6.\nImport ClashA.\nImport ClashB.\n", paths);
+    check(has(e, "name_clash") && has(e, "same"), "two imported modules defining one name clash: " + e);
+    e = error_of("Module R7.\nImport ClashA.\nImport UsesHelper.\n", paths);
+    check(!e.empty(), "a module using a name it does not import does not load, whatever its importer imported before");
+    fs::remove_all(tmp);
 }
 
 // ---------------------------------------------------------------- the head reduction on the library
@@ -463,6 +500,7 @@ int main(int argc, char** argv) {
         test_typechecker();
         test_repl();
         test_failing_proof();
+        test_redefinition();
         test_head_reduction();
         test_prover();
     });

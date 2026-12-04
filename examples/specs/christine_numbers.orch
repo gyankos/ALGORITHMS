@@ -1,0 +1,50 @@
+// The default mappings at Christine's boundary, end to end: a service's numbers passed to
+// functions on Data.Bin's binary naturals and Data.Z's integers, and their results read back as
+// numbers -- in the simulation and in the generated C++ alike (mdf::christine_value,
+// mdf::number_value; tests/test_caf.sh compares the two).
+//   - Num.badd, Num.bmul: an INTEGER becomes a bin (floor(max(0, x))): 3 + 1, 6 * 7
+//   - Num.zdist: two INTEGERs become z (toward zero): -2 - 3 = -5, a negative result read back
+// (Data.Float's `float` maps the same way -- the nearest binary64 --, but its functions are too large
+// for the While extraction of Christine today: see docs/libraries/christine.md.)
+architecture ChristineNumbers;
+
+christine {
+Module Num.
+
+Import Data.Bin.
+Import Data.Z.
+
+Definition badd (a : bin) (b : bin) : bin := add a b.
+Definition bmul (a : bin) (b : bin) : bin := mul a b.
+Definition zdist (a : z) (b : z) : z := zsub a b.
+}
+
+location L {
+  var sum : INTEGER = 0 in [0, 1000];
+  var dist : INTEGER = 0 in [-1000, 1000];
+}
+
+service Calc at L {
+  function naturals(a : INTEGER, b : INTEGER) -> INTEGER
+    requires a in [0, 3];
+    requires b in [0, 3];
+  {
+    sum := max(min(Num.badd(a, b) + Num.bmul(6, 7), 1000), 0);
+    return sum;
+  }
+  function integers(a : INTEGER, b : INTEGER) -> INTEGER
+    requires a in [-2, 1];
+    requires b in [1, 3];
+  {
+    dist := max(min(Num.zdist(a, b), 1000), -1000);
+    return dist;
+  }
+}
+
+intent n : Calc.naturals(3, 1);
+intent i : Calc.integers(-2, 3);
+
+// for every argument in the contracts (the parametric runs compute the Christine functions exactly,
+// case by case): the bin and z results are the numbers' sums and differences
+property sums : always [return Calc.naturals] { L.sum == Calc.naturals.a + Calc.naturals.b + 42 };
+property differs : always [return Calc.integers] { L.dist == Calc.integers.a - Calc.integers.b };

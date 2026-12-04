@@ -175,6 +175,10 @@ public:
     /// exact tower (`arithmetic exact;`).  Applies to the registers declared before and after.
     void arithmetic(bool machine);
     bool machine_arithmetic() const noexcept { return machine_; }
+    /// the numbers register x holds (as arithmetic() and exact_numbers() made them)
+    mdf::Machine machine(nat x) const { return arch_.registers()[x].machine; }
+    /// every register's name and kind
+    const amb::RegisterTable& registers() const noexcept { return arch_.registers(); }
     /// a register that holds exact numbers whatever the arithmetic (a Christine natural)
     void exact_numbers(nat x) { exact_regs_.insert(x); apply_machine(x, types_.count(x) ? types_.at(x) : NativeType::STRING); }
 

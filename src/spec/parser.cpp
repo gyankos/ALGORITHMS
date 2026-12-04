@@ -960,6 +960,7 @@ private:
             e.kids.push_back(factor());
         } else if (peek().kind == Token::Kind::number) {
             e.kind = Expr::Kind::number;
+            e.decimal = toks_[p_].text.find('.') != std::string::npos;
             e.value = decimal(toks_[p_++].text);
         } else if (is_id() && qualified_call()) {
             // ID ('.' ID)* '(': a function of the language, or of a Christine module (M.f)

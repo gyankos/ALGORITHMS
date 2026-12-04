@@ -12,15 +12,17 @@
 //    their interval abstraction (the Galois connection between sets of stores and boxes): an
 //    over-approximation of compatibility and an under-approximation of implication, both sound.
 //    The variables' ranges (the contracts) are part of the theory.
-//  * Poly-DECLARE.  A step may have several constituents: steps of different activities may
-//    happen together, and a precedence is not released by a target in the same step.  Not every
-//    short-circuit of DECLAREd survives this.  The ones that rest on non-simultaneity are applied
-//    only when the theory says the two atoms cannot share a step:
-//      - ChainResponse(a, b) ∧ ChainResponse(a, c) ⇒ Absence(a)   (b, c not in one step);
-//      - a cycle of Responses ⇒ its atoms absent                   (some edge's atoms not in one step);
-//      - Precedence(a, b) is true when every b is an a              (monadic only);
-//      - Init(a) ∧ Init(b) ⇒ ⊥, End(a) ∧ End(b) ⇒ ⊥                 (a, b not in one step).
-//    The others are pure LTLf and hold in both readings: absences propagating backwards through
+//  * Poly-DECLARE.  A step may have several constituents, each with its own data: steps of any
+//    activities may happen together, and a precedence is not released by a target in the same
+//    step.  So no short-circuit of DECLAREd applies -- each rests on non-simultaneity -- and with
+//    `polyadic` none is applied, whatever their data, and nothing is derived: only the blatant
+//    contradictions are reported (a requirement and its negation: Existence(a) and Absence(a)),
+//    the rest is left to the requirements' graph.  Not applied:
+//      - ChainResponse(a, b) ∧ ChainResponse(a, c) ⇒ Absence(a);
+//      - a cycle of Responses ⇒ its atoms absent;
+//      - Precedence(a, b) is true when every b is an a;
+//      - Init(a) ∧ Init(b) ⇒ ⊥, End(a) ∧ End(b) ⇒ ⊥.
+//    In the monadic reading, besides these, what is pure LTLf: absences propagating backwards through
 //    Response, ChainResponse, AltResponse and RespExistence and forwards through Precedence,
 //    presences the other way, ChainResponse cycles, AltResponse(a, b) with every a a b, Choice,
 //    NotCoExistence and NotSuccession with a response.  A cycle of Precedences forces its atoms
@@ -89,6 +91,7 @@ struct Result {
     std::vector<Hml> requirements;     ///< what they reduce to (HML and Declare, as users write them)
     std::vector<std::string> log;      ///< the short-circuits found, in order
     std::size_t atoms = 0, before = 0, after = 0, theory_questions = 0;
+    bool polyadic = false;             ///< read as Poly-DECLARE (no short-circuit rule)
     std::string to_string() const;
 };
 

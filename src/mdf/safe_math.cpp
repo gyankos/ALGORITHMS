@@ -269,7 +269,8 @@ const Info INFO[] = {
     {Fn::csc, "csc", 1},     {Fn::asin, "asin", 1},     {Fn::acos, "acos", 1},   {Fn::atan, "atan", 1},
     {Fn::atan2, "atan2", 2}, {Fn::sinh, "sinh", 1},     {Fn::cosh, "cosh", 1},   {Fn::tanh, "tanh", 1},
     {Fn::asinh, "asinh", 1}, {Fn::acosh, "acosh", 1},   {Fn::atanh, "atanh", 1}, {Fn::hypot, "hypot", 2},
-    {Fn::gamma, "gamma", 1}, {Fn::fact, "fact", 1},
+    {Fn::gamma, "gamma", 1}, {Fn::fact, "fact", 1},     {Fn::int64, "int64", 1}, {Fn::binary64, "binary64", 1},
+    {Fn::quot, "quot", 2},
 };
 
 const Info& info(Fn f) {
@@ -611,6 +612,18 @@ Safe apply(Fn f, const std::vector<Number>& a, const MathConfig& cfg) {
             if (x.is_integer() && x.sign() < 0) return bad(zero_like(a), "factorial of a negative integer: pole of Γ");
             Safe s = apply(Fn::add, x, Number(1), cfg);
             return safe_gamma(s.value, cfg);
+        }
+        case Fn::int64: return to_machine(x, Machine::int64);
+        case Fn::binary64: return to_machine(x, Machine::binary64);
+        case Fn::quot: {
+            const Number& y = a[1];
+            if (y.is_zero()) return bad(zero_like(a), "division by zero");
+            if (auto qx = x.exact())
+                if (auto qy = y.exact()) {
+                    const Rational q = *qx / *qy;
+                    return ok(Number(BigInt::divmod_trunc(q.num(), q.den()).first));
+                }
+            return real(std::trunc(dx / y.to_double()));
         }
     }
     throw std::invalid_argument("unhandled Fn");

@@ -383,6 +383,38 @@ Env collect_local_names(const Module& m, Env env, const std::string& prefix = "l
     return env;
 }
 
+/// The names a module defines (its values, its types, their constructors and eliminators)
+std::vector<std::string> defined_names(const Module& m) {
+    std::vector<std::string> out;
+    for (const auto& d : m.decls) {
+        if (d.k == Decl::K::Value) out.push_back(d.name);
+        else if (d.k == Decl::K::Data) {
+            out.push_back(d.name);
+            for (const char* suffix : {"_ind", "_rect"}) out.push_back(d.name + suffix);
+            for (const auto& c : d.constructors) out.push_back(c.name);
+        } else if (d.k == Decl::K::InductiveDecl && d.inductive) {
+            out.push_back(d.inductive->name);
+            for (const char* suffix : {"_ind", "_rect"}) out.push_back(d.inductive->name + suffix);
+            for (const auto& c : d.inductive->constrs) out.push_back(c.name);
+        }
+    }
+    return out;
+}
+
+/// A name is defined once: a module may not define a name twice, nor one that the prelude or a
+/// module it imports defines (Matita and Coq let a later definition hide an earlier one, and then
+/// what a name means depends on what was loaded before; here it is an error).  The error, if any.
+std::optional<std::string> redefinition(const Module& m, const Env& env, const std::string& module) {
+    if (options().original_desugaring) return std::nullopt;  // (the original's behaviour, for the golden tests)
+    std::set<std::string> seen;
+    for (const auto& n : defined_names(m)) {
+        if (!seen.insert(n).second) return "{:redefinition, \"" + n + "\", \"" + module + "\", \"defined twice in " + module + "\"}";
+        if (const auto* where = env.name_to_mod.get(n))
+            return "{:redefinition, \"" + n + "\", \"" + module + "\", \"already defined in " + (*where == "local" ? std::string("this module") : *where) + "\"}";
+    }
+    return std::nullopt;
+}
+
 /// populate_local_env: the error (tactic_error), or the environment
 std::variant<Env, std::string> populate_local_env(const Module& m, Env acc, std::string& out, const std::optional<std::string>& prefix = std::nullopt) {
     auto full = [&](const std::string& n) { return prefix ? *prefix + "." + n : n; };
@@ -521,29 +553,95 @@ std::variant<Env, std::string> resolve_imports(const Module& m, const Env& env, 
         auto r = load_module_to_env("Coq", acc, loaded, paths, out);
         if (auto* e = std::get_if<Env>(&r)) {
             acc = *e;
-            loaded.insert("Coq");
+            if (options().original_desugaring) loaded.insert("Coq");
         } else if (std::get<std::string>(r) != ":module_not_found") {
             return std::get<std::string>(r);
         }
     }
+    std::set<std::string> merged;
     for (const auto& d : m.decls) {
         if (d.k != Decl::K::Import) continue;
+        if (!merged.insert(d.name).second) continue;
         auto r = load_module_to_env(d.name, acc, loaded, paths, out);
         if (auto* e = std::get_if<std::string>(&r)) return "{:failed_to_import, \"" + d.name + "\", " + *e + "}";
         acc = std::get<Env>(r);
-        loaded.insert(d.name);
+        if (options().original_desugaring) loaded.insert(d.name);
     }
     return acc;
 }
 
+/// env with the definitions of a module's environment added: every name keeps one meaning -- a
+/// short name two modules define is a clash, an error
+std::variant<Env, std::string> merge(Env acc, const Env& add, const std::string& mod) {
+    for (const auto& [n, m] : add.name_to_mod.map()) {
+        if (const auto* had = acc.name_to_mod.get(n)) {
+            if (*had != m)
+                return "{:name_clash, \"" + n + "\", \"" + (*had == "local" ? std::string("this module") : *had) + "\", \"" + m +
+                       "\", \"importing " + mod + "\"}";
+            continue;
+        }
+        acc.name_to_mod.put(n, m);
+    }
+    for (const auto& [n, v] : add.defs.map())
+        if (!acc.defs.get(n)) acc.defs.put(n, v);
+    for (const auto& [n, v] : add.global_ctx.map())
+        if (!acc.global_ctx.get(n)) acc.global_ctx.put(n, v);
+    for (const auto& [n, v] : add.env.map())
+        if (!acc.env.get(n)) acc.env.put(n, v);
+    auto items = add.ctx.items();
+    for (auto it = items.rbegin(); it != items.rend(); ++it)
+        if (!acc.ctx.find(it->first)) acc.ctx = acc.ctx.push(it->first, it->second);
+    return acc;
+}
+
+/// the modules loaded, each in an environment of its own (the prelude and its own imports): its
+/// names mean the same whoever imports it (by path, with the source it was read from)
+struct Cached {
+    std::string source;
+    Env env;
+};
+std::map<std::string, Cached>& module_cache() {
+    thread_local std::map<std::string, Cached> c;
+    return c;
+}
+
 std::variant<Env, std::string> load_module_to_env(const std::string& mod, const Env& env, const Loaded& loaded, const Paths& paths, std::string& out) {
-    if (loaded.contains(mod)) return env;
+    if (loaded.contains(mod)) {
+        if (options().original_desugaring || mod == "Coq") return env;
+        return std::string("{:import_cycle, \"" + mod + "\"}");
+    }
     auto path = find_module_path(mod, paths);
     if (!path) return std::string(":module_not_found");
     const std::string source = read_file(*path);
     Loaded inner = loaded;
     inner.insert(mod);
     try {
+        if (!options().original_desugaring) {
+            // the module alone, then joined to env
+            const std::string key = *path + "|" + mod;
+            if (auto it = module_cache().find(key); it != module_cache().end() && it->second.source == source) return merge(env, it->second.env, mod);
+            auto lexed = lex(source);
+            if (auto* e = std::get_if<std::string>(&lexed)) return "{:error, {:error, \"" + *e + "\"}}";
+            auto p = parse_module(layout(std::get<std::vector<Token>>(lexed)));
+            if (!p.ok) return "{:error, {:error, " + p.error + "}}";
+            Env own;
+            own.deadline = env.deadline;
+            own.verbose = env.verbose;
+            auto r = resolve_imports(p.module, own, loaded, paths, out);  // (it adds the module to the ancestors)
+            if (auto* e = std::get_if<std::string>(&r)) return "{:error, {:error, " + *e + "}}";
+            if (auto err = redefinition(p.module, std::get<Env>(r), mod)) return "{:error, " + *err + "}";
+            const Env with_locals = collect_local_names(p.module, std::get<Env>(r), mod);
+            const Module desugared = desugar(p.module, with_locals);
+            auto done = populate_local_env(desugared, with_locals, out, mod);
+            if (auto* e = std::get_if<std::string>(&done)) return *e;
+            Env result = std::get<Env>(done);
+            // checked as a module compiled alone is (christine/christine.hpp: check_module)
+            if (auto err = check_module(desugared, result)) return "{:type_error, " + *err + "}";
+            result.deadline.reset();
+            result.last_decl.reset();
+            module_cache()[key] = Cached{source, result};
+            return merge(env, result, mod);
+        }
         auto lexed = lex(source);
         if (auto* e = std::get_if<std::string>(&lexed)) return "{:error, {:error, \"" + *e + "\"}}";
         auto p = parse_module(layout(std::get<std::vector<Token>>(lexed)));
@@ -571,6 +669,12 @@ Paths Paths::standard() {
             if (c == std::string::npos) break;
             from = c + 1;
         }
+    }
+    // the corrected library first (a name is defined once: christine/corrected replaces the
+    // original's modules that redefine the prelude's names), then the original's
+    if (!options().original_desugaring) {
+        p.dirs.push_back(std::string(CHRISTINE_DIR) + "/corrected/lib");
+        p.dirs.push_back(std::string(CHRISTINE_DIR) + "/corrected/test");
     }
     p.dirs.push_back(std::string(CHRISTINE_DIR) + "/lib");
     p.dirs.push_back(std::string(CHRISTINE_DIR) + "/test");
@@ -604,6 +708,10 @@ Compiled compile_module(const std::string& source, std::string& out, const Paths
     auto r = resolve_imports(p.module, env, {}, paths, out);
     if (auto* e = std::get_if<std::string>(&r)) {
         c.error = *e;
+        return c;
+    }
+    if (auto err = redefinition(p.module, std::get<Env>(r), p.module.name.empty() ? "this module" : p.module.name)) {
+        c.error = *err;
         return c;
     }
     env = collect_local_names(p.module, std::get<Env>(r));
@@ -987,6 +1095,7 @@ ScriptState execute(const std::string& script, std::size_t upto, const Paths& pa
         Module m;
         m.name = "Script";
         m.decls = p.decls;
+        if (auto err = redefinition(m, env, "the script")) return *err;
         const Env with = collect_local_names(m, env);
         const Module d = desugar(m, with);
         if (auto err = check_module(d, with)) return *err;
@@ -1048,6 +1157,11 @@ ScriptState execute(const std::string& script, std::size_t upto, const Paths& pa
                         break;
                     }
                     const std::string name = p.decls[0].name;
+                    if (!options().original_desugaring)
+                        if (const auto* where = env.name_to_mod.get(name)) {
+                            err = name + " is already defined" + (*where == "local" ? std::string() : " in " + *where) + ": a name is defined once";
+                            break;
+                        }
                     target = desugar_expression(p.decls[0].type, env);
                     const T sort = infer(env, target);
                     if (sort && sort->k == Node::K::Error) {

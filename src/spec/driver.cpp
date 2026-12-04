@@ -41,6 +41,7 @@
 #include "onto/services.hpp"
 #include "onto/similarity.hpp"
 #include "spec/spec.hpp"
+#include "spec/machine_ops.hpp"
 #include "spec/latex.hpp"
 #include "ambient/deadcode.hpp"
 #include "spec/bisim.hpp"
@@ -375,13 +376,13 @@ struct Builder {
         error(line, "record " + t.name + " (concept " + r.concept_name + ") has no native field \"" + *t.field + "\"");
     }
 
-    mdf::Expr expr(const Scope& sc, const Expr& e) const {
+    mdf::Expr code(const Scope& sc, const Expr& e) const {
         switch (e.kind) {
             case Expr::Kind::number: return mdf::Num(mdf::Number(e.value));
             case Expr::Kind::target: return mdf::Var(reg(sc, e.target, e.line));
-            case Expr::Kind::neg: return -expr(sc, e.kids[0]);
+            case Expr::Kind::neg: return -code(sc, e.kids[0]);
             case Expr::Kind::binary: {
-                mdf::Expr a = expr(sc, e.kids[0]), b = expr(sc, e.kids[1]);
+                mdf::Expr a = code(sc, e.kids[0]), b = code(sc, e.kids[1]);
                 switch (e.op) {
                     case '+': return a + b;
                     case '-': return a - b;
@@ -413,7 +414,7 @@ struct Builder {
                     return mdf::Var(reg(sc, t, e.line));
                 }
                 std::vector<mdf::Expr> args;
-                for (const auto& k : e.kids) args.push_back(expr(sc, k));
+                for (const auto& k : e.kids) args.push_back(code(sc, k));
                 if (e.ext) return mdf::call(e.ext, std::move(args));
                 for (const mdf::Fn f : mdf::all_fns())
                     if (e.target.name == mdf::fn_name(f)) {
@@ -427,21 +428,21 @@ struct Builder {
         return mdf::Int(0);
     }
 
-    mdf::BExpr cond(const Scope& sc, const Cond& c) const {
+    mdf::BExpr cond_code(const Scope& sc, const Cond& c) const {
         switch (c.kind) {
             case Cond::Kind::tt: return mdf::tt();
             case Cond::Kind::ff: return mdf::ff();
-            case Cond::Kind::negation: return mdf::Not(cond(sc, c.kids[0]));
+            case Cond::Kind::negation: return mdf::Not(cond_code(sc, c.kids[0]));
             case Cond::Kind::conjunction:
             case Cond::Kind::disjunction: {
-                mdf::BExpr b = cond(sc, c.kids[0]);
+                mdf::BExpr b = cond_code(sc, c.kids[0]);
                 for (std::size_t i = 1; i < c.kids.size(); ++i)
-                    b = c.kind == Cond::Kind::conjunction ? (b && cond(sc, c.kids[i])) : (b || cond(sc, c.kids[i]));
+                    b = c.kind == Cond::Kind::conjunction ? (b && cond_code(sc, c.kids[i])) : (b || cond_code(sc, c.kids[i]));
                 return b;
             }
-            case Cond::Kind::member: return A::in_interval(expr(sc, c.sides[0]), c.range);
+            case Cond::Kind::member: return A::in_interval(code(sc, c.sides[0]), c.range);
             case Cond::Kind::compare: {
-                mdf::Expr a = expr(sc, c.sides[0]), b = expr(sc, c.sides[1]);
+                mdf::Expr a = code(sc, c.sides[0]), b = code(sc, c.sides[1]);
                 if (c.op == "<") return mdf::lt(a, b);
                 if (c.op == "<=") return mdf::le(a, b);
                 if (c.op == "==") return mdf::eq(a, b);
@@ -451,6 +452,36 @@ struct Builder {
             }
         }
         return mdf::tt();
+    }
+
+    /// The kind of numbers a name of the scope holds (spec/machine_ops.hpp), when the data are the
+    /// machine's: every operation is then typed as C++ types it
+    std::optional<machine::KindOf> kinds(const Scope& sc) const {
+        if (!s || !spec.machine_arithmetic) return std::nullopt;
+        return machine::KindOf([this, &sc](const Target& t) {
+            try {
+                return kind(reg(sc, t, 0));
+            } catch (const std::exception&) {
+                return machine::Kind::exact;  // a record, a name of something else: no number
+            }
+        });
+    }
+    machine::Kind kind(nat x) const {
+        switch (s->machine(x)) {
+            case mdf::Machine::int64: return machine::Kind::int64;
+            case mdf::Machine::binary64: return machine::Kind::binary64;
+            default: return machine::Kind::exact;
+        }
+    }
+    /// e as the data's semantics computes it (stored into `store`, if any)
+    mdf::Expr expr(const Scope& sc, const Expr& e, std::optional<nat> store = std::nullopt) const {
+        const auto k = kinds(sc);
+        if (!k) return code(sc, e);
+        return code(sc, machine::typed(e, *k, store ? std::optional(kind(*store)) : std::nullopt));
+    }
+    mdf::BExpr cond(const Scope& sc, const Cond& c) const {
+        const auto k = kinds(sc);
+        return cond_code(sc, k ? machine::typed(c, *k) : c);
     }
 
     S::Value value(const Scope& sc, const Expr& e) const {
@@ -479,10 +510,11 @@ struct Builder {
         switch (st.kind) {
             case Statement::Kind::skip: return S::stm(A::skip());
             case Statement::Kind::assign: {
-                A::Stm a = A::assign(reg(sc, *st.target, st.line), expr(sc, st.value));
+                const nat x = reg(sc, *st.target, st.line);
+                A::Stm a = A::assign(x, expr(sc, st.value, x));
                 // a verified private function's call: its certified cost, in its arguments
                 a.bound = st.bound;
-                for (const auto& x : st.bound_args) a.bound_args.push_back(expr(sc, x));
+                for (const auto& b : st.bound_args) a.bound_args.push_back(code(sc, b));
                 a.bound_reason = st.bound_reason;
                 return S::stm(a);
             }
@@ -504,7 +536,7 @@ struct Builder {
             case Statement::Kind::loop: {
                 S::SStm l = S::loop(cond(sc, st.cond), statements(sc, st.body));
                 l.bound = st.bound;
-                for (const auto& a : st.bound_args) l.bound_args.push_back(expr(sc, a));
+                for (const auto& a : st.bound_args) l.bound_args.push_back(code(sc, a));
                 l.bound_reason = st.bound_reason;
                 return l;
             }
@@ -1946,6 +1978,10 @@ Report run_checked(const Specification& spec, const RunOptions& opt) {
         b.build(all);
         arch = s.lower();
         rep.composed = true;
+        for (nat x = 0; x < arch.registers().size(); ++x) {
+            const mdf::Machine m = arch.registers()[x].machine;
+            rep.machine_kinds[arch.registers()[x].name] = m == mdf::Machine::int64 ? 1 : m == mdf::Machine::binary64 ? 2 : 0;
+        }
     } catch (const std::exception& e) {
         rep.errors.push_back(std::string("composition refused: ") + e.what());
     }

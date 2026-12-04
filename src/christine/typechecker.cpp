@@ -1145,12 +1145,32 @@ std::optional<std::pair<T, T>> unwrap_eq(const T& term) {
     return std::make_pair(total[total.size() - 2], total.back());
 }
 
+namespace {
+/// an error anywhere in a type (an unbound name under a binder: λ n. helper n has the type
+/// Π n. error(unbound: helper))
+const Node* error_in(const T& t, int depth = 0) {
+    if (!t || depth > 10000) return nullptr;
+    if (is(t, Node::K::Error)) return t.get();
+    for (const T* k : {&t->a, &t->b})
+        if (auto x = error_in(*k, depth + 1)) return x;
+    for (const auto& k : t->args)
+        if (auto x = error_in(k, depth + 1)) return x;
+    for (const auto& [n, k] : t->decls)
+        if (auto x = error_in(k, depth + 1)) return x;
+    return nullptr;
+}
+}  // namespace
+
 std::optional<std::string> check_module(const Module& m, const Env& env) {
     for (const auto& d : m.decls) {
         if (d.k == Decl::K::InductiveDecl) infer(env, inductive(d.inductive));
         if (d.k == Decl::K::Value) {
             const T ty = infer(env, d.expr);
             if (is(ty, Node::K::Error)) return ty->str;
+            // (the original accepts a definition whose body names something undefined: its meaning
+            // would then be whatever its importer defines under that name)
+            if (!options().original_desugaring)
+                if (const Node* x = error_in(ty)) return "{:in_definition, \"" + d.name + "\", " + x->str + "}";
         }
     }
     return std::nullopt;

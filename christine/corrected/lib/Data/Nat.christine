@@ -1,0 +1,24 @@
+(* Natural numbers (Peano) for Christine.  The prelude defines nat (Zero, Succ), plus, minus, mult
+   and max; the original redefined them here, and a name is defined once: these are the prelude's,
+   with a test and theorems about them. *)
+
+Module Data.Nat.
+
+Definition Nat := nat.
+
+Definition isZero (n: nat) : bool :=
+  match n with
+  | Zero => true
+  | Succ _ => false
+  end.
+
+import Data.Eq.
+
+Definition plus_zero_n (n: nat) : Eq nat (plus Zero n) n :=
+  Refl nat n n.
+
+Definition plus_n_zero (n: nat) : Eq nat (plus n Zero) n :=
+  match n with
+  | Zero => Refl nat Zero Zero
+  | Succ k => cong nat nat (fun (x: nat) => Succ x) (plus k Zero) k (plus_n_zero k)
+  end.

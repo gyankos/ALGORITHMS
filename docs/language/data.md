@@ -30,23 +30,44 @@ The full table, the tolerance rules and the interpreter are in the
 
 ## Machine numbers, by default
 
-An `INTEGER` is a 64-bit two's-complement integer and a `DOUBLE` an IEEE-754 binary64, as the
-generated C++ holds them; the verification, the simulation and the C++ agree on every value
-(`mdf::to_machine`, used by all three). Expressions are computed exactly; a value is converted when
-it is stored:
+An `INTEGER` is a 64-bit two's-complement integer and a `DOUBLE` an IEEE-754 binary64, and **every
+operation is the machine's, as in C++**. The verification, the simulation, the symbolic runs and the
+generated C++ compute the same thing by construction: before any of them sees an expression, each
+operation's conversion is made explicit in it (`spec/machine_ops.hpp`), with three functions of the
+language — `int64(e)`, `binary64(e)` and `quot(a, b)` — that you may also write yourself.
 
-* into an `INTEGER`: truncated toward zero (C++'s conversion, and its integer division); beyond
-  [−2⁶³, 2⁶³ − 1] — undefined behaviour in C++ — the step is **inadmissible**, the value
-  saturated at the limit, and the generated code reports a runtime error;
-* into a `DOUBLE`: rounded to the nearest binary64 (ties to even, correctly rounded from the exact
-  value, so `1/10` becomes the binary64 0.1, not 1/10); beyond the largest finite value, the step
-  is inadmissible and the value saturated (never an infinity).
+* **The type of an operation** is that of its operands, as C++ types it: two `INTEGER`s give an
+  `INTEGER`; an `INTEGER` with a `DOUBLE` gives a `DOUBLE`, the `INTEGER` converted first; `2` is an
+  `INTEGER` literal and `2.0` or `0.1` a `DOUBLE` one (rounded to the nearest binary64, as the
+  compiler rounds it). `sqrt`, `exp`, `pow`, `sin`, … are `DOUBLE` functions (C++'s `std::sqrt(int)`
+  converts its argument); `abs`, `min`, `max`, `floor`, `idiv`, `mod`, … keep their operands' type.
+* **An `INTEGER` operation** is exact when its result is within [−2⁶³, 2⁶³ − 1]; beyond — undefined
+  behaviour in C++ — the step is **inadmissible**, the value saturated, and the generated code
+  reports a runtime error. `/` between `INTEGER`s is C++'s: truncated toward zero, so `7 / 2 * 2`
+  is 6.
+* **A `DOUBLE` operation** is its exact result rounded once to the nearest binary64 (ties to
+  even) — which is what IEEE 754 defines `+ − × / √` to be, so `0.1 + 0.2` is the binary64
+  0.30000000000000004 —; the other functions are computed in double and rounded once. Beyond the
+  largest finite value the step is inadmissible (never an infinity, never a NaN).
+* **A store** converts as C++ converts: into an `INTEGER`, truncated toward zero; into a `DOUBLE`,
+  rounded to the nearest binary64; the same range checks.
+* **Comparisons** are exact, between the values so computed (an `INTEGER` compared with a `DOUBLE`
+  is converted, as in C++).
+* An operation with an **exact** operand — a variable of `arithmetic exact;`, a Christine value —
+  is exact.
 
-So **the contracts must prove that nothing overflows**: every store into an `INTEGER` or a `DOUBLE`
-is an obligation of the interval analysis, beside the invariants. A counter needs a bound —
-`var frames : INTEGER = 0 in [0, 1000000];` and `frames := min(frames + 1, 1000000);` — and a function
-whose result is stored needs one too: its `ensures`, or what the analysis infers from its body
-(callees first). `0 in [0, inf)` is not enough any more: that is the exact tower's range.
+So **the contracts must prove that nothing overflows**, operation by operation: every store into an
+`INTEGER` or a `DOUBLE`, and every operation inside an expression, is an obligation of the interval
+analysis, beside the invariants (`unproven: Calc.run: no overflow of Calc.run.a*Calc.run.b` when
+`min(a * b, 100)` multiplies two numbers up to 10¹⁰: the product overflows before `min` bounds it).
+A counter needs a bound — `var frames : INTEGER = 0 in [0, 1000000];` and
+`frames := min(frames + 1, 1000000);` — and a function whose result is stored needs one too: its
+`ensures`, or what the analysis infers from its body (callees first). `0 in [0, inf)` is not enough
+any more: that is the exact tower's range.
+
+The symbolic runs (for every value of the parameters) convert the same way, by cases: an integer
+expression within the range is kept, beyond it saturates; an integer within ±2⁵³ is a binary64
+exactly; any other rounding is over-approximated by a fresh symbol, and the report says so.
 
 `arithmetic exact;` asks for the exact tower instead: unbounded integers and rationals, as
 before; numbers that grow without bound (Peano naturals from Christine, counters of a simulation

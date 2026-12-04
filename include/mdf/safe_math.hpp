@@ -69,6 +69,9 @@ enum class Fn {
     asin, acos, atan, atan2,      // atan2(y, x)
     sinh, cosh, tanh, asinh, acosh, atanh,
     hypot, gamma, fact,           // fact(x) = x! = Γ(x+1)
+    // the machine's operations (spec/machine_ops.hpp makes them explicit): a value as C++ holds it
+    int64, binary64,              // to_machine(x, int64), to_machine(x, binary64)
+    quot,                         // C++'s integer division: truncated toward zero
 };
 
 /// Identifier of a function ("sqrt", "atan2", …; "add", "div", … for the operators).

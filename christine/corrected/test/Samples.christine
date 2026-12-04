@@ -1,0 +1,47 @@
+(* Christine Samples ported from frank.ml.  Its own booleans, naturals and unit are named apart from
+   the prelude's (SFalse, SZero, splus, stt, …): a name is defined once. *)
+
+Module Samples.
+
+Inductive Bool :=
+| SFalse
+| STrue.
+
+Inductive Nat :=
+| SZero
+| SSucc (n: Nat).
+
+Definition splus (m: Nat) (n: Nat) : Nat :=
+  match m with
+  | SZero => n
+  | SSucc k => SSucc (splus k n)
+  end.
+
+Inductive Tree (A: Type) :=
+| Leaf
+| Node (v: A) (l: Tree A) (r: Tree A).
+
+Inductive Empty := .
+
+Inductive Unit := stt.
+
+(* W-types *)
+Inductive W (A: Type) (B: forall (x: A), Type) :=
+| Sup (x: A) (f: forall (y: B x), W A B).
+
+(* Nat as W-type *)
+(* A = Bool, B SFalse = Empty, B STrue = Unit *)
+Definition B_nat (b: Bool) : Type :=
+  match b with
+  | SFalse => Empty
+  | STrue => Unit
+  end.
+
+Inductive WNat :=
+| mkWNat (w: W Bool B_nat).
+
+Definition zero_w : W Bool B_nat :=
+  Sup Bool B_nat SFalse (fun (e: Empty) => match e with end).
+
+Definition succ_w (n: W Bool B_nat) : W Bool B_nat :=
+  Sup Bool B_nat STrue (fun (u: Unit) => n).

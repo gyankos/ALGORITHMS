@@ -2,8 +2,8 @@
    computes with (a 53-bit product by reflexivity in about a second, where Peano numerals would
    take 2^53 steps).  Least significant bit first: B1 (B0 (B1 BZ)) is 5.  A number may carry
    leading zeros (B0 BZ is 0 too): the functions read values, `norm` strips them, `eqb` compares
-   values.  Its names avoid the prelude's (Coq.leb is on Peano numbers: bleb is on these), as a
-   module's global names are resolved where it is imported.  Every function is structurally recursive (checked total by the kernel); shifts and
+   values.  Its names avoid the prelude's (Coq.leb is on Peano numbers: bleb is on these): a name
+   is defined once, a redefinition is an error.  Every function is structurally recursive (checked total by the kernel); shifts and
    sizes are counted in binary too.  The proofs at the end tie the numbers to Peano's (to_nat is
    a homomorphism of successor and addition) and prove addition commutative. *)
 

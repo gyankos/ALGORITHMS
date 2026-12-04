@@ -42,7 +42,10 @@ is not declared at all, gets a generated While body. How each part is chosen:
   read-modify-write: `old(x)` of a written variable captured inside the update, equalities as
   assignments clamped into the variables' invariants, the result in a local.
 * **Preconditions.** A parameter of an open API passed on unchanged inherits the callee's
-  `requires`.
+  `requires`. A generated function whose every call is constrained, `always [call S.f]
+  { S.f.p in I }`, gets `requires p in I`: the analyses assume it of every client (a property alone
+  is checked on the runs of the intents, not assumed of any client). With machine data this
+  matters: without it, `units + item.Qty` may overflow for some client, and is reported so.
 
 Each choice is recorded as a decision, and each impossibility as a failure (no caller, a cyclic
 order, contradictory data, a guard that is not visible, a fixed API without an argument, an

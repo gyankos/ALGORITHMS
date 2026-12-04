@@ -73,7 +73,7 @@ static void test_short_circuits() {
     // a cycle of precedences: no first step (in both readings)
     const std::vector<std::string> pre = {"Precedence(event \"a\", event \"b\")", "Precedence(event \"b\", event \"a\")", "Existence(event \"b\")"};
     CHECK(verdict(pre) == Verdict::unsatisfiable);
-    CHECK(verdict(pre, true) == Verdict::unsatisfiable);
+    CHECK(verdict(pre, true) != Verdict::unsatisfiable);  // (Poly-DECLARE: nothing derived; the graph decides)
     // Reducer's precedence rule made the activation of a precedence into a cycle absent: wrong
     const auto p2 = reducer::reduce(reqs({"Precedence(event \"a\", event \"b\")", "Precedence(event \"b\", event \"c\")",
                                           "Precedence(event \"c\", event \"b\")", "Existence(event \"a\")"}),
@@ -98,6 +98,11 @@ static void test_modulo_theories() {
     const std::vector<std::string> disjoint = {"Existence(event \"a\")", "ChainResponse(event \"a\", event \"b\" where { L.x > 5 })",
                                                "ChainResponse(event \"a\", event \"b\" where { L.x < 3 })"};
     CHECK(verdict(disjoint) == Verdict::unsatisfiable);
+    // Poly-DECLARE: no short-circuit rule, even when the data conflict (each constituent has its own)
+    const auto pd = reducer::reduce(reqs(disjoint, true), opts(true));
+    CHECK(pd.verdict != Verdict::unsatisfiable && pd.log.empty() && pd.to_string().find("no short-circuit rule applies") != std::string::npos);
+    // ... only A and ¬A
+    CHECK(verdict({"Existence(event \"a\")", "Absence(event \"a\")"}, true) == Verdict::unsatisfiable);
     CHECK(verdict(disjoint, false, true) == Verdict::unsatisfiable);  // intervals decide boxes exactly
     // they can: x > 5 and x > 3
     CHECK(verdict({"Existence(event \"a\")", "ChainResponse(event \"a\", event \"b\" where { L.x > 5 })",

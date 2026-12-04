@@ -2,6 +2,8 @@
 // GNU GPL v3 or later (see COPYING).
 #include "mdf/contract.hpp"
 
+#include <limits>
+
 #include <sstream>
 
 #include "mdf/fixed.hpp"
@@ -106,6 +108,7 @@ struct Analyzer {
     bool recording = true;
     std::map<nat, AbsStore> before;
     std::map<std::pair<nat, nat>, Obligation> obligations;
+    std::map<std::pair<nat, std::string>, Obligation> operations;  ///< (label, the operation's source)
     std::set<std::pair<nat, std::string>> warnings;
     std::set<nat> variables;
     nat label = 0;
@@ -136,6 +139,17 @@ struct Analyzer {
             const auto& v = std::get<Expr::Val>(n);
             args = {eval(v.lhs, s), eval(v.rhs, s)};
             f = v.op == Aop::sum ? Fn::add : (v.op == Aop::dif ? Fn::sub : Fn::mul);
+        }
+        if ((f == Fn::int64 || f == Fn::binary64) && recording) {
+            // the operation's result must be a machine number: an obligation
+            const Interval range = f == Fn::int64 ? Interval::closed(Rational(BigInt(std::numeric_limits<long long>::min())),
+                                                                     Rational(BigInt(std::numeric_limits<long long>::max())))
+                                                  : Interval::closed(-*Rational::from_double(std::numeric_limits<double>::max()),
+                                                                     *Rational::from_double(std::numeric_limits<double>::max()));
+            const auto& arg = std::get<Expr::App>(n).args[0];
+            auto [it, fresh] = operations.emplace(std::pair{label, to_source(arg)}, Obligation{label, 0, range, args[0].range, false});
+            if (!fresh) it->second.computed = it->second.computed.join(args[0].range);
+            it->second.proven = it->second.computed.leq(range);
         }
         std::vector<std::string> w;
         AbsVal r = abstract_apply(f, args, cfg, &w);
@@ -286,6 +300,10 @@ VerificationReport verify(const Program& p, const Contract& c, const MathConfig&
         r.obligations.push_back(o);
     }
     for (const auto& w : a.warnings) r.warnings.push_back(w);
+    for (auto& [k, o] : a.operations) {
+        r.verified = r.verified && o.proven;
+        r.operations.emplace_back(o, k.second);
+    }
     return r;
 }
 
@@ -295,6 +313,9 @@ std::string VerificationReport::to_string() const {
     for (const Obligation& o : obligations)
         os << "  label " << o.label << ": x" << o.var << " ∈ " << o.computed.to_string()
            << (o.proven ? "  ⊆ " : "  ⊈ ") << o.required.to_string() << (o.proven ? "  proven" : "  NOT PROVEN") << '\n';
+    for (const auto& [o, src] : operations)
+        os << "  label " << o.label << ": " << src << " ∈ " << o.computed.to_string() << (o.proven ? "  ⊆ " : "  ⊈ ")
+           << o.required.to_string() << (o.proven ? "  proven" : "  NOT PROVEN") << '\n';
     for (const auto& [l, w] : warnings) os << "  warning, label " << l << ": " << w << '\n';
     return os.str();
 }
