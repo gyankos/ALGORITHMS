@@ -1,10 +1,9 @@
-// Robotics: a steering controller.  The heading is atan2(dy, dx), undefined at the origin: the
-// interval analysis requires every application of a partial function to have its arguments in
-// its domain, so the controller decides the origin itself (it keeps heading 0) and applies atan2
-// only where dx >= 1 or dx <= -1 (integers: the bounds written closed, so that the intervals
-// keep 0 out) -- on the axis dx = 0 the heading is ±pi/2.  It also proves the
-// actuator commands stay within their physical limits for every input of the contract.  The control loop runs a bounded number of
-// cycles, so its worst-case step count is a certified formula in that number.
+// Robotics: a steering controller.  The heading is atan2(dy, dx), undefined at the origin: a
+// partial function gives its value and whether it was defined (`h, has_heading := atan2(dy, dx)`),
+// and the controller decides what to do where it was not -- at the origin the rover keeps
+// heading 0.  The interval analysis proves the actuator commands stay within their physical
+// limits for every input of the contract.  The control loop runs a bounded number of cycles, so
+// its worst-case step count is a certified formula in that number.
 architecture Rover;
 
 embedding bigram;
@@ -17,6 +16,10 @@ location Arm {
 
 service Controller at Arm {
   local i : INTEGER;
+  local h : DOUBLE;
+  local r : DOUBLE;
+  local has_heading : INTEGER;
+  local has_speed : INTEGER;
   function steer(dx : INTEGER, dy : INTEGER, n : INTEGER) -> DOUBLE
     requires dx in [-10, 10] exact;
     requires dy in [-10, 10] exact;
@@ -24,24 +27,10 @@ service Controller at Arm {
   {
     i := 0;
     while (i < n) {
-      if (dx >= 1) {
-        heading := atan2(dy, dx);
-      } else {
-        if (dx <= -1) {
-          heading := atan2(dy, dx);
-        } else {
-          if (dy >= 1) {
-            heading := 1.5707963267948966;
-          } else {
-            if (dy <= -1) {
-              heading := -1.5707963267948966;
-            } else {
-              heading := 0;   // the origin: no direction, the rover keeps heading 0
-            }
-          }
-        }
-      }
-      speed := min(sqrt(pow(dx, 2) + pow(dy, 2)), 15);
+      h, has_heading := atan2(dy, dx);          // undefined at the origin
+      if (has_heading == 1) { heading := h; } else { heading := 0; }   // the origin: the rover keeps heading 0
+      r, has_speed := sqrt(dx * dx + dy * dy);
+      if (has_speed == 1) { speed := min(r, 15); } else { speed := 0; }
       cycles := min(cycles + 1, 1000000);
       i := i + 1;
     }
@@ -50,7 +39,7 @@ service Controller at Arm {
 }
 
 intent forward : Controller.steer(3, 4, 5);
-intent idle : Controller.steer(0, 0, 2);       // the origin: heading 0, decided by the controller
+intent idle : Controller.steer(0, 0, 2);       // the origin: atan2 undefined, heading 0
 
 // The actuator limits are the invariants of Arm's variables: proven for every input of the
 // contract by the interval analysis (outward-rounded, so a little room is left above pi).

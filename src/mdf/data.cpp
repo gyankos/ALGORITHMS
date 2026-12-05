@@ -62,6 +62,27 @@ std::shared_ptr<const Extern> trap() {
     return x;
 }
 
+std::shared_ptr<const Extern> checked() {
+    auto x = std::make_shared<Extern>();
+    x->name = "checked";
+    x->arity = 1;
+    x->natural = false;
+    x->builtin = Extern::Builtin::checked;
+    x->apply = [](const std::vector<Number>& a) { return Safe{a.at(0), 1, {}}; };  // (its kid evaluated by eval)
+    return x;
+}
+
+std::shared_ptr<const Extern> defined() {
+    auto x = std::make_shared<Extern>();
+    x->name = "defined";
+    x->arity = 1;
+    x->natural = true;
+    x->range = std::pair<Rational, Rational>{Rational(0), Rational(1)};
+    x->builtin = Extern::Builtin::defined;
+    x->apply = [](const std::vector<Number>&) { return Safe{Number(1), 1, {}}; };  // (its kid evaluated by eval)
+    return x;
+}
+
 std::string show(const Extern& x, const std::vector<std::string>& args) {
     std::string as;
     for (const auto& a : args) as += (as.empty() ? "" : ", ") + a;
@@ -72,6 +93,8 @@ std::string show(const Extern& x, const std::vector<std::string>& args) {
         case Extern::Builtin::project: return (args.empty() ? std::string("?") : args[0]) + "." + std::to_string(x.index);
         case Extern::Builtin::test: return (args.empty() ? std::string("?") : args[0]) + " is " + x.tag;
         case Extern::Builtin::trap: return "unreachable";
+        case Extern::Builtin::checked: return "value of " + (args.empty() ? std::string("?") : args[0]);
+        case Extern::Builtin::defined: return "defined " + (args.empty() ? std::string("?") : args[0]);
         default: return x.name + "(" + as + ")";
     }
 }

@@ -152,7 +152,10 @@ struct Extern {
     std::function<std::size_t(const std::vector<Number>&)> cost;
     /// The operations on structured values (mdf/data.hpp) are externs too, of one step each:
     /// construct Type.Ctor(…) or a tuple (…), project e.i, test e is Type.Ctor, trap (unreachable)
-    enum class Builtin { none, construct, project, test, trap };
+    /// checked(f(…)), defined(f(…)): the two results of `x, ok := f(…)` for a partial f -- its
+    /// value (the safe value outside its domain) and whether it was defined (1) or not (0); both
+    /// admissible: the inadmissibility is ok's to report, and the program's to test
+    enum class Builtin { none, construct, project, test, trap, checked, defined };
     Builtin builtin = Builtin::none;
     std::string tag;        ///< construct, test: "Type.Ctor" ("" a tuple)
     std::size_t index = 0;  ///< project

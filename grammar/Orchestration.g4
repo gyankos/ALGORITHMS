@@ -94,6 +94,9 @@ block : '{' statement* '}' ;
 statement
     : 'skip' ';'
     | target ':=' ( expression | invocation ) ';'
+    // a partial function's value and whether it was defined (the parser requires the application of
+    // a partial function at the top, and ok tested by a condition of the function)
+    | target ',' target ':=' expression ';'
     | invocation ';'
     | 'if' '(' condition ')' block ( 'else' block )?
     | 'while' '(' condition ')' block

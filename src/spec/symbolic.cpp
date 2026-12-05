@@ -143,6 +143,8 @@ public:
             return out;
         }
         const auto& a = std::get<mdf::Expr::App>(n);
+        if (a.ext && a.ext->builtin == mdf::Extern::Builtin::defined) return {Case{{}, havoc("whether a partial function is defined", true)}};
+        if (a.ext && a.ext->builtin == mdf::Extern::Builtin::checked && a.args.size() == 1) return expr(a.args[0]);
         std::vector<std::vector<Case>> args;
         for (const auto& x : a.args) args.push_back(expr(x));
         if (a.ext && a.ext->builtin != mdf::Extern::Builtin::none) return builtin(*a.ext, args);

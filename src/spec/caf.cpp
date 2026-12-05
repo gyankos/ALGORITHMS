@@ -93,6 +93,9 @@ Number make(const std::string& tag, const std::vector<Number>& fields);
 Number proj(Ctx& ctx, const Number& v, std::size_t i, const char* where);
 bool is(const Number& v, const char* tag);
 Number unreachable(Ctx& ctx, const char* where);
+/// x, ok := f(…): f's value, and whether it was defined (no error of its own: ok reports it)
+Number checked(Ctx& ctx, const std::function<Number(Ctx&)>& f);
+Number defined(Ctx& ctx, const std::function<Number(Ctx&)>& f);
 /// f(args) in the safe mathematics; an inadmissible step is a runtime error (where: the expression)
 Number ap(Ctx& ctx, mdf::Fn f, const std::vector<Number>& args, const char* where);
 Number fn(Ctx& ctx, const std::string& name, const std::vector<Number>& args, const char* where);
@@ -230,6 +233,20 @@ Number proj(Ctx& ctx, const Number& v, std::size_t i, const char* where) {
 bool is(const Number& v, const char* tag) {
     const mdf::Data* d = v.data();
     return d && d->tag == tag;
+}
+
+Number checked(Ctx& ctx, const std::function<Number(Ctx&)>& f) {
+    Ctx inner;
+    const Number v = f(inner);
+    ctx.steps += inner.steps;
+    return v;
+}
+
+Number defined(Ctx& ctx, const std::function<Number(Ctx&)>& f) {
+    Ctx inner;
+    f(inner);
+    ctx.steps += inner.steps;
+    return Number(inner.errors.empty() ? 1 : 0);
 }
 
 Number unreachable(Ctx& ctx, const char* where) {
@@ -506,6 +523,11 @@ struct Gen {
                 return std::string("orch::ap(ctx, mdf::Fn::") + f + ", {" + expr_code(sc, e.kids[0]) + ", " + expr_code(sc, e.kids[1]) + "}, " + where + ")";
             }
             case Expr::Kind::apply: {
+                if (e.ext && (e.ext->builtin == mdf::Extern::Builtin::checked || e.ext->builtin == mdf::Extern::Builtin::defined) && e.kids.size() == 1) {
+                    // x, ok := f(…): f evaluated in a context of its own, whose errors are ok's
+                    const char* g = e.ext->builtin == mdf::Extern::Builtin::checked ? "orch::checked" : "orch::defined";
+                    return std::string(g) + "(ctx, [&](orch::Ctx& ctx) -> orch::Number { return " + expr_code(sc, e.kids[0]) + "; })";
+                }
                 std::string a;
                 for (const auto& k : e.kids) a += (a.empty() ? "" : ", ") + expr_code(sc, k);
                 if (e.ext && e.ext->builtin != mdf::Extern::Builtin::none) {

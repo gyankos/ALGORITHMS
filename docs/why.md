@@ -22,9 +22,10 @@ generated from the requirements. The certified result is then compiled to C++ ac
 * **No data races, no deadlocks.** A race between two services of one location refuses the
   deployment, or (by default) becomes an atomic region locked in one transaction, so lock order
   cannot deadlock. Deadlocks are excluded by construction or by exploring the runs.
-* **No undefined mathematics.** Every function is total: where it is undefined (`sqrt(-1)`,
-  `atan2(0, 0)`, `x / 0`) it returns a safe value, never NaN or ±inf, and contracts and invariants
-  on intervals are proven by abstract interpretation.
+* **No undefined mathematics.** A partial function (`sqrt`, `atan2`, `/`, …) gives its value and
+  whether it was defined — `x, ok := sqrt(y)` — and the program must test `ok`: where it is
+  undefined, the value is a safe one, never NaN or ±inf. Contracts and invariants on intervals are
+  proven by abstract interpretation.
 * **The requirements hold.** Properties in Hennessy–Milner Logic with data, Declare clauses,
   pathways (connections required or forbidden), the structure of the data (a TBox) are checked on
   the runs, and also for every value of the clients' parameters: an orchestration that is wrong

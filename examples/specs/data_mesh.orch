@@ -65,6 +65,8 @@ service Enterprise at EnterpriseData ontology "ERP" {
 service Social at SocialNetwork ontology "OSN" {
   local ack : DOUBLE;
   local mean : DOUBLE;
+  local quotient : DOUBLE;
+  local divided : INTEGER;
   function post_review(item : INTEGER, stars_given : INTEGER) -> DOUBLE
     requires stars_given in [1, 5] exact;
   {
@@ -74,7 +76,8 @@ service Social at SocialNetwork ontology "OSN" {
     return ack;
   }
   function mean_stars(item : INTEGER) -> DOUBLE {
-    if (reviews > 0) { mean := stars / reviews; } else { mean := 0; }
+    quotient, divided := stars / reviews;           // 0 reviews: no mean (divided is 0)
+    if (divided == 1) { mean := quotient; } else { mean := 0; }
     return mean;
   }
 }

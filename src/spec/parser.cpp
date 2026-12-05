@@ -225,6 +225,10 @@ private:
     std::vector<std::pair<std::size_t, std::size_t>> data_fields_;  ///< in the ontology being parsed: data types, as STRING
     std::map<std::string, std::string> field_types_;
     int matches_ = 0;
+    /// `x, ok := f(…)`: the second statement (x := checked f(…)), after the first (ok := defined f(…))
+    std::vector<Statement> pending_;
+    /// the ok variables of a function's `x, ok := f(…)`, with their lines: each must be tested
+    std::vector<std::pair<std::string, int>> oks_;
 
     /// Record a declaration from `begin` (an offset) to the last token read.
     void note(const std::string& kind, const std::string& name, std::size_t begin) {
@@ -638,8 +642,15 @@ private:
             f.end = toks_[p_++].end;
             return f;
         }
+        oks_.clear();
         f.body = block();
         f.end = toks_[p_ - 1].end;
+        // a partial function only as `x, ok := f(…)`, and each ok tested
+        std::set<std::string> tested;
+        check_partial(f.body, tested);
+        for (const auto& [ok, line] : oks_)
+            if (!tested.contains(ok))
+                throw ParseError(line, 1, "in " + f.name + ": " + ok + " is never tested -- whether the partial function was defined must decide what is done with its value");
         return f;
     }
     // contractItem : 'requires' ID 'in' interval 'exact'? ';' | 'ensures' 'result' 'in' interval ';' | 'bounds' ID 'in' interval ';' ;
@@ -671,11 +682,15 @@ private:
     std::vector<Statement> block() {
         expect("{");
         std::vector<Statement> ss;
-        while (!is("}")) ss.push_back(statement());
+        while (!is("}")) {
+            ss.push_back(statement());
+            for (auto& x : pending_) ss.push_back(std::move(x));
+            pending_.clear();
+        }
         expect("}");
         return ss;
     }
-    // statement : 'skip' ';' | target ':=' (expression | invocation) ';' | invocation ';'
+    // statement : 'skip' ';' | target ':=' (expression | invocation) ';' | target ',' target ':=' partialApplication ';' | invocation ';'
     //           | 'if' '(' condition ')' block ('else' block)? | 'while' '(' condition ')' block
     //           | 'atomic' block | 'return' expression ';' ;
     Statement statement() {
@@ -718,6 +733,27 @@ private:
             expect(";");
         } else if (is_id()) {
             s.target = target();
+            if (accept(",")) {
+                // x, ok := f(…): a partial function's value and whether it was defined (1) or not (0)
+                const Target ok = target();
+                const Token& at = peek();
+                expect(":=");
+                const Expr v = expression();
+                expect(";");
+                if (!partial(v))
+                    throw ParseError(s.line, at.column, "only an application of a partial function (/, idiv, mod, quot, pow, sqrt, root, log, log2, log10, logb, tan, cot, sec, csc, asin, acos, atan2, acosh, atanh, gamma, fact) gives a value and whether it is defined", at.begin);
+                if (ok.to_string() == s.target->to_string()) throw ParseError(s.line, at.column, "x, ok := …: two different variables", at.begin);
+                Statement d;
+                d.kind = Statement::Kind::assign;
+                d.line = s.line;
+                d.target = ok;
+                d.value = builtin(mdf::data::defined(), {v}, s.line);
+                s.kind = Statement::Kind::assign;
+                s.value = builtin(mdf::data::checked(), {v}, s.line);
+                pending_.push_back(s);
+                oks_.emplace_back(ok.to_string(), s.line);
+                return d;
+            }
             expect(":=");
             if (is("call") || is("probe")) {
                 s.kind = Statement::Kind::invoke;
@@ -801,6 +837,80 @@ private:
         return s;
     }
     /// a builtin of the structured values applied to its arguments
+    /// a partial function's application at the top of e (/ included): defined on part of its arguments
+    static bool partial(const Expr& e) {
+        static const std::set<std::string> names = {"idiv", "mod",  "quot", "pow",  "sqrt", "root",  "log",   "log2",  "log10", "logb", "tan",
+                                                    "cot",  "sec",  "csc",  "asin", "acos", "atan2", "acosh", "atanh", "gamma", "fact"};
+        // (total where its argument is a constant: a division or remainder by a nonzero number, a
+        // power to a natural number -- x / 2, mod(i, 3), pow(x, 2), and rationals printed as 1 / 4)
+        auto nonzero = [](const Expr& k) { return k.kind == Expr::Kind::number && k.value.sign() != 0; };
+        if (e.kind == Expr::Kind::binary && e.op == '/') return !nonzero(e.kids[1]);
+        if (e.kind != Expr::Kind::apply || e.ext || !names.contains(e.target.name)) return false;
+        if ((e.target.name == "idiv" || e.target.name == "mod" || e.target.name == "quot") && e.kids.size() == 2 && nonzero(e.kids[1])) return false;
+        if (e.target.name == "pow" && e.kids.size() == 2 && e.kids[1].kind == Expr::Kind::number && e.kids[1].value.sign() >= 0 &&
+            e.kids[1].value.is_integer())
+            return false;
+        return true;
+    }
+    /// the first partial application inside e, if any
+    static const Expr* partial_inside(const Expr& e) {
+        if (partial(e)) return &e;
+        for (const auto& k : e.kids)
+            if (const Expr* p = partial_inside(k)) return p;
+        return nullptr;
+    }
+    static void reads(const Expr& e, std::set<std::string>& out) {
+        if (e.kind == Expr::Kind::target) out.insert(e.target.to_string());
+        for (const auto& k : e.kids) reads(k, out);
+    }
+    static void reads(const Cond& c, std::set<std::string>& out) {
+        for (const auto& x : c.sides) reads(x, out);
+        for (const auto& k : c.kids) reads(k, out);
+    }
+    /// every partial application is the value of an `x, ok := f(…)` (its arguments free of any);
+    /// `tested`: the variables the conditions read
+    void check_partial(const std::vector<Statement>& ss, std::set<std::string>& tested) const {
+        auto refuse = [&](const Expr& e, int line) {
+            throw ParseError(line, 1, to_string(e) + " is a partial function's application: write `v, ok := " + to_string(e) +
+                                          ";` and test ok before using v");
+        };
+        auto in_expr = [&](const Expr& e, int line) {
+            if (const Expr* p = partial_inside(e)) refuse(*p, line);
+        };
+        std::function<void(const Cond&, int)> in_cond = [&](const Cond& c, int line) {
+            for (const auto& x : c.sides) in_expr(x, line);
+            for (const auto& k : c.kids) in_cond(k, line);
+        };
+        for (const auto& st : ss) {
+            switch (st.kind) {
+                case Statement::Kind::assign:
+                    if (st.value.kind == Expr::Kind::apply && st.value.ext &&
+                        (st.value.ext->builtin == mdf::Extern::Builtin::checked || st.value.ext->builtin == mdf::Extern::Builtin::defined) &&
+                        st.value.kids.size() == 1) {
+                        for (const auto& k : st.value.kids[0].kids) in_expr(k, st.line);
+                    } else {
+                        in_expr(st.value, st.line);
+                    }
+                    break;
+                case Statement::Kind::ret: in_expr(st.value, st.line); break;
+                case Statement::Kind::invoke:
+                    if (st.invocation) {
+                        for (const auto& a : st.invocation->args) in_expr(a, st.line);
+                        for (const auto& [n, a] : st.invocation->named) in_expr(a, st.line);
+                    }
+                    break;
+                case Statement::Kind::ite:
+                case Statement::Kind::loop:
+                    in_cond(st.cond, st.line);
+                    reads(st.cond, tested);
+                    break;
+                default: break;
+            }
+            check_partial(st.body, tested);
+            check_partial(st.otherwise, tested);
+        }
+    }
+
     static Expr builtin(std::shared_ptr<const mdf::Extern> x, std::vector<Expr> args, int line) {
         Expr e;
         e.kind = Expr::Kind::apply;

@@ -11,18 +11,33 @@ arbitrary precision; a number is kept in its most specific form (`6/3` is the na
 results stay exact while the true result is rational (`7/2`, `2^-3 = 1/8`, `sqrt(9/4) = 3/2`).
 Otherwise they are reals.
 
-Every mathematical function is **safe**: it never returns NaN or ±inf. Where it is undefined it
-returns a safe value (the one Lean's Mathlib uses for its total functions) and flags the step
-*inadmissible*. That is the run-time behaviour, so the generated code never crashes. Verification
-is stricter, in three steps:
+Every mathematical function is **safe**: it never returns NaN or ±inf. A **partial** function —
+undefined on part of its arguments: the table below — gives two results, its value and whether it
+was defined, and the program must test the second:
 
-1. **Each function's real domain** is known: the table below.
-2. **Each variable's interval** at each step is computed by the interval analysis, from the
-   contracts (`requires`, the locations' bounds), narrowed by the tests on the way.
-3. **Every application of a partial function is an obligation**: its arguments' intervals must lie
-   within its domain (`atan2(dy, dx) within its domain`). One that cannot be proven makes the
-   contracts *not all proven*, and the report names it (`atan2(0, 0) may occur`). In a run of
-   the intents, a step that is inadmissible aborts that run, and the report gives the reason.
+```
+q, divided := stars / reviews;         // divided: 1, or 0 when reviews = 0 (q is then the safe value 0)
+if (divided == 1) { mean := q; } else { mean := 0; }
+```
+
+* A partial function is written only this way — `x, ok := f(…)`, at the top of the right-hand
+  side, its arguments free of other partial functions — and `ok` must be read by a condition of the
+  function; anything else is refused when the specification is read. A bare `x := sqrt(y)`, or
+  `sqrt(y)` inside an expression or a condition, is an error that names the application and asks
+  for the pair. An application that is defined for every value of its other arguments is total,
+  and written as any other: a division or a remainder by a nonzero constant (`x / 2`,
+  `mod(i, 3)`), a power to a natural constant (`pow(x, 2)`).
+* Where the function is undefined, `x` is its **safe value** (the one Lean's Mathlib uses for its
+  total functions) and `ok` is 0; nothing else happens — the program decides. The same holds in the
+  simulation, the interval analysis (which needs no domain obligation there: `ok` reports it) and
+  the generated C++ (no runtime error of its own).
+* `ok` is 0 also when the value is not the machine's: a division by a tiny number past the
+  largest binary64, say.
+
+What is not a partial function's application in this form — a machine overflow of `+` or `*`, the
+conversion of a store — remains an obligation of the interval analysis: its result within the
+machine's range. In a run of the intents, an inadmissible step aborts the run, and the report gives
+the reason.
 
 | Function | Undefined when | Safe value |
 |---|---|---|
@@ -96,36 +111,6 @@ A function's **contract** constrains its parameters, its result and its internal
 a location variable's **invariant** constrains it at every assignment:
 
 ```
-location Arm { var heading : DOUBLE = 0 in [-4, 4]; }
-
-function steer(dx : INTEGER, dy : INTEGER, n : INTEGER) -> DOUBLE
-  requires dx in [-10, 10] exact;   // the interval an argument must lie in; exact: an exact number
-  requires n in [1, 20] exact;
-  ensures result in [-4, 4];        // the interval of the result
-  bounds i in [0, 20];              // an interval a local must stay in
-{ … }
-```
-
-Intervals have exact rational endpoints, open or closed, or ±∞: `[0, inf)`, `(-inf, 5]`,
-`(1/2, 3)`. Contracts are **proven** by an abstract interpretation on intervals, which is the
-Galois connection α(S) = [min S, max S], γ(I) = U ∩ I (see the [lattice](../libraries/lattice.md)
-and [mdf](../libraries/mdf.md#interval-contracts) libraries). It is modular and
-assume-guarantee: a call checks its arguments against the callee's `requires`, and assumes its
-`ensures`. A call outside its callee's contract is refused, and the computation aborts.
-
-The same `in` is a condition: `e in I` holds when `e` lies in γ(I), in a function's body as in
-the [requirements](requirements.md).
-
-**Intervals are not relational.** They do not know that two variables are related, so a test
-`balance >= amount` does not bound `balance - amount`. Say what the test guarantees with `max`
-or `min`, which is the identity under the test: `balance := max(balance - amount, 0)`. Write
-`pow(x, 2)` rather than `x * x`, whose two operands the analysis does not know are equal.
-
-## Use case: robotics
-
-[`examples/guide/robot.orch`](../../examples/guide/robot.orch): a steering controller.
-
-```
 location Arm {
   var heading : DOUBLE = 0 in [-4, 4];       // radians: atan2 lies in [-pi, pi]
   var speed : DOUBLE = 0 in [0, 15];         // |(dx, dy)| for dx, dy in [-10, 10]
@@ -133,19 +118,15 @@ location Arm {
 }
 …
     while (i < n) {
-      if (dx >= 1) { heading := atan2(dy, dx); }
-      else { if (dx <= -1) { heading := atan2(dy, dx); }
-             else { … ±pi/2 on the axis, 0 at the origin … } }
-      speed := min(sqrt(pow(dx, 2) + pow(dy, 2)), 15);
+      h, has_heading := atan2(dy, dx);          // undefined at the origin
+      if (has_heading == 1) { heading := h; } else { heading := 0; }
+      r, has_speed := sqrt(dx * dx + dy * dy);
+      if (has_speed == 1) { speed := min(r, 15); } else { speed := 0; }
       …
 ```
 
-* `atan2(dy, dx)` is undefined at the origin, and `dx`, `dy` range over `[-10, 10]`: applied
-  directly, its domain obligation is not proven (`atan2(0, 0) may occur`). The controller
-  decides the origin itself and applies `atan2` only where `dx >= 1` or `dx <= -1`, giving ±π/2
-  on the axis `dx = 0`. The `idle` client (0, 0) answers 0. The analysis is on intervals,
-  one variable at a time: it cannot exclude the single point (0, 0), and it cannot narrow
-  `dx != 0`. Each guard is therefore an interval with closed integer bounds.
+* `atan2(dy, dx)` is undefined at the origin: `has_heading` is 0 there, and the controller keeps
+  heading 0. The `idle` client (0, 0) answers 0.
 * The actuator limits are the invariants of `Arm`'s variables, proven for every input of the
   contract. Inexact results are rounded outward, so a bound exactly at the edge (π) cannot be
   proven: leave a little room, as `[-4, 4]` does.

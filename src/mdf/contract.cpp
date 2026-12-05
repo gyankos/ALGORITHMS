@@ -162,6 +162,16 @@ struct Analyzer {
         std::vector<AbsVal> args;
         Fn f;
         if (auto p = std::get_if<Expr::App>(&n)) {
+            if (p->ext && (p->ext->builtin == Extern::Builtin::checked || p->ext->builtin == Extern::Builtin::defined) && p->args.size() == 1) {
+                // x, ok := f(…): no obligation inside (ok reports what is outside f's domain); its value
+                // is f's, the safe values included; ok is 0 or 1
+                const bool was = recording;
+                recording = false;
+                const AbsVal v = eval(p->args[0], s);
+                recording = was;
+                if (p->ext->builtin == Extern::Builtin::defined) return {Interval::closed(Rational(0), Rational(1)), true};
+                return v;
+            }
             for (const Expr& a : p->args) args.push_back(eval(a, s));
             if (p->ext) {
                 if (p->ext->range) return {Interval::closed(p->ext->range->first, p->ext->range->second), true};

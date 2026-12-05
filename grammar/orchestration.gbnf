@@ -116,7 +116,7 @@ block ::= "{" (ws statement)* ws "}"
 # @example: atomic { alice := alice - amount; bob := bob + amount; }
 # @ask: Add up the numbers below n.
 # @example: while (i < n) { total := total + i; i := i + 1; }
-statement ::= "skip" ws ";" | target ws ":=" (ws expression | ws invocation) ws ";" | invocation ws ";" | "if" ws "(" ws condition ws ")" ws block (ws "else" ws block)? | "while" ws "(" ws condition ws ")" ws block | "atomic" ws block | "return" sp expression ws ";" | "match" sp expression ws "{" (ws match-arm)+ ws "}" | "unreachable" ws ";"
+statement ::= "skip" ws ";" | target ws ":=" (ws expression | ws invocation) ws ";" | target ws "," ws target ws ":=" ws expression ws ";" | invocation ws ";" | "if" ws "(" ws condition ws ")" ws block (ws "else" ws block)? | "while" ws "(" ws condition ws ")" ws block | "atomic" ws block | "return" sp expression ws ";" | "match" sp expression ws "{" (ws match-arm)+ ws "}" | "unreachable" ws ";"
 
 match-arm ::= (ID ws "." ws ID (ws "(" ws ID (ws "," ws ID)* ws ")")? | "_") ws "=>" ws block
 target ::= ID (ws "." (ws ID | ws STRING | ws "result"))*

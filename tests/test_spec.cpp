@@ -1156,8 +1156,37 @@ static void test_inferred_ontologies() {
     }
 }
 
+// A partial function gives its value and whether it was defined: `x, ok := f(…)`, ok tested;
+// anywhere else it is refused where it is written
+static void test_partial_functions() {
+    const std::string text =
+        "architecture P;\nlocation L { var out : DOUBLE = 0 in [-10, 10]; }\n"
+        "service S at L {\n  local v : DOUBLE;\n  local ok : INTEGER;\n"
+        "  function f(a : INTEGER, b : INTEGER) -> DOUBLE\n    requires a in [-5, 5] exact;\n    requires b in [-5, 5] exact;\n  {\n"
+        "    v, ok := atan2(b, a);\n"
+        "    if (ok == 1) { out := v; } else { out := 9; }\n"
+        "    return out;\n  }\n}\n"
+        "intent origin : S.f(0, 0);\nintent east : S.f(1, 0);\n";
+    const auto r = spec::run(spec::parse(text));
+    if (!r.certified) std::cerr << r.to_string();
+    CHECK(r.certified && r.intents.size() == 2);
+    std::map<std::string, std::string> out;
+    for (const auto& ic : r.intents) out[ic.intent] = ic.outputs.empty() ? "" : ic.outputs[0];
+    CHECK(out["origin"] == "9" && out["east"] == "0");  // atan2(0, 0) undefined: ok is 0; atan2(0, 1) = 0
+    // a bare application, one inside an expression or a condition: refused at its line
+    CHECK(parse_fails_at(replace(text, "v, ok := atan2(b, a);", "v := atan2(b, a); ok := 1;"), 10));
+    CHECK(parse_fails_at(replace(text, "v, ok := atan2(b, a);", "v, ok := atan2(b, a) + 1;"), 10));
+    CHECK(parse_fails_at(replace(text, "if (ok == 1)", "if (sqrt(a) > 1 && ok == 1)"), 11));
+    CHECK(parse_fails_at(replace(text, "v, ok := atan2(b, a);", "v, ok := atan2(b / a, a);"), 10));
+    // ok never tested
+    CHECK(parse_fails_at(replace(text, "if (ok == 1) { out := v; } else { out := 9; }", "out := v;"), 10));
+    // total with a constant: a division by 2, a square
+    CHECK(spec::parse(replace(text, "if (ok == 1) { out := v; }", "if (ok == 1) { out := v / 2 + pow(v, 2); }")).services.size() == 1);
+}
+
 int main() {
     test_parser();
+    test_partial_functions();
     test_inject();
     test_certified();
     test_refused();

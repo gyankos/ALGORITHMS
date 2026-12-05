@@ -65,6 +65,14 @@ Safe eval_expr(const Expr& e, Ctx& c) {
     if (auto p = std::get_if<Expr::Num>(&n)) return {p->value, 1, {}};
     if (auto p = std::get_if<Expr::Const>(&n)) return {p->c == Constant::pi ? pi_value() : e_value(), 1, {}};
     if (auto p = std::get_if<Expr::App>(&n)) {
+        if (p->ext && (p->ext->builtin == Extern::Builtin::checked || p->ext->builtin == Extern::Builtin::defined) && p->args.size() == 1) {
+            // x, ok := f(…): f's value (its safe value outside its domain) and whether it was defined;
+            // the step stays admissible -- the program tests ok
+            Ctx quiet{c.store, c.cfg, nullptr, c.label, c.step};
+            const Safe s = eval_expr(p->args[0], quiet);
+            if (p->ext->builtin == Extern::Builtin::checked) return {s.value, 1, {}};
+            return {Number(s.admissible ? 1 : 0), 1, {}};
+        }
         std::vector<Safe> args;
         for (const Expr& a : p->args) args.push_back(eval_expr(a, c));
         if (p->ext) {

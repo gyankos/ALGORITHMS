@@ -412,11 +412,31 @@ std::string cond_text(const Cond& c) {
 std::string strip(const std::string& s) {  // the outer parentheses of a condition in if/while
     return s.size() > 1 && s.front() == '(' && s.back() == ')' ? s.substr(1, s.size() - 2) : s;
 }
+void stmt_text(const Statement& s, int ind, std::ostringstream& o);
+/// the statements of a block; ok := defined f(…) followed by x := checked f(…) is written as the
+/// language writes it, `x, ok := f(…);`
+void stmts_text(const std::vector<Statement>& b, int ind, std::ostringstream& o) {
+    auto builtin_of = [](const Statement& s, mdf::Extern::Builtin k) -> const Expr* {
+        if (s.kind != Statement::Kind::assign || !s.target || s.value.kind != Expr::Kind::apply || !s.value.ext || s.value.ext->builtin != k ||
+            s.value.kids.size() != 1)
+            return nullptr;
+        return &s.value.kids[0];
+    };
+    for (std::size_t i = 0; i < b.size(); ++i) {
+        if (i + 1 < b.size())
+            if (const Expr* d = builtin_of(b[i], mdf::Extern::Builtin::defined))
+                if (const Expr* c = builtin_of(b[i + 1], mdf::Extern::Builtin::checked); c && expr_text(*c) == expr_text(*d)) {
+                    o << std::string(static_cast<std::size_t>(ind), ' ') << b[i + 1].target->to_string() << ", " << b[i].target->to_string() << " := " << expr_text(*c)
+                      << ";\n";
+                    ++i;
+                    continue;
+                }
+        stmt_text(b[i], ind, o);
+    }
+}
 void stmt_text(const Statement& s, int ind, std::ostringstream& o) {
     const std::string pad(static_cast<std::size_t>(ind), ' ');
-    auto block = [&](const std::vector<Statement>& b) {
-        for (const auto& k : b) stmt_text(k, ind + 2, o);
-    };
+    auto block = [&](const std::vector<Statement>& b) { stmts_text(b, ind + 2, o); };
     switch (s.kind) {
         case Statement::Kind::skip: o << pad << "skip;\n"; break;
         case Statement::Kind::assign: o << pad << s.target->to_string() << " := " << expr_text(s.value) << ";\n"; break;
@@ -483,7 +503,7 @@ std::string print(const FunctionDecl& f, int indent) {
         return o.str();
     }
     o << pad << "{\n";
-    for (const auto& s : f.body) stmt_text(s, indent + 2, o);
+    stmts_text(f.body, indent + 2, o);
     o << pad << "}\n";
     return o.str();
 }

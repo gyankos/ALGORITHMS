@@ -25,6 +25,9 @@ std::shared_ptr<const Extern> construct(const std::string& tag, std::size_t arit
 std::shared_ptr<const Extern> project(std::size_t index);
 std::shared_ptr<const Extern> test(const std::string& tag);
 std::shared_ptr<const Extern> trap();
+/// `x, ok := f(…)`: x := checked(f(…)), ok := defined(f(…)) (Extern::Builtin)
+std::shared_ptr<const Extern> checked();
+std::shared_ptr<const Extern> defined();
 
 /// e as the language writes it, for a builtin applied to the arguments as written
 std::string show(const Extern& x, const std::vector<std::string>& args);
