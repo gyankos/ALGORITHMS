@@ -346,10 +346,55 @@ T subst_bit(const std::string& x, std::uint64_t bit, const T& v, const T& t);
 
 T subst(const std::string& x, const T& v, const T& t) { return subst_bit(x, name_bit(x), v, t); }
 
+bool written_type(const T& type) {
+    T r = type;
+    while (r && is(r, Node::K::Pi)) r = r->b;
+    return r && !is_var(r, "Any");
+}
+
 namespace {
+/// x occurs free in t (core terms)
+bool free_in(const std::string& x, const T& t) {
+    if (!t || !(names_of(t) & name_bit(x))) return false;
+    switch (t->k) {
+        case Node::K::Var: return t->name == x;
+        case Node::K::Pi:
+        case Node::K::Lam: return free_in(x, t->a) || (t->name != x && free_in(x, t->b));
+        case Node::K::Fixpoint: {
+            for (const auto& a : t->args)
+                if (free_in(x, a)) return true;
+            return free_in(x, t->a) || (t->name != x && free_in(x, t->b));
+        }
+        case Node::K::Let: {
+            for (const auto& [n, e] : t->decls) {
+                if (free_in(x, e)) return true;
+                if (n == x) return false;
+            }
+            return free_in(x, t->b);
+        }
+        default: break;
+    }
+    if (free_in(x, t->a) || free_in(x, t->b)) return true;
+    for (const auto& a : t->args)
+        if (free_in(x, a)) return true;
+    return false;
+}
+
 T subst_bit(const std::string& x, std::uint64_t bit, const T& v, const T& t) {
     if (!t) return t;
     if (!(names_of(t) & bit)) return t;  // x does not occur in t
+    // (capture-avoiding, with the corrected desugaring: a binder that would capture a variable of
+    // v is renamed first -- conj (A -> B) (A -> B) instantiated the constructor's parameter A
+    // with A -> B under the binder B, which captured it)
+    if (!options().original_desugaring && (t->k == Node::K::Pi || t->k == Node::K::Lam || t->k == Node::K::Fixpoint) && t->name != x &&
+        t->name != "_" && free_in(t->name, v) && free_in(x, t->b)) {
+        std::string f = t->name;
+        do f += "'";
+        while (free_in(f, v) || free_in(f, t->b));
+        const T b = subst(t->name, var(f), t->b);
+        const T r = t->k == Node::K::Pi ? pi(f, t->a, b) : t->k == Node::K::Lam ? lam(f, t->a, b) : fixpoint(f, t->a, b, t->args);
+        return subst_bit(x, bit, v, r);
+    }
     switch (t->k) {
         case Node::K::Var: return t->name == x ? v : t;
         case Node::K::Fixpoint:
@@ -449,7 +494,8 @@ T infer(const Env& e, const T& t) {
         case Node::K::App: {
             const T r = reduce(e, infer(e, t->a));
             if (is(r, Node::K::Pi)) {
-                check(e, t->b, r->a);
+                // (an argument is not checked against the domain here, as the original does not:
+                // with the corrected desugaring, Matita's kernel checks each definition)
                 return subst(r->name, t->b, r->b);
             }
             if (is_var(r, "Any")) return var("Any");

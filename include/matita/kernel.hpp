@@ -139,6 +139,11 @@ public:
     /// (basics/pts.ma); a universe of another name still needs its constraints declared.
     void add(Obj o);
     bool has(Uri u) const { return objs_.count(u) != 0; }
+    /// forget whether an object was checked (to check a new version of it)
+    void forget(Uri u) {
+        ok_.erase(u);
+        bad_.erase(u);
+    }
     /// declare a < b (Type universes, by URI); `acyclic` refuses an inconsistent one
     void add_lt_constraint(Uri a, Uri b, bool acyclic = true);
     /// Type[0] < Type[1] < … < Type[top], in the namespace of `prefix` (Matita: cic:/matita/pts/)
@@ -173,6 +178,28 @@ private:
 
 /// check one object in the environment (it is added if new); throws TypeCheckerFailure
 void typecheck_obj(Environment& env, const Obj& o);
+
+// ---------------------------------------------------------------- for an elaborator (untrusted users)
+
+/// a local context, innermost first (Rel 1 is the first): declarations (body null) and definitions
+struct Hyp {
+    std::string name;
+    T type, body;
+};
+using Context = std::vector<Hyp>;
+/// the weak head normal form (delta: no definition of height > delta unfolded; 0: all)
+T whd(Environment& env, const Context& ctx, const T& t);
+/// the type of a well-typed term (throws TypeCheckerFailure on an ill-typed one)
+T type_of(Environment& env, const Context& ctx, const T& t);
+bool are_convertible(Environment& env, const Context& ctx, const T& a, const T& b);
+/// the height an object must declare (1 + the highest of the constants it names; 0 for an
+/// inductive type, an axiom, a cofixpoint), as the kernel computes it
+int height_of(Environment& env, const Obj& o);
+/// the relevance of a type's arguments: an argument is irrelevant when its type is a proposition
+std::vector<bool> relevance_of_type(Environment& env, const Context& ctx, const T& ty);
+T lift(int n, const T& t);
+/// t with a substituted for Rel 1 (the others shifted down)
+T subst1(const T& a, const T& t);
 
 // ---------------------------------------------------------------- the S-expressions
 

@@ -31,6 +31,10 @@ were only accepted because of them):
 | `rewrite` proves with a placeholder (`rewrite_H …`) | the first instance rewritten, all its occurrences replaced, proved by `eq_ind` (under the goal's ∀ binders) |
 | no elimination principles | `I_ind`, `I_rect` generated from each inductive type's arity, as Matita and Coq do: `eq_ind : ∀A x. ∀P : A → Prop. P x → ∀y. eq A x y → P y` (Leibniz) |
 | `intro y` on `∀x, P x` leaves `P x`; an eliminator drops its arguments | renamed; applied |
+| `discriminate H` and `inversion H` prove with a placeholder (`inversion_refl`), `discriminate` on a goal with `eq_refl nat Zero` | the proof term: `match H with eq_refl => I`, its return type `True` at the left constructor and the goal elsewhere; `discriminate` without a hypothesis is refused |
+| substitution captures: `conj (A -> B) (A -> B) f f` has type `and (A -> A -> B) (A -> B)` | capture-avoiding (a binder is renamed) |
+| a definition's type is the one inferred, never compared with the declared one (`Definition bad (n : nat) : bool := n.` is accepted) | the declared type, the body checked against it by Matita's kernel (below) |
+| a proof by tactics that ends with `apply` of a constructor without premises has no term | its term |
 
 Also added: the tactics `change` (Matita's `change with`), `elim`, `unfold`; the kernel checks of
 Asperti, Ricciotti, Sacerdoti Coen, Tassi, *A compact kernel for the calculus of inductive
@@ -41,6 +45,36 @@ reduce to `eq_refl`.  `christine/corrected/test/Matita/Tutorial.christine` check
 the Matita tutorial [[1](#ref-asperti2014)]: `opposite`, `add_comm`,
 `sym_eq`, `trans_eq`, `eq_f` by `eq_ind`, Leibniz's equality `∀P. P x → P y` equivalent to `eq`,
 `not_eq_O_S` by strong elimination.
+
+**Matita's kernel decides.** Christine's own checker is a front end: it elaborates and reports as
+the original does, but it is not what is trusted. With the corrected desugaring each module's
+declarations are translated into the terms of the calculus of inductive constructions and checked
+by the C++ port of Matita 0.99.3's kernel (`include/matita/kernel.hpp`, `ng_kernel`: reduction,
+conversion, universes, positivity, guarded by destructors and constructors, elimination sorts,
+relevance [[2](#ref-asperti2009)]; `tests/test_matita_kernel.cpp` checks Matita's own `basics`,
+`arithmetics` and `dataflow` libraries with it, 1,285 objects, and refuses 9 ill-typed ones each for
+its reason). The translation (`src/christine/kernel_check.cpp`) is bidirectional: it fills what
+Christine leaves implicit (`Any`: a binder's type, a match's return type, a constructor's
+parameters) from the expected type by first-order matching; a match's return type abstracts the
+scrutinee, its indices and the variables whose types name it (the convoy); a case that uses its
+induction hypothesis becomes a top-level fixpoint (λ-lifted); a top-level fixpoint's structural
+argument is the first the kernel accepts. A definition the kernel refuses fails the module
+(`{:kernel_refused, "bad", "…"}`); one the translation cannot express is reported (`⚠ Not checked by
+the kernel: …`) — in the library and tests, only five of `Test.Bertot`'s, written for Coq's
+implicit arguments (`forall A B, A \/ B -> B \/ A`), which need Matita's refiner. Universes are
+inferred, as Christine's are: a level is declared where it is first used.
+
+One rule is added to Matita's guard: a match applied to arguments passes each argument smaller
+than the recursive one to the λ of each case that binds it, as Coq's guard checker does; without
+it, the convoy that makes `f : B_nat b → W` usable in the case `b = true` loses the fact that `f tt`
+is smaller than `Sup b f` (`Data.W`'s `wplus`). `test_christine` checks that the call on `f tt` is
+accepted and the call on `succ_w (f tt)` refused.
+
+Library corrections the kernel asked for (`christine/corrected`): `Data.Eq` declared the right-hand
+side as a parameter that `Refl` instantiates (it is an index: `Refl A x : Eq A x x`); `Data.Fin` and
+`Data.Vec` indexed by a `Nat` they did not import, as parameters their constructors redeclare
+(indices of the prelude's `nat`); `Test.LiteralTest` wrote `nil Nat`; `Test.Huet` was pasted from a
+PDF (Unicode arrows, undeclared section variables, `tauto`), its proofs now terms.
 
 **Computing in the kernel.** The reducer works by substitution (call by name), as the original;
 three changes make it compute on machine-sized numbers. Substitution returns the node itself

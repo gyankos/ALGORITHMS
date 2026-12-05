@@ -169,12 +169,12 @@ endif()
 add_library(matita_kernel src/matita/kernel.cpp)
 target_include_directories(matita_kernel PUBLIC include)
 
-add_library(christine_lib src/christine/ast.cpp src/christine/lexer.cpp src/christine/parser.cpp src/christine/desugar.cpp
+add_library(christine_lib src/christine/kernel_check.cpp src/christine/ast.cpp src/christine/lexer.cpp src/christine/parser.cpp src/christine/desugar.cpp
             src/christine/typechecker.cpp src/christine/tactics.cpp src/christine/compiler.cpp src/christine/program.cpp)
 target_include_directories(christine_lib PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
 target_compile_definitions(christine_lib PRIVATE CHRISTINE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/christine")
 find_package(Threads REQUIRED)
-target_link_libraries(christine_lib PUBLIC Threads::Threads)
+target_link_libraries(christine_lib PUBLIC Threads::Threads matita_kernel)
 if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
   target_compile_options(christine_lib PRIVATE -Wall -Wextra -Wpedantic)
 endif()

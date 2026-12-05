@@ -1,0 +1,9 @@
+(* Finite sets for Christine.  The original indexed Fin by Nat without importing it, and declared
+   the index n as a parameter that each constructor redeclares; here it is the prelude's nat, and
+   an index: Fin (Succ n) has the n+1 elements Fone n, Fsucc n Fone… *)
+
+Module Data.Fin.
+
+Inductive Fin : forall (n: nat), Type :=
+| Fone : forall (n: nat), Fin (Succ n)
+| Fsucc : forall (n: nat) (f: Fin n), Fin (Succ n).

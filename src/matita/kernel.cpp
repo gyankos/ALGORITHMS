@@ -337,7 +337,7 @@ T lift_from(int k, int n, const T& t) {
     };
     return aux(k, t);
 }
-T lift(int n, const T& t, int from = 1) { return n == 0 ? t : lift_from(from, n, t); }
+T lift_(int n, const T& t) { return n == 0 ? t : lift_from(1, n, t); }
 
 /// psubst: args[i] (computed by `arg(i)`) for Rel k+i, the others shifted down; avoid_beta:
 /// no new β-redex (the substitution can diverge on an ill-typed term)
@@ -355,7 +355,7 @@ T psubst(bool avoid_beta, std::size_t nargs_, const std::function<T(std::size_t)
                 const int n = t->n;
                 if (n >= k + nargs) return nargs != 0 ? rel(n - nargs) : t;
                 if (n < k) return t;
-                return lift(k - 1, arg(static_cast<std::size_t>(n - k)));
+                return lift_(k - 1, arg(static_cast<std::size_t>(n - k)));
             }
             case Term::K::Implicit: implicit_found();
             case Term::K::Appl: {
@@ -741,7 +741,7 @@ public:
                     }
                     const Entry* x = ctx.nth(static_cast<std::size_t>(t->n - 1 - c.k));
                     if (x && x->def) {
-                        c = Config{0, nullptr, lift(t->n - c.k, x->bo), std::move(c.s)};
+                        c = Config{0, nullptr, lift_(t->n - c.k, x->bo), std::move(c.s)};
                         continue;
                     }
                     return {c, true};
@@ -1130,7 +1130,7 @@ public:
                 if (m <= k || m > nn + k) return;
                 const Entry* e = ctx.nth(static_cast<std::size_t>(m - 1 - k));
                 if (!e) throw AssertFailure("does_not_occur");
-                if (e->def) aux(0, lift(m - k, e->bo));
+                if (e->def) aux(0, lift_(m - k, e->bo));
                 return;
             }
             fold_term(t, k, [](const Entry&, int k) { return k + 1; },
@@ -1250,7 +1250,7 @@ public:
             const std::vector<T> tl(w->args.begin() + 1, w->args.end());
             if (static_cast<int>(tl.size()) < o.leftno) throw AssertFailure("split_nth");
             std::vector<T> lifted;
-            for (int i = 0; i < o.leftno; ++i) lifted.push_back(lift(1, tl[static_cast<std::size_t>(i)]));
+            for (int i = 0; i < o.leftno; ++i) lifted.push_back(lift_(1, tl[static_cast<std::size_t>(i)]));
             if (!ok) return false;
             for (std::size_t i = static_cast<std::size_t>(o.leftno); i < tl.size(); ++i)
                 if (!does_not_occur(ctx, n, nn, tl[i])) return false;
@@ -1298,16 +1298,16 @@ public:
     T type_of_branch(const Ctx& ctx0, int leftno, const T& outty, const T& cons0, const T& tycons0) {
         std::function<T(int, const Ctx&, const T&, const T&)> aux = [&](int liftno, const Ctx& ctx, const T& cons, const T& tycons) -> T {
             const T w = whd(ctx, tycons);
-            if (w->k == Term::K::Const && w->ref.k == Ref::K::Ind) return appl({lift(liftno, outty), cons});
+            if (w->k == Term::K::Const && w->ref.k == Ref::K::Ind) return appl({lift_(liftno, outty), cons});
             if (w->k == Term::K::Appl && w->args[0]->k == Term::K::Const && w->args[0]->ref.k == Ref::K::Ind) {
                 if (static_cast<int>(w->args.size()) - 1 < leftno) throw AssertFailure("split_nth");
-                std::vector<T> l{lift(liftno, outty)};
+                std::vector<T> l{lift_(liftno, outty)};
                 l.insert(l.end(), w->args.begin() + 1 + leftno, w->args.end());
                 l.push_back(cons);
                 return appl(std::move(l));
             }
             if (w->k == Term::K::Prod) {
-                const T lc = lift(1, cons);
+                const T lc = lift_(1, cons);
                 T c2;
                 if (lc->k == Term::K::Appl) {
                     std::vector<T> l = lc->args;
@@ -1328,7 +1328,7 @@ public:
             case Term::K::Rel: {
                 const Entry* e = ctx.nth(static_cast<std::size_t>(t->n - 1));
                 if (t->n < 1 || !e) throw TypeCheckerFailure("unbound variable " + std::to_string(t->n));
-                return lift(t->n, e->ty);
+                return lift_(t->n, e->ty);
             }
             case Term::K::Sort: return sort(E.typeof_sort(t->sort));
             case Term::K::Implicit: throw AssertFailure("Implicit found");
@@ -1442,7 +1442,7 @@ public:
                 if (!are_convertible(ctx, arity1->a, arity2->a))
                     throw TypeCheckerFailure("In outtype: expected " + to_string(arity1->a) + ", found " + to_string(arity2->a));
                 ctx = ctx.push(decl(arity1->name, arity1->a));
-                ind = mkapp(lift(1, ind), rel(1));
+                ind = mkapp(lift_(1, ind), rel(1));
                 a1 = arity1->b;
                 a2 = arity2->b;
                 continue;
@@ -1636,7 +1636,7 @@ public:
                 if (t->k == Term::K::Rel) {
                     const Entry* e = k.ctx.nth(static_cast<std::size_t>(t->n - 1));
                     if (!e) throw AssertFailure("guarded_by_destructors: unbound");
-                    if (e->def) aux(k, lift(t->n, e->bo));
+                    if (e->def) aux(k, lift_(t->n, e->bo));
                     return;
                 }
                 if (t->k == Term::K::Appl && t->args[0]->k == Term::K::Const && t->args[0]->ref.k == Ref::K::Fix) {
@@ -1694,6 +1694,42 @@ public:
                         }
                     }
                     return;
+                }
+                // (an extension of Matita's check, as Coq's guard checker has: a match applied to
+                // arguments — the convoy a dependent match generalises its context with — passes
+                // each argument smaller than the recursive one to the λ of each case binding it)
+                if (t->k == Term::K::Appl && t->args[0]->k == Term::K::Match && t->args[0]->ref.k == Ref::K::Ind && t->args[0]->ref.inductive) {
+                    const T& m = t->args[0];
+                    std::vector<bool> smaller;
+                    bool any = false;
+                    for (std::size_t i = 1; i < t->args.size(); ++i) {
+                        smaller.push_back(is_really_smaller(r_uri, r_len, k, t->args[i]));
+                        any = any || smaller.back();
+                    }
+                    if (any) {
+                        for (std::size_t i = 1; i < t->args.size(); ++i) aux(k, t->args[i]);
+                        aux(k, m->a);
+                        aux(k, m->b);
+                        const T w = whd(k.ctx, m->b);
+                        const T& h = w->k == Term::K::Appl ? w->args[0] : w;
+                        const bool sc_safe = h->k == Term::K::Rel && (is_safe(h->n, k.rf) || h->n == k.x);
+                        const Abstracted ab = specialize_and_abstract_constrs(r_uri, r_len, k.ctx, type_of(k.ctx, m->b));
+                        if (m->args.size() != ab.dcl.size()) throw AssertFailure("List.iter2");
+                        for (std::size_t i = 0; i < m->args.size(); ++i) {
+                            std::vector<bool> rl = recursive_args(ab.ctx, ab.start, ab.stop, ab.dcl[i].second);
+                            if (!sc_safe) rl.assign(rl.size(), false);
+                            rl.insert(rl.end(), smaller.begin(), smaller.end());
+                            std::pair<T, GK> pk;
+                            try {
+                                pk = get_new_safes(k, m->args[i], rl);
+                            } catch (const AssertFailure&) {  // (a case that is no λ there: no safe variables)
+                                aux(k, m->args[i]);
+                                continue;
+                            }
+                            aux(pk.second, pk.first);
+                        }
+                        return;
+                    }
                 }
                 if (t->k == Term::K::Match && t->ref.k == Ref::K::Ind && t->ref.inductive) {
                     const T w = whd(k.ctx, t->b);
@@ -2015,6 +2051,35 @@ void typecheck_obj(Environment& env, const Obj& o) {
     Kernel k(env);
     k.typecheck_obj(o);
 }
+
+namespace {
+Ctx ctx_of(const Context& c) {
+    std::vector<Entry> items;
+    for (const auto& h : c) items.push_back(Entry{h.name, h.body != nullptr, h.type, h.body});
+    return Ctx::of(items);
+}
+}  // namespace
+
+T whd(Environment& env, const Context& ctx, const T& t) { return Kernel(env).whd(ctx_of(ctx), t); }
+T type_of(Environment& env, const Context& ctx, const T& t) { return Kernel(env).type_of(ctx_of(ctx), t); }
+bool are_convertible(Environment& env, const Context& ctx, const T& a, const T& b) { return Kernel(env).are_convertible(ctx_of(ctx), a, b); }
+int height_of(Environment& env, const Obj& o) { return Kernel(env).height_of_obj_kind(o); }
+std::vector<bool> relevance_of_type(Environment& env, const Context& ctx0, const T& ty0) {
+    Kernel k(env);
+    Ctx ctx = ctx_of(ctx0);
+    T ty = ty0;
+    std::vector<bool> out;
+    while (true) {
+        const T w = k.whd(ctx, ty);
+        if (w->k != Term::K::Prod) return out;
+        const T s = k.whd(ctx, k.type_of(ctx, w->a));
+        out.push_back(!(s->k == Term::K::Sort && s->sort.prop));
+        ctx = ctx.push(decl(w->name, w->a));
+        ty = w->b;
+    }
+}
+T lift(int n, const T& t) { return n == 0 ? t : lift_from(1, n, t); }
+T subst1(const T& a, const T& t) { return subst(a, t); }
 
 // ================================================================ the S-expressions
 

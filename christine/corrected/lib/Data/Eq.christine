@@ -1,0 +1,29 @@
+(* Intensional Equality for Christine.  The original declared the right-hand side y as a
+   parameter, while Refl's type Eq A x x instantiates it: an inductive type's parameters are the
+   same in every constructor's result (CIC's inductive families), so y is an index
+   here, and Refl takes A and x only. *)
+
+Module Data.Eq.
+
+Inductive Eq (A: Type) (x: A) : forall (y: A), Type :=
+| Refl : Eq A x x.
+
+Definition J (A: Type) (x: A) (P: forall (y: A), forall (p: Eq A x y), Type) (f: P x (Refl A x)) (y: A) (p: Eq A x y) : P y p :=
+  match p with
+  | Refl => f
+  end.
+
+Definition transport (A: Type) (P: forall (x: A), Type) (x: A) (y: A) (p: Eq A x y) (u: P x) : P y :=
+  match p with
+  | Refl => u
+  end.
+
+Definition cong (A: Type) (B: Type) (f: forall (x: A), B) (x: A) (y: A) (p: Eq A x y) : Eq B (f x) (f y) :=
+  match p with
+  | Refl => Refl B (f x)
+  end.
+
+Definition sym (A: Type) (x: A) (y: A) (p: Eq A x y) : Eq A y x :=
+  match p with
+  | Refl => Refl A x
+  end.

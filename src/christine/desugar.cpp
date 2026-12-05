@@ -443,7 +443,10 @@ Decl desugar_decl(const Decl& d, const Env& env) {
             int idx = 1;
             for (const auto& c : d.constructors) {
                 T res = c.type ? desugar_expression(c.type, env) : def_res;
-                for (auto it = c.params.rbegin(); it != c.params.rend(); ++it) res = pi("_", desugar_expression(it->second, env), res);
+                // (the arguments keep their names: a later one's type may name an earlier one, Sup (x : A) (f : B x -> W A B);
+                // the original drops them)
+                for (auto it = c.params.rbegin(); it != c.params.rend(); ++it)
+                    res = pi(options().original_desugaring || it->first.empty() ? "_" : it->first, desugar_expression(it->second, env), res);
                 for (auto it = d.binders.rbegin(); it != d.binders.rend(); ++it) res = pi(it->first, desugar_expression(it->second, env), res);
                 std::vector<std::string> names;
                 for (const auto& [pn, pt] : c.params) names.push_back(pn);

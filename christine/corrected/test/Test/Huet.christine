@@ -1,0 +1,41 @@
+(* Examples from Huet's Coq tutorial.  The original was pasted from a PDF: its arrows, negations
+   and equivalences are Unicode look-alikes (−>, ˜, <−>), its hypothesis names are split (rul e1),
+   its propositions are section variables (which Christine does not discharge), and its proofs
+   are by tauto (which Christine does not have).  Here the propositions are arguments and the
+   proofs are terms; GoOutSunday <-> Scottish is its two implications. *)
+
+Module Math.Tutorial.
+
+Definition distrand (A : Prop) (B : Prop) (C : Prop) (h : A -> and B C) : and (A -> B) (A -> C) :=
+  conj (A -> B) (A -> C)
+    (fun (a : A) => match h a with | conj b c => b end)
+    (fun (a : A) => match h a with | conj b c => c end).
+
+Check gt.
+
+(* The Scottish club has no members: a Scottish member would wear a kilt (rule 6), so be married
+   (rule 5) and not go out on Sunday (rule 3), yet go out on Sunday (rule 4); so no member is
+   Scottish, and each wears a kilt (so is Scottish, rule 5) or wears no red socks (yet does,
+   rule 1) *)
+Definition NotScottish (Scottish : Prop) (WearKilt : Prop) (Married : Prop) (GoOutSunday : Prop)
+    (rule3 : Married -> not GoOutSunday)
+    (rule4b : Scottish -> GoOutSunday)
+    (rule5 : WearKilt -> and Scottish Married)
+    (rule6 : Scottish -> WearKilt) : not Scottish :=
+  fun (s : Scottish) =>
+    match rule5 (rule6 s) with
+    | conj s2 m => rule3 m (rule4b s)
+    end.
+
+Definition NoMember (Scottish : Prop) (RedSocks : Prop) (WearKilt : Prop) (Married : Prop) (GoOutSunday : Prop)
+    (rule1 : not Scottish -> RedSocks)
+    (rule2 : or WearKilt (not RedSocks))
+    (rule3 : Married -> not GoOutSunday)
+    (rule4a : GoOutSunday -> Scottish)
+    (rule4b : Scottish -> GoOutSunday)
+    (rule5 : WearKilt -> and Scottish Married)
+    (rule6 : Scottish -> WearKilt) : False :=
+  match rule2 with
+  | or_introl w => NotScottish Scottish WearKilt Married GoOutSunday rule3 rule4b rule5 rule6 (match rule5 w with | conj s m => s end)
+  | or_intror nr => nr (rule1 (NotScottish Scottish WearKilt Married GoOutSunday rule3 rule4b rule5 rule6))
+  end.

@@ -3,11 +3,11 @@ Running Christine tests...
 TYPE: nat
 ⊢ Check: plus (Succ (Succ (Succ Zero))) (Succ (Succ (Succ (Succ Zero))))
 TYPE: nat
-⊢ Check: cons Any (Succ Zero) (cons Any (Succ (Succ Zero)) (nil Nat))
+⊢ Check: cons Any (Succ Zero) (cons Any (Succ (Succ Zero)) (nil nat))
 TYPE: list Any
 ⊢ Eval: l1
 TYPE: list Any
-EVAL: (Coq.list.cons Any ((Coq.nat.Succ Coq.nat.Zero)) ((Coq.list.cons Any ((Coq.nat.Succ ((Coq.nat.Succ Coq.nat.Zero)))) ((Coq.list.nil Nat)))))
+EVAL: (Coq.list.cons Any ((Coq.nat.Succ Coq.nat.Zero)) ((Coq.list.cons Any ((Coq.nat.Succ ((Coq.nat.Succ Coq.nat.Zero)))) ((Coq.list.nil (inductive Coq.nat ))))))
 ⊢ Eval: plus (Succ Zero) (Succ (Succ Zero))
 TYPE: nat
 EVAL: (Coq.nat.Succ ((Coq.nat.Succ ((Coq.nat.Succ Coq.nat.Zero)))))

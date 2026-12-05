@@ -15,10 +15,10 @@ Definition isZero (n: nat) : bool :=
 import Data.Eq.
 
 Definition plus_zero_n (n: nat) : Eq nat (plus Zero n) n :=
-  Refl nat n n.
+  Refl nat n.
 
 Definition plus_n_zero (n: nat) : Eq nat (plus n Zero) n :=
   match n with
-  | Zero => Refl nat Zero Zero
+  | Zero => Refl nat Zero
   | Succ k => cong nat nat (fun (x: nat) => Succ x) (plus k Zero) k (plus_n_zero k)
   end.

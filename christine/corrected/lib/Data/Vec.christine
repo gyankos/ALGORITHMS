@@ -1,0 +1,9 @@
+(* Length-indexed vectors for Christine.  The original indexed Vec by Nat without importing it,
+   and declared the length n as a parameter that the constructors redeclare; here it is the
+   prelude's nat, and an index: Vnil has length Zero, Vcons n x xs length Succ n. *)
+
+Module Data.Vec.
+
+Inductive Vec (A: Type) : forall (n: nat), Type :=
+| Vnil : Vec A Zero
+| Vcons : forall (n: nat) (x: A) (xs: Vec A n), Vec A (Succ n).

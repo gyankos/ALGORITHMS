@@ -206,7 +206,7 @@ the parts that matter most are cross-checked against independent references.
 | The requirements together (Reducer) | DECLAREd's short-circuits modulo the data (polyhedra or intervals), none in Poly-DECLARE (only A and ¬A); HML read on runs as LTLf | sound, not complete: 400 random sets compared with the automaton in tests/test_reducer.cpp |
 | … with machine data | the requirements' graph and the data as one AIGER transition system: bounded model checking [[4](#ref-biere1999)] and k-induction [[11](#ref-sheeran2000)] on CaDiCaL, IC3 [[8](#ref-bradley2011)] as IC3ref on minisat | the bit-level encoding of the step's conditions (exact, in a wide word). Not the solvers: a run is replayed on the graph with exact rationals; "no run" is re-proved with LRAT proofs [[9](#ref-cruzfilipe2017)] (k-induction's base and step, or IC3's invariant: initiation, consecution, safety) checked by `src/spec/lrat.cpp`; an answer that does not check is *unknown* |
 | The message bound | the same lifting, a remote call costing two messages (request, reply); checked against the arrivals of messengers on each client's runs | the network delivers every message; distributed time counted in message delays, not seconds |
-| A Christine function is total, its bound tight | the kernel's strict positivity and guardedness [[3](#ref-asperti2009)]; the cases of the Master theorem and Akra–Bazzi [[1](#ref-akra1998)] | the extraction preserving the computation (types and proofs erased) |
+| A Christine function is total, its bound tight | each definition translated into CIC and checked by the C++ port of Matita's kernel (typing, conversion, universes, strict positivity, guardedness [[3](#ref-asperti2009)]); the cases of the Master theorem and Akra–Bazzi [[1](#ref-akra1998)] | the port of the kernel (checked on Matita's own library), with one added guard rule (a match applied to smaller arguments, as Coq has); the translation from Christine (a definition it cannot express is reported as not checked); the extraction preserving the computation (types and proofs erased) |
 | The TBox is consistent, its entailments hold | finite model finding with CaDiCaL [[5](#ref-biere2024)], up to N individuals | the propositional encoding; a model is read off the solver's assignment, and every "no model of n individuals" is re-proved with an LRAT proof checked by `src/spec/lrat.cpp` (the report counts them); a proof that does not check is an error, not an answer |
 
 ### Where the report tells you it stopped short
@@ -241,7 +241,8 @@ the parts that matter most are cross-checked against independent references.
 | Fresh-register automata | the paper's examples, and brute force |
 | The symbolic registers | they simulate the concrete runs |
 | The alignment | the Java original (OpenJDK 21): 8 hand-written and 60 random pairs, line by line and cost by cost |
-| Christine | the original's outputs on its library and tests, byte for byte (`--original`); the Matita tutorial's examples |
+| Christine | the original's outputs on its library and tests, byte for byte (`--original`); the Matita tutorial's examples; every module of the library and tests checked by the kernel |
+| Matita's kernel | Matita's `basics`, `arithmetics` and `dataflow` (1,285 objects) accepted; 9 ill-typed objects refused, each for its reason |
 | The partial-order reduction | the full interleaving: the same answers, costs and verdicts |
 | Code generation and placement | the hand-written controls (ECS shooter, house, orders): the same call graph, APIs and answers |
 | The generated C++ | the simulation: every example's clients answer the same, within their bounds |

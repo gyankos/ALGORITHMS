@@ -17,6 +17,7 @@
 #endif
 
 #include "christine/christine.hpp"
+#include "christine/kernel_check.hpp"
 #include "christine/semantics.hpp"
 
 #ifndef CHRISTINE_DIR
@@ -441,6 +442,13 @@ std::variant<Env, std::string> populate_local_env(const Module& m, Env acc, std:
                         if (is(r, Node::K::Var) && r->name == "Any" && !(is(rd, Node::K::Var) && rd->name == "Any")) ty = d.type;
                     }
                     acc.defs.put(n_full, d.expr);
+                    if (written_type(d.type)) {
+                        // (with the corrected desugaring, the type as declared, as Coq records it:
+                        // Christine's inference is not trusted for it -- the kernel checks the body)
+                        if (!options().original_desugaring) ty = d.type;
+                    } else {
+                        acc.untyped.put(n_full, true);
+                    }
                     acc.global_ctx.put(n_full, ty);
                 } else {
                     acc.ctx = acc.ctx.push(n_full, d.type);
@@ -586,6 +594,8 @@ std::variant<Env, std::string> merge(Env acc, const Env& add, const std::string&
         if (!acc.defs.get(n)) acc.defs.put(n, v);
     for (const auto& [n, v] : add.global_ctx.map())
         if (!acc.global_ctx.get(n)) acc.global_ctx.put(n, v);
+    for (const auto& [n, v] : add.untyped.map())
+        if (!acc.untyped.get(n)) acc.untyped.put(n, v);
     for (const auto& [n, v] : add.env.map())
         if (!acc.env.get(n)) acc.env.put(n, v);
     auto items = add.ctx.items();
@@ -727,6 +737,17 @@ Compiled compile_module(const std::string& source, std::string& out, const Paths
     if (auto err = check_module(desugared, c.env)) {
         c.error = "{:type_error, " + *err + "}";
         return c;
+    }
+    if (!options().original_desugaring && options().kernel) {
+        // the kernel decides (Christine's checker above is the front end)
+        const KernelReport k = kernel_check(c.env, desugared);
+        if (!k.refused.empty()) {
+            c.error = "{:kernel_refused, \"" + k.refused.front().first + "\", \"" + k.refused.front().second + "\"}";
+            return c;
+        }
+        c.kernel_checked = k.checked;
+        c.kernel_unchecked = k.untranslated;
+        for (const auto& [n, why] : k.untranslated) out += "⚠ Not checked by the kernel: " + n + " (" + why + ")\n";
     }
     c.ok = true;
     c.env.deadline.reset();  // (the time limit is the compilation's, not its users')

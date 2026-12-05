@@ -227,6 +227,7 @@ struct Env {
     PMap<T> defs;                    ///< name -> term
     PMap<T> global_ctx;              ///< name -> type
     PMap<std::string> name_to_mod;   ///< name -> module ("local")
+    PMap<bool> untyped;              ///< the definitions written with no type (their type inferred)
     std::optional<std::chrono::steady_clock::time_point> deadline;
     bool verbose = false;
     std::optional<std::string> last_decl;
@@ -281,6 +282,9 @@ ParseResult parse_declaration(const std::vector<Token>& tokens);
 struct Options {
     bool original_desugaring = false;
     bool evaluator = true;  ///< closed terms normalised by the environment machine (else: by the reducer only)
+    /// with the corrected desugaring: each module's declarations checked by Matita's kernel
+    /// (christine/kernel_check.hpp); one it refuses fails the module
+    bool kernel = true;
 };
 Options& options();
 
@@ -296,6 +300,9 @@ bool structural_equal(const Env& e, const T& a, const T& b);
 T normalize(const Env& e, const T& t);
 T reduce(const Env& e, const T& t, long fuel = 500000);
 T subst(const std::string& x, const T& v, const T& t);
+/// a definition's type as written: not Any, nor a product ending in Any (the desugaring's
+/// "no type written", with the parameters' types)
+bool written_type(const T& type);
 T subst_simultaneous(const std::map<std::string, T>& bindings, const T& t);
 T unfold_number(long long n);
 std::optional<std::pair<T, T>> unwrap_eq(const T& term);
@@ -343,6 +350,8 @@ struct Compiled {
     std::string error;
     Env env;            ///< the environment of the module, its declarations defined
     Module desugared;
+    std::size_t kernel_checked = 0;                                   ///< declarations the kernel accepted
+    std::vector<std::pair<std::string, std::string>> kernel_unchecked;  ///< (name, why): not translated
 };
 Compiled compile_module(const std::string& source, std::string& out, const Paths& paths = Paths::standard(),
                         bool verbose = false, std::chrono::milliseconds timeout = std::chrono::milliseconds(10000));

@@ -16,20 +16,20 @@ Definition xor (a: bool) (b: bool) : bool :=
 
 Definition not_not_id (b: bool) : Eq bool (negb (negb b)) b :=
   match b with
-  | true => Refl bool true true
-  | false => Refl bool false false
+  | true => Refl bool true
+  | false => Refl bool false
   end.
 
 Definition andb_comm (a: bool) (b: bool) : Eq bool (andb a b) (andb b a) :=
   match a with
   | true =>
     match b with
-    | true => Refl bool true true
-    | false => Refl bool false false
+    | true => Refl bool true
+    | false => Refl bool false
     end
   | false =>
     match b with
-    | true => Refl bool false false
-    | false => Refl bool false false
+    | true => Refl bool false
+    | false => Refl bool false
     end
   end.

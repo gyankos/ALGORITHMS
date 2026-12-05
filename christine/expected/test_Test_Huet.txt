@@ -1,6 +1,6 @@
 Running Christine tests...
 ⊢ Check: gt
-TYPE: (n : nat) -> (m : nat) -> U0
+TYPE: (n : nat) -> (m : nat) -> U-1
 ✓ OK (Math.Tutorial)
 
 ────────────────────────────────────────

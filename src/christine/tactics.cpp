@@ -481,6 +481,12 @@ std::optional<std::pair<int, std::string>> unwrap_constr(const T& t) {
     return std::nullopt;
 }
 
+/// A proof of `goal` from h : eq A l r, l and r built by different constructors of an inductive
+/// type I (no parameters):
+///   match h in λ_. D r with eq_refl => I     D y := match y with C_l … => True | _ … => goal
+/// (its case is at D l, which is True; its type D r, which is the goal)
+std::optional<T> discrimination(const Env& env, const T& h, const T& hty, const T& goal);
+
 bool impossible_eq(const Env& env, const T& l, const T& r) {
     auto vl = unwrap_constr(normalize(env, l)), vr = unwrap_constr(normalize(env, r));
     return vl && vr && vl->first != vr->first && names_match(vl->second, vr->second);
@@ -749,6 +755,34 @@ T cty_with_params(const Env& env, T cty, const IndP& ind, const std::vector<T>& 
         if (is(n, Node::K::Pi)) cty = subst(n->name, params[i], n->b);
     }
     return cty;
+}
+
+std::optional<T> discrimination(const Env& env, const T& h, const T& hty, const T& goal) {
+    auto [f, args] = collect_app_args(normalize(env, hty));
+    const bool eq_head = is_eq_head(f) || (is(f, Node::K::Inductive) && names_match("eq", f->ind->name));
+    if (!eq_head || args.size() != 3) return std::nullopt;
+    const T l = normalize(env, args[1]), r = normalize(env, args[2]);
+    const auto cl = unwrap_constr(l), cr = unwrap_constr(r);
+    if (!cl || !cr || cl->first == cr->first || !names_match(cl->second, cr->second)) return std::nullopt;
+    const IndP ind = lookup_ind(env, cl->second), eq = lookup_ind(env, "eq"), tru = lookup_ind(env, "True");
+    if (!ind || !eq || !tru || !ind->params.empty() || tru->constrs.size() != 1 || eq->constrs.size() != 1) return std::nullopt;
+    std::vector<T> cases;
+    for (std::size_t k = 0; k < ind->constrs.size(); ++k) {
+        // its arguments (each recursive one followed by its induction hypothesis, as Christine's cases take them)
+        std::vector<std::string> binders;
+        T ct = ind->constrs[k].type;
+        for (int i = 0; is(ct, Node::K::Pi); ++i, ct = ct->b) {
+            binders.push_back("a" + std::to_string(i));
+            if (extract_ind_name(ct->a) == std::optional<std::string>(ind->name) ||
+                (extract_ind_name(ct->a) && names_match(*extract_ind_name(ct->a), ind->name)))
+                binders.push_back("ih" + std::to_string(i));
+        }
+        T c = static_cast<int>(k) + 1 == cl->first ? inductive(tru) : goal;
+        for (auto b = binders.rbegin(); b != binders.rend(); ++b) c = lam(*b, var("Any"), c);
+        cases.push_back(c);
+    }
+    const T d = ind_elim(ind, lam("_", inductive(ind), universe(-1)), cases, r);
+    return ind_elim(eq, lam("_", var("Any"), d), {constr(1, tru, {})}, h);
 }
 
 std::optional<std::pair<T, T>> find_variable(const ProofState& ps, const std::string& name) {
@@ -1198,8 +1232,13 @@ TacticResult apply_parsed(const ProofState& ps, const Tac& tac) {
         const T n = normalize(env, current);
         auto lr = n ? unwrap_eq_t(n) : std::nullopt;
         if (!lr) return fail(ps, ":not_an_equation");
-        if (impossible_eq(env, lr->first, lr->second)) return solve_goal(ps, app(app(var("eq_refl"), var("nat")), var("Zero")));
-        return fail(ps, ":not_a_contradiction");
+        if (options().original_desugaring) {
+            if (impossible_eq(env, lr->first, lr->second)) return solve_goal(ps, app(app(var("eq_refl"), var("nat")), var("Zero")));
+            return fail(ps, ":not_a_contradiction");
+        }
+        // (the original proved an impossible equation goal with eq_refl nat Zero; as Coq's, it is
+        // a hypothesis that discriminate refutes)
+        return fail(ps, ":discriminate_needs_a_hypothesis");
     }
     if (k == "inversion") {
         auto fv = find_variable(ps, tac.arg);
@@ -1208,7 +1247,11 @@ TacticResult apply_parsed(const ProofState& ps, const Tac& tac) {
         d.kind = "destruct";
         d.arg = tac.arg;
         auto u = unwrap_eq_from_pi_raw(env, fv->second);
-        if (u && impossible_eq(env, std::get<0>(*u), std::get<1>(*u))) return solve_goal(ps, var("inversion_refl"));
+        if (u && impossible_eq(env, std::get<0>(*u), std::get<1>(*u))) {
+            if (options().original_desugaring) return solve_goal(ps, var("inversion_refl"));  // (the original's: no proof)
+            if (auto p = discrimination(env, fv->first, fv->second, current)) return solve_goal(ps, *p);
+            return fail(ps, "{:cannot_discriminate, " + q(tac.arg) + "}");
+        }
         return apply_parsed(ps, d);
     }
     if (k == "assert") {
@@ -1358,7 +1401,9 @@ Solved solve_with_tactics(const std::string& name, const T& target, const std::v
         }
         ps = r.ps;
     }
-    if (ps.goals.empty()) return Solved{true, ps.proof_term, {}};
+    // (a tactic that closes the last goal without solve_goal -- apply of a constructor with no
+    // premises, say -- leaves the term to its reconstructor: built here, as it was not before)
+    if (ps.goals.empty()) return Solved{true, ps.proof_term || options().original_desugaring ? ps.proof_term : ps.reconstructor({}), {}};
     out += "Proof failed for " + name + ". Remaining goals:\n";
     for (const auto& [c, g] : ps.goals) {
         std::string names;

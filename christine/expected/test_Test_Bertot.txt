@@ -40,9 +40,15 @@ TYPE: (A : Any) -> (B : Any) -> (_ : (or A B)) -> or B A
 EVAL: (λ A : Any -> (λ B : Any -> (λ H : or A B -> match H in (λ H : or A B -> or B A) with (λ H1 : A -> ((λ A : U-1 -> (λ B : U-1 -> (λ a2 : B -> (Coq.or.or_intror A B a2))))) B A H1) | (λ H1 : B -> ((λ A : U-1 -> (λ B : U-1 -> (λ a2 : A -> (Coq.or.or_introl A B a2))))) B A H1))))
 ⊢ Print: example4
 TYPE: le (Succ (Succ (Succ Zero))) (Succ (Succ (Succ (Succ (Succ Zero)))))
+EVAL: ((λ n : nat -> (λ m : nat -> (λ a2 : le n m -> (Coq.le.le_S n m a2))))) (Succ (Succ (Succ Zero))) (Succ (Succ (Succ (Succ Zero)))) (((λ n : nat -> (λ m : nat -> (λ a2 : le n m -> (Coq.le.le_S n m a2))))) (Succ (Succ (Succ Zero))) (Succ (Succ (Succ Zero))) (((λ n : nat -> (Coq.le.le_n n))) (Succ (Succ (Succ Zero)))))
 ⊢ Print: example5
 TYPE: (x : Any) -> (y : Any) -> (_ : (le x (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))))))))) -> (_ : (le (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))))))) y)) -> le x y
 EVAL: (λ x : Any -> (λ y : Any -> (λ x10 : le x (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))))))) -> (λ y10 : le (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))))))) y -> Coq.le_trans x (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))))))) y y10 y10))))
+⚠ Not checked by the kernel: head_evb (a match whose return type is Any, with no type expected)
+⚠ Not checked by the kernel: example2 (an implicit term (Any) the translation cannot fill)
+⚠ Not checked by the kernel: example3 (an implicit term (Any) the translation cannot fill)
+⚠ Not checked by the kernel: example5 (an implicit term (Any) the translation cannot fill)
+⚠ Not checked by the kernel: count (an implicit term (Any) the translation cannot fill)
 ✓ OK (Math.Bertot)
 
 ────────────────────────────────────────

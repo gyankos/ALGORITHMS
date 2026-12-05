@@ -126,6 +126,27 @@ void test_soundness() {
                          "Fixpoint half (n : nat) : nat := match n with | Zero => Zero | Succ Zero => Zero | Succ (Succ k) => Succ (half k) end.\n",
                          out).ok,
           "a nested inductive type, a fixpoint on a part of a part: accepted");
+    // Matita's kernel decides (christine/kernel_check.hpp): what Christine's checker let through
+    fails("Module S8.\nDefinition bad (n : nat) : bool := n.\n", "a body of another type than the declared one");
+    fails("Module S9.\nDefinition bad (A : Prop) (B : Prop) (x : A) : B := x.\n", "a proof of B from A");
+    // a match on b generalises f : B_nat b -> W (the convoy); f tt is smaller than Sup b f, and
+    // the kernel accepts the recursive call on it, not on a term built from it
+    const std::string w = "Module S10.\nimport Data.W.\nimport Data.Unit.\n"
+                          "Fixpoint wp (m : W bool B_nat) (n : W bool B_nat) : W bool B_nat :=\n  match m with\n  | Sup b f =>\n"
+                          "    match b with\n    | false => n\n    | true => succ_w (wp (F f) n)\n    end\n  end.\n";
+    auto with = [&](const std::string& call) {
+        std::string s = w;
+        s.replace(s.find("F f"), 3, call);
+        return s;
+    };
+    check(compile_module(with("f tt"), out).ok, "a recursion through the convoy, on f tt: accepted");
+    fails(with("succ_w (f tt)"), "a recursion through the convoy, on succ_w (f tt)");
+    {
+        const auto c = compile_module("Module S11.\nTheorem t : forall (n : nat), eq bool (beq_nat Zero (Succ n)) true -> eq nat Zero (Succ n).\n"
+                                      "Proof.\nintros n H. discriminate H.\nQed.\n",
+                                      out);
+        check(c.ok && c.kernel_checked == 1, "discriminate: a proof term the kernel checks");
+    }
 }
 
 /// The evaluator (closed terms, an environment machine with call by need) and the reducer
