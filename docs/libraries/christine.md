@@ -55,14 +55,27 @@ relevance [[2](#ref-asperti2009)]; `tests/test_matita_kernel.cpp` checks Matita'
 `arithmetics` and `dataflow` libraries with it, 1,285 objects, and refuses 9 ill-typed ones each for
 its reason). The translation (`src/christine/kernel_check.cpp`) is bidirectional: it fills what
 Christine leaves implicit (`Any`: a binder's type, a match's return type, a constructor's
-parameters) from the expected type by first-order matching; a match's return type abstracts the
+parameters) from the expected type by first-order matching, and where no type is expected by
+metavariables, as Matita's refiner does: each is a placeholder that unification against the types
+the kernel computes solves, every one solved before the kernel sees the term, so that nothing
+unsolved is trusted; a match's return type abstracts the
 scrutinee, its indices and the variables whose types name it (the convoy); a case that uses its
 induction hypothesis becomes a top-level fixpoint (λ-lifted); a top-level fixpoint's structural
 argument is the first the kernel accepts. A definition the kernel refuses fails the module
 (`{:kernel_refused, "bad", "…"}`); one the translation cannot express is reported (`⚠ Not checked by
-the kernel: …`) — in the library and tests, only five of `Test.Bertot`'s, written for Coq's
-implicit arguments (`forall A B, A \/ B -> B \/ A`), which need Matita's refiner. Universes are
-inferred, as Christine's are: a level is declared where it is first used.
+the kernel: …`); in the library and tests, none is. Universes are inferred, as Christine's are: a
+level is declared where it is first used.
+
+Tactics build proof terms, and the kernel checks them. Three proofs the original accepted were
+wrong, and the kernel refused them once the implicit arguments of `Test.Bertot` could be filled.
+`apply` gave each subgoal's proof to the premise of that name, so the two anonymous premises of
+`le_trans` (`_`) both received the last one, giving `le_trans x 10 y y10 y10`. It now maps proofs by
+position. `destruct` named an anonymous constructor argument `a`, then renamed `a` in every
+binder's type: with a context `a b : Prop` its `H3 : a` became `H3 : H3`. A name is now renamed only
+in the binders after it, and a name the constructor's type mentions is not chosen. `intuition` and
+`ring` closed goals with a placeholder (`intuition_placeholder`, `ring_solved`) and no proof term.
+With the corrected desugaring they are refused (`{:no_proof_term, :intuition}`). In the original
+desugaring the golden tests still reproduce the original output, bugs included.
 
 One rule is added to Matita's guard: a match applied to arguments passes each argument smaller
 than the recursive one to the λ of each case that binds it, as Coq's guard checker does; without
@@ -74,7 +87,8 @@ Library corrections the kernel asked for (`christine/corrected`): `Data.Eq` decl
 side as a parameter that `Refl` instantiates (it is an index: `Refl A x : Eq A x x`); `Data.Fin` and
 `Data.Vec` indexed by a `Nat` they did not import, as parameters their constructors redeclare
 (indices of the prelude's `nat`); `Test.LiteralTest` wrote `nil Nat`; `Test.Huet` was pasted from a
-PDF (Unicode arrows, undeclared section variables, `tauto`), its proofs now terms.
+PDF (Unicode arrows, undeclared section variables, `tauto`), its proofs now terms; `Test.Bertot`
+closed a goal by `intuition`, now a `destruct` and an `exact`.
 
 **Computing in the kernel.** The reducer works by substitution (call by name), as the original;
 three changes make it compute on machine-sized numbers. Substitution returns the node itself

@@ -652,6 +652,18 @@ IndP get_inductive_head(const Env& env, const T& ty) {
     return nullptr;
 }
 
+// (conservative: any variable so named, bound or not)
+bool mentions(const std::string& x, const T& t) {
+    if (!t) return false;
+    if (is(t, Node::K::Var) && t->name == x) return true;
+    if (mentions(x, t->a) || mentions(x, t->b)) return true;
+    for (const auto& a : t->args)
+        if (mentions(x, a)) return true;
+    for (const auto& [n, e] : t->decls)
+        if (mentions(x, e)) return true;
+    return false;
+}
+
 std::vector<std::pair<std::string, T>> extract_constructor_binders(Env env, T cty, const IndP& ind, const T& motive,
                                                                    std::vector<std::pair<std::string, T>> acc, const std::string& base,
                                                                    bool gen_ih) {
@@ -699,7 +711,8 @@ std::vector<std::pair<std::string, T>> extract_constructor_binders(Env env, T ct
                 // another argument: a fresh name (not the recursive ones')
                 for (std::size_t k = 0;; ++k) {
                     name = k == 0 ? "a" : "a" + std::to_string(k);
-                    if (!used.contains(name) && name != base) break;
+                    // (nor one the constructor's type mentions: renaming it would capture)
+                    if (!used.contains(name) && name != base && !mentions(name, cty)) break;
                 }
             }
         }
@@ -729,10 +742,21 @@ std::vector<std::pair<std::string, T>> fix_ih_binder_types(const std::vector<std
         if (orig[i].first != renamed[i].first) m[orig[i].first] = renamed[i].first;
     if (m.empty()) return renamed;
     std::vector<std::pair<std::string, T>> out;
-    for (const auto& [n, ty] : renamed) {
-        T t = ty;
-        for (const auto& [o, nn] : m) t = subst(o, var(nn), t);
-        out.emplace_back(n, t);
+    if (options().original_desugaring) {
+        for (const auto& [n, ty] : renamed) {
+            T t = ty;
+            for (const auto& [o, nn] : m) t = subst(o, var(nn), t);
+            out.emplace_back(n, t);
+        }
+        return out;
+    }
+    // (a binder scopes over the later ones only: the original renames in every type, its own
+    // and earlier ones included, capturing a variable of the context so named)
+    for (std::size_t i = 0; i < renamed.size(); ++i) {
+        T t = renamed[i].second;
+        for (std::size_t j = 0; j < std::min(i, orig.size()); ++j)
+            if (orig[j].first != renamed[j].first) t = subst(orig[j].first, var(renamed[j].first), t);
+        out.emplace_back(renamed[i].first, t);
     }
     return out;
 }
@@ -927,6 +951,8 @@ TacticResult apply_parsed(const ProofState& ps, const Tac& tac) {
         if (!lr) return fail(ps, ":not_an_equation");
         const Poly p1 = poly_normalize(to_poly(env, lr->first)), p2 = poly_normalize(to_poly(env, lr->second));
         if (!poly_eq(p1, p2)) return fail(ps, "{:ring_mismatch, …}");
+        // (no proof term: with the corrected desugaring, which the kernel checks, refused)
+        if (!options().original_desugaring) return fail(ps, "{:no_proof_term, :ring}");
         return solve_goal(ps, var("ring_solved"));
     }
     if (k == "exact") {
@@ -952,12 +978,15 @@ TacticResult apply_parsed(const ProofState& ps, const Tac& tac) {
             if (auto* t = std::get_if<T>(&pe)) fb[kk] = *t;
         }
         std::vector<Goal> news;
-        std::vector<std::string> unbound;
-        for (const auto& [an, aty] : args_info)
-            if (!fb.contains(an) || !fb.at(an)) {
+        std::vector<std::size_t> unbound;  // (by position: anonymous premises share the name "_")
+        for (std::size_t k = 0; k < args_info.size(); ++k) {
+            const auto& [an, aty] = args_info[k];
+            // (the original maps proofs by name: anonymous premises, all "_", got the last proof)
+            if (!fb.contains(an) || !fb.at(an) || (an == "_" && !options().original_desugaring)) {
                 news.emplace_back(ctx, subst_simultaneous(fb, aty));
-                unbound.push_back(an);
+                unbound.push_back(k);
             }
+        }
         const std::size_t n_new = news.size();
         std::vector<Goal> gs = news;
         gs.insert(gs.end(), rest.begin(), rest.end());
@@ -965,13 +994,20 @@ TacticResult apply_parsed(const ProofState& ps, const Tac& tac) {
         return good(with_goals(gs, [old, n_new, unbound, args_info, fb, head](std::vector<T> holes) {
             const std::size_t cut = std::min(n_new, holes.size());
             std::vector<T> proofs(holes.begin(), holes.begin() + static_cast<long>(cut)), rem(holes.begin() + static_cast<long>(cut), holes.end());
-            std::map<std::string, T> pm;
+            std::map<std::size_t, T> pm;
             for (std::size_t i = 0; i < std::min(unbound.size(), proofs.size()); ++i) pm[unbound[i]] = proofs[i];
             T f = head;
-            for (const auto& [an, aty] : args_info) {
+            for (std::size_t k = 0; k < args_info.size(); ++k) {
+                const auto& [an, aty] = args_info[k];
                 T v;
-                if (auto it = fb.find(an); it != fb.end() && it->second) v = it->second;
-                else if (auto jt = pm.find(an); jt != pm.end()) v = jt->second;
+                if (options().original_desugaring) {
+                    // (by name, as the original)
+                    if (auto it = fb.find(an); it != fb.end() && it->second) v = it->second;
+                    else
+                        for (std::size_t i = unbound.size(); i-- > 0;)
+                            if (args_info[unbound[i]].first == an && i < proofs.size()) { v = proofs[i]; break; }
+                } else if (auto jt = pm.find(k); jt != pm.end()) v = jt->second;
+                else if (auto it = fb.find(an); it != fb.end() && it->second) v = it->second;
                 f = app(f, v);
             }
             rem.insert(rem.begin(), f);
@@ -1221,7 +1257,11 @@ TacticResult apply_parsed(const ProofState& ps, const Tac& tac) {
             return old(holes);
         }));
     }
-    if (k == "intuition") return solve_goal(ps, var("intuition_placeholder"));
+    if (k == "intuition") {
+        // (no proof search: with the corrected desugaring, which the kernel checks, refused)
+        if (!options().original_desugaring) return fail(ps, "{:no_proof_term, :intuition}");
+        return solve_goal(ps, var("intuition_placeholder"));
+    }
     if (k == "discriminate") {
         if (tac.has_arg) {
             Tac i;

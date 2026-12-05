@@ -234,6 +234,118 @@ private:
     std::map<std::string, MT> globals_;
     std::set<std::string> in_progress_;
     int holes_ = 0, aux_ = 0;
+    // ---------------------------------------------------------------- the refiner's metavariables
+    // What Christine leaves implicit as Any -- a binder's type (forall A B, …; Fixpoint count n l),
+    // a match's return type with none expected -- is a metavariable: an axiom of a large universe
+    // for the time of the definition (so that reduction and typing go through it), solved by
+    // unification where the elaboration checks a term against a type, and replaced by its solution
+    // before the kernel sees the definition; one left unsolved refuses the definition.
+    std::map<M::Uri, MT> metas_;
+    std::vector<M::Uri> meta_axioms_;
+    int metas_made_ = 0;
+    MT new_meta() {
+        M::Ref r;
+        r.uri = M::uri_of_string(HOLE + "m" + std::to_string(++metas_made_) + ".con");
+        r.k = M::Ref::K::Decl;
+        M::Obj o;
+        o.uri = r.uri;
+        o.k = M::Obj::K::Constant;
+        o.name = "?" + std::to_string(metas_made_);
+        o.type = uni(50);
+        kenv.add(std::move(o));
+        meta_axioms_.push_back(r.uri);
+        return M::cnst(r);
+    }
+    /// a hole of an application's implicit argument (app_spine's own), not a metavariable
+    bool has_local_hole(const MT& t) const {
+        if (!t) return false;
+        if (is_hole(t) && !is_meta(t)) return true;
+        if (has_local_hole(t->a) || has_local_hole(t->b) || has_local_hole(t->c)) return true;
+        for (const auto& x : t->args)
+            if (has_local_hole(x)) return true;
+        return false;
+    }
+    bool is_meta(const MT& t) const { return is_hole(t) && std::find(meta_axioms_.begin(), meta_axioms_.end(), t->ref.uri) != meta_axioms_.end(); }
+    /// t with the metavariables solved so far replaced (their solutions may hold others)
+    MT full(MT t) const {
+        for (int i = 0; i < 64 && t && has_hole(t); ++i) {
+            const MT u = fill(t, metas_);
+            if (M::equal(u, t)) break;
+            t = u;
+        }
+        return t;
+    }
+    static bool closed(const MT& t, int depth = 0) {
+        if (!t) return true;
+        if (t->k == M::Term::K::Rel) return t->n <= depth;
+        const int d2 = (t->k == M::Term::K::Prod || t->k == M::Term::K::Lambda) ? depth + 1 : depth;
+        if (!closed(t->a, depth) || !closed(t->b, d2) || !closed(t->c, depth + 1)) return false;
+        for (const auto& x : t->args)
+            if (!closed(x, depth)) return false;
+        return true;
+    }
+    bool occurs(const M::Uri& u, const MT& t) const {
+        if (!t) return false;
+        if (is_hole(t) && t->ref.uri == u) return true;
+        if (occurs(u, t->a) || occurs(u, t->b) || occurs(u, t->c)) return true;
+        for (const auto& x : t->args)
+            if (occurs(u, x)) return true;
+        return false;
+    }
+    /// a and b made equal by solving metavariables (first order; a solution closed, a metavariable
+    /// standing for a closed term); what cannot be unified is left to the kernel's conversion
+    void unify(const std::vector<Local>& ctx, MT a, MT b, int depth = 0) {
+        a = full(a);
+        b = full(b);
+        if (!a || !b || M::equal(a, b)) return;
+        if (is_meta(a) && closed(b, 0) && !occurs(a->ref.uri, b)) {
+            metas_[a->ref.uri] = b;
+            return;
+        }
+        if (is_meta(b) && closed(a, 0) && !occurs(b->ref.uri, a)) {
+            metas_[b->ref.uri] = a;
+            return;
+        }
+        if (a->k == b->k && a->args.size() == b->args.size()) {
+            const int d2 = (a->k == M::Term::K::Prod || a->k == M::Term::K::Lambda) ? depth + 1 : depth;
+            if (a->k == M::Term::K::Appl)
+                for (std::size_t i = 0; i < a->args.size(); ++i) unify(ctx, a->args[i], b->args[i], depth);
+            else if (a->k == M::Term::K::Prod || a->k == M::Term::K::Lambda) {
+                unify(ctx, a->a, b->a, depth);
+                unify(ctx, a->b, b->b, d2);
+            }
+            if (a->k == b->k && (a->k == M::Term::K::Appl || a->k == M::Term::K::Prod || a->k == M::Term::K::Lambda)) return;
+        }
+        // (different heads: their weak head normal forms, once)
+        if (depth == 0) {
+            try {
+                const MT wa = whd(ctx, a), wb = whd(ctx, b);
+                if (!M::equal(wa, a) || !M::equal(wb, b)) unify(ctx, wa, wb, depth + 1000);
+            } catch (const std::exception&) {
+            }
+        }
+    }
+    /// the definition's terms with every metavariable solved, or refused
+    MT solved(const MT& t, const std::string& what) const {
+        const MT r = full(t);
+        if (r && has_hole(r)) throw Untranslatable("an implicit term (Any) in " + what + " that nothing determines");
+        return r;
+    }
+    /// a top-level definition's metavariables: its own (saved and restored around a nested one)
+    struct Metas {
+        Translator& t;
+        std::map<M::Uri, MT> metas;
+        std::vector<M::Uri> axioms;
+        explicit Metas(Translator& tr) : t(tr), metas(std::move(tr.metas_)), axioms(std::move(tr.meta_axioms_)) {
+            t.metas_.clear();
+            t.meta_axioms_.clear();
+        }
+        ~Metas() {
+            for (const auto& u : t.meta_axioms_) t.kenv.forget(u);
+            t.metas_ = std::move(metas);
+            t.meta_axioms_ = std::move(axioms);
+        }
+    };
     /// the fixpoint being defined: its name, and its reference (self calls)
     std::vector<std::pair<std::string, MT>> self_;
     std::map<std::string, MT> self_types_;
@@ -367,6 +479,7 @@ private:
         } done{in_progress_, name};
         const T* ty = env_.global_ctx.get(name);
         if (!ty) throw Untranslatable("no type for " + name);
+        Metas scope(*this);
         M::Obj o;
         o.uri = uri_for(name, "con");
         o.k = M::Obj::K::Constant;
@@ -390,6 +503,8 @@ private:
             o.type = mty;
             o.body = check({}, body, mty);
         }
+        o.type = solved(o.type, name + "'s type");
+        o.body = solved(o.body, name);
         o.height = M::height_of(kenv, o);
         M::Ref r;
         r.uri = o.uri;
@@ -422,11 +537,12 @@ private:
                     throw;
                 }
                 self_.pop_back();
+                body = solved(body, name);
                 M::Obj o;
                 o.uri = uri;
                 o.k = M::Obj::K::Fixpoint;
                 o.inductive = true;
-                o.funs.push_back(M::FixFun{{}, name, recno, mty, body});
+                o.funs.push_back(M::FixFun{{}, name, recno, solved(mty, name + "'s type"), body});
                 o.height = M::height_of(kenv, o);
                 if (pass == 0) {
                     r.c = o.height;
@@ -462,11 +578,19 @@ private:
     MT whd(const std::vector<Local>& ctx, const MT& t) { return M::whd(kenv, kctx(ctx), t); }
 
     MT type(const std::vector<Local>& ctx, const T& t) { return elab(ctx, t, nullptr).first; }
-    MT check(const std::vector<Local>& ctx, const T& t, const MT& expected) { return elab(ctx, t, expected).first; }
+    MT check(const std::vector<Local>& ctx, const T& t, const MT& expected) {
+        auto [x, ty] = elab(ctx, t, expected);
+        if (expected && !meta_axioms_.empty()) unify(ctx, ty, expected);
+        return x;
+    }
 
     std::pair<MT, MT> elab(const std::vector<Local>& ctx, const T& t, const MT& expected) {
         switch (t->k) {
             case Node::K::Var: {
+                if (t->name == "Any") {  // (implicit: a metavariable)
+                    const MT m = new_meta();
+                    return {m, type_of_const(m)};
+                }
                 for (std::size_t i = 0; i < ctx.size(); ++i)
                     if (ctx[i].name == t->name) return {M::rel(static_cast<int>(i) + 1), M::lift(static_cast<int>(i) + 1, ctx[i].type)};
                 for (auto s = self_.rbegin(); s != self_.rend(); ++s)
@@ -491,6 +615,7 @@ private:
                 // the sort of the product (NCicTypeChecker.sort_of_prod), from its parts' sorts
                 const MT s1 = whd(ctx, aty), s2 = whd(inner, bty);
                 if (s1->k != M::Term::K::Sort || s2->k != M::Term::K::Sort) throw Untranslatable("a product of a non-type: " + to_string(t));
+                if (is_meta(full(a)) || is_meta(full(b))) return {M::prod(t->name, a, b), s2};  // (the kernel computes the sort)
                 MT srt = s2;
                 if (!s2->sort.prop && !s1->sort.prop) srt = M::sort(M::Sort{false, M::Environment::max(s1->sort.u, s2->sort.u)});
                 return {M::prod(t->name, a, b), srt};
@@ -500,8 +625,7 @@ private:
                 MT w = expected ? whd(ctx, expected) : nullptr;
                 if (w && w->k != M::Term::K::Prod) w = nullptr;
                 if (is_any(t->a)) {
-                    if (!w) throw Untranslatable("a λ-abstraction whose binder's type is Any, with no type expected");
-                    a = w->a;
+                    a = w ? w->a : new_meta();
                 } else {
                     a = type(ctx, t->a);
                 }
@@ -585,9 +709,10 @@ private:
                 continue;
             }
             MT a;
-            if (has_hole(w->a)) {
+            if (has_local_hole(w->a)) {
                 auto [x, xty] = elab(ctx, arg, nullptr);
-                solve(w->a, xty, sol);
+                solve(w->a, full(xty), sol);
+                unify(ctx, xty, fill(w->a, sol));
                 a = x;
             } else {
                 a = check(ctx, arg, w->a);
@@ -611,7 +736,7 @@ private:
                 out.push_back(hole);
                 ty = M::subst1(hole, w->b);
             }
-        if (expected && has_hole(ty)) solve(ty, expected, sol);
+        if (expected && has_local_hole(ty)) solve(ty, full(expected), sol);
         for (M::Uri u : holes)
             if (!sol.count(u)) throw Untranslatable("an implicit argument (Any) of " + M::to_string(head) + " that nothing determines");
         for (auto& x : out) x = fill(x, sol);
@@ -622,6 +747,15 @@ private:
     /// one that is used makes the match a fixpoint of its own (a recursor)
     std::pair<MT, MT> elab_match(const std::vector<Local>& ctx, const T& t, const MT& expected) {
         auto [sc, scty] = elab(ctx, t->b, nullptr);
+        if (is_meta(full(scty)) && t->ind) {
+            // a scrutinee of an implicit type: the inductive the match is on, its parameters and
+            // indices metavariables
+            const MT ind = inductive(t->ind);
+            std::vector<MT> l{ind};
+            for (MT ar = whd(ctx, type_of_const(ind)); ar->k == M::Term::K::Prod; ar = whd(ctx, ar->b)) l.push_back(new_meta());
+            unify(ctx, scty, l.size() == 1 ? ind : M::appl(l));
+        }
+        scty = full(scty);
         const MT w = whd(ctx, scty);
         const MT& h = w->k == M::Term::K::Appl ? w->args[0] : w;
         if (h->k != M::Term::K::Const || h->ref.k != M::Ref::K::Ind) throw Untranslatable("a match on a term of a non-inductive type " + M::to_string(w));
@@ -658,8 +792,8 @@ private:
         MT body;
         const T& mot = t->a;
         if (is(mot, Node::K::Lam) && is_any(mot->b)) {
-            if (!expected) throw Untranslatable("a match whose return type is Any, with no type expected");
-            body = M::lift(nidx + 1, expected);
+            // (none expected: a metavariable, which the cases solve)
+            body = M::lift(nidx + 1, expected ? expected : new_meta());
         } else if (is(mot, Node::K::Lam)) {
             auto inner = xctx;
             inner[0].name = mot->name;

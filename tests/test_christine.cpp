@@ -147,6 +147,29 @@ void test_soundness() {
                                       out);
         check(c.ok && c.kernel_checked == 1, "discriminate: a proof term the kernel checks");
     }
+    // apply: each subgoal's proof goes to its own premise (the original mapped them by name, and
+    // the anonymous premises of conj, both "_", both got the last proof: conj a b y y)
+    {
+        std::string out;
+        const auto c = compile_module("Module S12.\nTheorem t : forall (a b : Prop), a -> b -> and a b.\n"
+                                      "Proof.\nintros a b x y. apply conj. exact x. exact y.\nQed.\n",
+                                      out);
+        check(c.ok && c.kernel_checked == 1, "apply conj: each premise its own proof, the kernel checks it");
+    }
+    // destruct names conj's anonymous arguments; a name it picks is not one of the context's
+    // (the original named the first one a, then renamed a in every type: H3 : a became H3 : H3)
+    {
+        std::string out;
+        const auto c = compile_module("Module S13.\nTheorem t : forall (a b : Prop), and a b -> a.\n"
+                                      "Proof.\nintros a b H. destruct H as [H3 H4]. exact H3.\nQed.\n",
+                                      out);
+        check(c.ok && c.kernel_checked == 1, "destruct: the names it picks capture nothing");
+    }
+    // tactics with no proof term are refused, rather than leaving a placeholder for the kernel
+    fails("Module S14.\nTheorem t : forall (a b : Prop), and a b -> and b a.\nProof.\nintros a b H. intuition.\nQed.\n",
+          "intuition (no proof term)");
+    fails("Module S15.\nTheorem t : forall (n : nat), eq nat (plus n Zero) n.\nProof.\nintros n. ring.\nQed.\n",
+          "ring (no proof term)");
 }
 
 /// The evaluator (closed terms, an environment machine with call by need) and the reducer
