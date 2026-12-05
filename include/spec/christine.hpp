@@ -38,6 +38,7 @@
 // GNU GPL v3 or later (see COPYING).
 #pragma once
 
+#include <functional>
 #include <map>
 #include <memory>
 #include <tuple>
@@ -126,10 +127,15 @@ std::string structured_while(const Program& p, const std::string& name);
 /// counted per activation and per match, as the simulation's runtime (spec/christine_rt.hpp) counts.
 std::string structured_cpp(const Program& p, const std::string& entry);
 
-/// The prelude's operation on Peano numbers a function is (Coq.plus: "plus"; mult, minus, max, leb,
-/// ltb, beq_nat, evenb), run as one machine operation; "" if none.  A name is defined once
+/// The machine operation a function is, run as one step: the prelude's on Peano numbers (Coq.plus:
+/// "plus"; mult, minus, max, leb, ltb, beq_nat, evenb), Data.Float's on binary64 to nearest
+/// (fadd64, …); "" if none.  A name is defined once
 /// (christine::compile_module), so Coq.plus is the prelude's.
 std::string native_op(const Fun& f);
+/// Data.Float's binary64 operations (fadd64, fsub64, fmul64, fdiv64, fsqrt64, ffma64): the
+/// processor's, to nearest (its default mode)
+bool native_float(const std::string& op);
+double native_float_op(const std::string& op, const std::vector<double>& args);
 
 /// The reference semantics (big-step, call by value): the result, and the activations.
 BigInt evaluate(const Program& p, const std::vector<BigInt>& args, std::size_t* calls = nullptr);
@@ -149,11 +155,15 @@ std::string show_value(const Program& p, int ind, const BigInt& v);
 // ---------------------------------------------------------------- the block machine
 
 struct Instr {
-    enum class K { set_num, copy, inc, dec, pair, unpair };
+    /// native: a machine operation (native_op) on the codes of its arguments, one instruction
+    enum class K { set_num, copy, inc, dec, pair, unpair, native };
     K k = K::copy;
     std::string dst, dst2;   ///< unpair: dst = first, dst2 = second
     std::string a, b;        ///< operands (registers)
     BigInt num;
+    std::string op;                      ///< native: the operation
+    std::vector<std::string> args;       ///< native: its operands
+    std::shared_ptr<const std::function<BigInt(const std::vector<BigInt>&)>> fn;  ///< native: on the codes
 };
 struct Block {
     int id = 0;
@@ -232,20 +242,6 @@ Certificate certify(const Program& p, const Machine& m);
 /// -- exact, hence certified.  nullopt if the box is too large (more than `limit` inputs).
 std::optional<Certificate> certify_by_enumeration(const Program& p, const Machine& m,
                                                   const std::vector<std::pair<long long, long long>>& box, std::size_t limit = 20000);
-
-// ---------------------------------------------------------------- While
-
-/// The While code of a call: the arguments copied into the call's registers (prefix_a0, …), the
-/// machine's loop (bounded by the certificate), the result in `result`.  `prefix` names the
-/// service's private registers it uses (all returned in `locals`).
-struct Compiled {
-    std::vector<Statement> code;
-    std::vector<std::string> locals;
-    std::string text;  ///< the private function, in the language's syntax (for the IDE)
-    std::shared_ptr<const FunctionDecl> decl;  ///< the same, as a declaration
-};
-Compiled to_while(const Program& p, const Machine& m, const Certificate& cert, const std::string& prefix,
-                  const std::vector<Expr>& args, const Target& result);
 
 // ---------------------------------------------------------------- in a specification
 

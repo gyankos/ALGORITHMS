@@ -212,12 +212,18 @@ void test_verification() {
         c.input(1, Interval::closed(Q(-5), Q(5)), true).bound(2, Interval::closed(Q(0), Q(3)));
         const auto r = verify(p, c);
         check(r.verified && r.warnings.empty(), "exact inputs: branches narrow x1, no sqrt of a negative:\n" + r.to_string());
-        // with real inputs, x1 >= 0 also holds for x1 just below 0 (tolerance): still verified, but the
-        // analysis conservatively warns that sqrt may see a tiny negative value
+        // with real inputs, x1 >= 0 also holds for x1 just below 0 (down to -1e-12, the comparison's
+        // tolerance), where sqrt snaps to 0 (the same tolerance): each sqrt within its domain, proven
         Contract real = c;
         real.input(1, Interval::closed(Q(-5), Q(5)));
         const auto rr = verify(p, real);
-        check(rr.verified && rr.warnings.size() == 2, "real inputs: verified, conservative warnings:\n" + rr.to_string());
+        check(rr.verified && rr.warnings.empty() && rr.domains.size() == 2, "real inputs: verified, the domains proven:\n" + rr.to_string());
+        // a partial function applied where its domain is not proven: the contracts are not verified
+        const Program q(assign(2, sqrt(x1)));
+        Contract open = c;
+        open.bound(2, Interval::closed(Q(0), Q(3)));
+        const auto rq = verify(q, open);
+        check(!rq.verified && rq.domains.size() == 1 && !rq.domains[0].proven, "sqrt over [-5, 5]: its domain not proven:\n" + rq.to_string());
     }
     {
         // uninitialised reads are reported

@@ -101,6 +101,35 @@ AbsStore AbsStoreLattice::top() const {
 
 namespace {
 
+/// a function defined on part of the reals (or of the integers): its applications are obligations
+bool partial(Fn f) {
+    switch (f) {
+        case Fn::div:
+        case Fn::idiv:
+        case Fn::mod:
+        case Fn::pow:
+        case Fn::sqrt:
+        case Fn::root:
+        case Fn::log:
+        case Fn::log2:
+        case Fn::log10:
+        case Fn::logb:
+        case Fn::tan:
+        case Fn::cot:
+        case Fn::sec:
+        case Fn::csc:
+        case Fn::asin:
+        case Fn::acos:
+        case Fn::atan2:
+        case Fn::acosh:
+        case Fn::atanh:
+        case Fn::gamma:
+        case Fn::fact:
+        case Fn::quot: return true;
+        default: return false;
+    }
+}
+
 struct Analyzer {
     Analyzer(const Contract& c, const MathConfig& m) : contract(c), cfg(m) {}
     const Contract& contract;
@@ -110,6 +139,7 @@ struct Analyzer {
     std::map<std::pair<nat, nat>, Obligation> obligations;
     std::map<std::pair<nat, std::string>, Obligation> operations;  ///< (label, the operation's source)
     std::set<std::pair<nat, std::string>> warnings;
+    std::map<std::pair<nat, std::string>, VerificationReport::Domain> domains;  ///< (label, the application)
     std::set<nat> variables;
     nat label = 0;
 
@@ -157,6 +187,16 @@ struct Analyzer {
         std::vector<std::string> w;
         AbsVal r = abstract_apply(f, args, cfg, &w);
         for (const std::string& m : w) warn(to_source(e) + ": " + m.substr(m.find(": ") + 2));
+        if (recording && partial(f)) {
+            // the arguments' intervals within the function's real domain: an obligation
+            const std::string src = to_source(e);
+            auto [it, fresh] = domains.emplace(std::pair{label, src}, VerificationReport::Domain{label, src, "", true});
+            for (const std::string& m : w) {
+                it->second.proven = false;
+                if (it->second.why.empty()) it->second.why = m.substr(m.find(": ") + 2);
+            }
+            (void)fresh;
+        }
         return r;
     }
 
@@ -307,6 +347,10 @@ VerificationReport verify(const Program& p, const Contract& c, const MathConfig&
         r.verified = r.verified && o.proven;
         r.operations.emplace_back(o, k.second);
     }
+    for (auto& [k, d] : a.domains) {
+        r.verified = r.verified && d.proven;
+        r.domains.push_back(d);
+    }
     return r;
 }
 
@@ -319,6 +363,8 @@ std::string VerificationReport::to_string() const {
     for (const auto& [o, src] : operations)
         os << "  label " << o.label << ": " << src << " ∈ " << o.computed.to_string() << (o.proven ? "  ⊆ " : "  ⊈ ")
            << o.required.to_string() << (o.proven ? "  proven" : "  NOT PROVEN") << '\n';
+    for (const auto& d : domains)
+        os << "  label " << d.label << ": " << d.source << " within its domain" << (d.proven ? "  proven" : "  NOT PROVEN (" + d.why + ")") << '\n';
     for (const auto& [l, w] : warnings) os << "  warning, label " << l << ": " << w << '\n';
     return os.str();
 }

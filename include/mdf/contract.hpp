@@ -125,6 +125,17 @@ struct VerificationReport {
     /// must be within the machine's range, or the operation overflows (C++'s undefined behaviour);
     /// each with the operation's source.  Part of `verified`.
     std::vector<std::pair<Obligation, std::string>> operations;
+    /// every application of a partial function (/, idiv, mod, pow, sqrt, root, log, tan, asin,
+    /// acos, atan2, acosh, atanh, Γ, quot, …): its arguments, as the interval analysis bounds them,
+    /// within the function's real domain -- else the step may be inadmissible (its safe value at run
+    /// time, an abort at verification).  Part of `verified`.
+    struct Domain {
+        nat label = 0;
+        std::string source;  ///< the application
+        std::string why;     ///< what may fall outside the domain ("" when proven)
+        bool proven = true;
+    };
+    std::vector<Domain> domains;
     std::map<nat, AbsStore> before;                     ///< the abstract store before each block (by label)
     AbsStore final_store = AbsStore::unreachable();     ///< after the program
     std::string to_string() const;

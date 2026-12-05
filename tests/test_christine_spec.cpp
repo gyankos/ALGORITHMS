@@ -6,6 +6,8 @@
 //  * a theorem returns 1; calls are refused where they cannot be compiled.
 // GNU GPL v3 or later (see COPYING).
 #include <algorithm>
+#include <limits>
+#include <bit>
 #include <cmath>
 #include <fstream>
 #include <iostream>
@@ -90,7 +92,8 @@ Run run(const christine::Env& env, const std::string& f, const std::vector<long 
             chr::rt::Stats st;
             const mdf::Number got = rtm.to_number(rtm.run(vs, &st), p.result_ind);
             check(got == want, f + ": the runtime computes it (" + got.to_string() + ", natives " + (natives ? "on" : "off") + ")");
-            check(st.steps <= steps, f + ": the runtime's " + std::to_string(st.steps) + " steps within the machine's " + std::to_string(steps));
+            // (the machine runs the operations as machine operations too: steps compare with them on)
+            if (natives) check(st.steps <= steps, f + ": the runtime's " + std::to_string(st.steps) + " steps within the machine's " + std::to_string(steps));
         }
     }
     Run r{v, steps, amb::cost::eval(c.blocks, at)};
@@ -200,23 +203,30 @@ void test_structures() {
 /// The certified bounds are Θ: marked tight, and bound / blocks run settles at a constant (the
 /// ratio at the largest input within 1.25 of the ratio at the middle one; it does not grow)
 void test_theta() {
+    // (the prelude's plus and mult are machine operations, of one step: the module's own add and
+    // times recurse, as plus and mult are defined, so the cases of the Master theorem show)
     auto c = module("Module Theta.\n"
+                    "Fixpoint add (n : nat) (m : nat) : nat := match n with | Zero => m | Succ k => Succ (add k m) end.\n"
+                    "Fixpoint times (n : nat) (m : nat) : nat := match n with | Zero => Zero | Succ k => add m (times k m) end.\n"
                     "Fixpoint double (n : nat) : nat := match n with | Zero => Zero | Succ k => Succ (Succ (double k)) end.\n"
                     "Fixpoint upto (n : nat) : list nat := match n with | Zero => nil nat | Succ k => cons nat k (upto k) end.\n"
-                    "Fixpoint total (l : list nat) : nat := match l with | nil => Zero | cons x xs => plus x (total xs) end.\n"
+                    "Fixpoint total (l : list nat) : nat := match l with | nil => Zero | cons x xs => add x (total xs) end.\n"
                     "Fixpoint len (l : list nat) : nat := match l with | nil => Zero | cons x xs => Succ (len xs) end.\n"
                     "Fixpoint rev_acc (l : list nat) (acc : list nat) : list nat := match l with | nil => acc | cons x xs => rev_acc xs (cons nat x acc) end.\n"
                     "Definition sum_upto (n : nat) : nat := total (upto n).\n"
                     "Definition len_rev (n : nat) : nat := len (rev_acc (upto n) (nil nat)).\n"
                     "Inductive tree : Type := | leaf : tree | node : tree -> nat -> tree -> tree.\n"
                     "Fixpoint full (n : nat) : tree := match n with | Zero => leaf | Succ k => node (full k) n (full k) end.\n"
-                    "Fixpoint size (t : tree) : nat := match t with | leaf => Zero | node l v r => Succ (plus (size l) (size r)) end.\n"
-                    "Fixpoint tsum (t : tree) : nat := match t with | leaf => Zero | node l v r => plus v (plus (tsum l) (tsum r)) end.\n"
+                    "Fixpoint size (t : tree) : nat := match t with | leaf => Zero | node l v r => Succ (add (size l) (size r)) end.\n"
+                    "Fixpoint tsum (t : tree) : nat := match t with | leaf => Zero | node l v r => add v (add (tsum l) (tsum r)) end.\n"
                     "Definition full_size (n : nat) : nat := size (full n).\n"
                     "Fixpoint fill (n : nat) (t : tree) : tree := match n with | Zero => t | Succ k => fill k (node t n leaf) end.\n"
                     "Definition comb_size (n : nat) : nat := size (fill n leaf).\n"
                     "Definition comb_sum (n : nat) : nat := tsum (fill n leaf).\n"
-                    "Definition mul2 (n : nat) (m : nat) : nat := mult n m.\n");
+                    "Definition mul2 (n : nat) (m : nat) : nat := times n m.\n"
+                    "Fixpoint ptotal (l : list nat) : nat := match l with | nil => Zero | cons x xs => plus x (ptotal xs) end.\n"
+                    "Definition psum_upto (n : nat) : nat := ptotal (upto n).\n"
+                    "Definition pmul (n : nat) (m : nat) : nat := mult n m.\n");
     struct Case {
         const char* f;
         std::size_t arity;
@@ -225,7 +235,9 @@ void test_theta() {
     };
     for (const Case& k : {Case{"double", 1, 32, 128, "Θ(@0)"}, Case{"sum_upto", 1, 32, 128, "Θ(@0²)"}, Case{"len_rev", 1, 32, 128, "Θ(@0)"},
                           Case{"full", 1, 6, 11, "Θ(2^@0)"}, Case{"full_size", 1, 6, 11, "Θ(2^@0·@0)"}, Case{"comb_size", 1, 32, 128, "Θ(@0²)"},
-                          Case{"comb_sum", 1, 16, 48, "Θ(@0³)"}, Case{"mul2", 2, 32, 128, "Θ(@0·@1)"}}) {
+                          Case{"comb_sum", 1, 16, 48, "Θ(@0³)"}, Case{"mul2", 2, 32, 128, "Θ(@0·@1)"},
+                          // with the prelude's, machine operations: linear, constant
+                          Case{"psum_upto", 1, 32, 128, "Θ(@0)"}, Case{"pmul", 2, 32, 128, "Θ(1)"}}) {
         chr::Program p;
         chr::Machine m;
         chr::Certificate cert;
@@ -577,6 +589,34 @@ void test_runtime() {
     // binary64, as the processor computes it
     const mdf::Safe s = mdf::number_value(one("add64", {mdf::Number::real(0.1), mdf::Number::real(0.2)}));
     check(s.admissible && s.value.to_double() == 0.1 + 0.2, "0.1 + 0.2 = 0.30000000000000004 (" + s.value.to_string() + ")");
+    // Data.Float's binary64 operations: the processor's (natives) and their definitions agree, bit for
+    // bit, on normals, subnormals, signed zeros, infinities, NaN, overflow and underflow
+    {
+        const double inf = std::numeric_limits<double>::infinity(), nan = std::numeric_limits<double>::quiet_NaN();
+        const std::vector<double> xs = {0.1, -0.2, 3.0, 1e308, -1e308, 5e-324, -5e-324, 2.2250738585072014e-308, 0.0, -0.0, inf, -inf, nan, 1.0 / 3.0};
+        std::size_t n = 0, same = 0;
+        for (const char* op : {"fadd64", "fsub64", "fmul64", "fdiv64", "fsqrt64", "ffma64"}) {
+            const std::size_t arity = std::string(op) == "fsqrt64" ? 1 : std::string(op) == "ffma64" ? 3 : 2;
+            const chr::Program p = chr::extract(c.env, op, arity);
+            const chr::rt::Runtime native(p, true), defined(p, false);
+            auto at = [&](std::size_t k) { return xs[k % xs.size()]; };
+            for (std::size_t i = 0; i < xs.size() * xs.size(); ++i) {
+                std::vector<double> a = {at(i), at(i / xs.size()), at(i * 7 + 3)};
+                a.resize(arity);
+                std::vector<chr::rt::Val> vs;
+                for (double x : a) vs.push_back(native.of_number(mdf::float_data(x), p.param_inds[0]));
+                const auto r1 = mdf::float_double(native.to_number(native.run(vs), p.result_ind));
+                const auto r2 = mdf::float_double(defined.to_number(defined.run(vs), p.result_ind));
+                const double want = chr::native_float_op(op, a);
+                ++n;
+                const auto bits = [](double d) { return std::isnan(d) ? std::uint64_t(1) : std::bit_cast<std::uint64_t>(d); };
+                if (r1 && r2 && bits(*r1) == bits(*r2) && bits(*r1) == bits(want)) ++same;
+                else check(false, std::string(op) + " differs on " + std::to_string(a[0]));
+            }
+        }
+        check(same == n, "Data.Float's binary64 operations: " + std::to_string(same) + " of " + std::to_string(n) + " the same as their definitions, bit for bit");
+        std::cout << "  runtime: " << same << " binary64 operations, the processor's as Data.Float defines them\n";
+    }
 }
 
 int main(int argc, char** argv) {

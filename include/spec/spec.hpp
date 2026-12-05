@@ -696,6 +696,8 @@ struct Report {
     std::size_t parametric_states = 0, parametric_transitions = 0;
     std::size_t parametric_quotient = 0;  ///< its classes modulo branching bisimilarity (0: not reduced)
     std::vector<std::string> parametric_errors, parametric_notes;
+    /// what the parametric runs neither prove nor refute: a failure through an over-approximation
+    std::vector<std::string> parametric_unknown;
     /// The runs as the IDE draws them: `lts` (verified, reduced) with its chains of plain steps merged
     std::shared_ptr<const LtsExport> compact;
     std::size_t compact_states = 0, compact_transitions = 0;

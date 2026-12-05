@@ -72,10 +72,18 @@ Christine never enters the state space.
   end to end for `bin` and `z`, and
   [`examples/specs/christine_floats.orch`](../../examples/specs/christine_floats.orch) for
   `Data.Float`: `0.1 + 0.2 = 0.30000000000000004`, `0.1 · 3` the same, `fma(0.1, 10, −1) = 2^−54`.
-  One `fadd` takes 0.5 ms (the block machine on its pairs took 2.5 s). **Limit:** a float result
-  stored into a `DOUBLE` keeps its overflow obligation unproven, because `Data.Float` takes any
-  binary format, and a wider one can exceed binary64's range. The cost of `Data.Float`'s operations
-  is not certified either: they recurse twice on overlapping parts of a bin.
+  Only binary64 values cross the boundary: a float result of any other format is inadmissible,
+  so a float result is known to lie within ±(2^53 − 1)·2^971, and storing it into a `DOUBLE` cannot
+  overflow. Data.Float's binary64 operations to nearest — `fadd64`, `fsub64`, `fmul64`, `fdiv64`,
+  `fsqrt64`, `ffma64`, its definitions at `binary64` and `RNE` — run as the processor's operations,
+  one instruction each, in the block machine the certificate bounds, in the simulation's runtime
+  and in the generated C++; their cost is certified (a call of one: 5 blocks, Θ(1)), and the tests
+  check each against its definition bit for bit (signed zeros, subnormals, infinities, NaN,
+  overflow). The general operations (`fadd f m x y`, any format and mode) run as defined; their
+  cost is not certified, as they recurse twice on overlapping parts of a bin.
+
+  An inadmissible operation in a run of the intents — an overflow, an infinite or NaN float read
+  back — aborts that run, and the report names it.
 
 ## Inductive types as data types
 

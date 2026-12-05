@@ -30,6 +30,7 @@
 #pragma once
 
 #include <cstddef>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -114,6 +115,11 @@ Number christine_value(const Number& v, const std::string& type);
 /// A value of `bin`, `z` or `float` returned by a Christine function, as a number (a float's
 /// infinity or NaN is inadmissible: safe mathematics has neither); anything else unchanged.
 Safe number_value(const Number& v);
+/// Data.Float's float (FZero s, FInf s, FNaN, FFin s m e) as the binary64 it is -- signed zeros,
+/// infinities and NaN included; nullopt if it is no binary64 value -- and back: the operations on
+/// binary64 the services run as the processor's (spec::chr::native_op)
+std::optional<double> float_double(const Number& v);
+Number float_data(double d);
 
 /// The binary64 nearest to an exact rational (ties to even), the overflow to ±infinity.
 double nearest_double(const Rational& q);

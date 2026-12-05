@@ -1,8 +1,9 @@
 // Data.Float's IEEE-754 operations through a service: a DOUBLE passed where a float is expected
 // becomes that binary64 value, and the float result a number again (mdf::christine_value,
-// mdf::number_value). The operations are Christine's definitions -- the standard's exact result,
-// rounded once -- run by the services' runtime (spec/christine_rt.hpp) in the simulation and as
-// native C++ in the generated project (tests/test_caf.sh compares the two).
+// mdf::number_value); only binary64 values cross that boundary. Data.Float's binary64 operations
+// (fadd64, fmul64, ffma64: its definitions at binary64, to nearest) run as the processor's -- one
+// instruction each, in the simulation's runtime (spec/christine_rt.hpp) and in the generated C++
+// (tests/test_caf.sh compares the two) -- so their cost is certified: a constant.
 //   - Fl.add64: 0.1 + 0.2 = 0.30000000000000004, as the processor's binary64 addition
 //   - Fl.mul64: 0.1 * 3 = 0.30000000000000004
 //   - Fl.fma64: fma(0.1, 10, -1) = 5.551115123125783e-17 (one rounding: not 0)
@@ -13,9 +14,9 @@ Module Fl.
 
 Import Data.Float.
 
-Definition add64 (a : float) (b : float) : float := fadd binary64 RNE a b.
-Definition mul64 (a : float) (b : float) : float := fmul binary64 RNE a b.
-Definition fma64 (a : float) (b : float) (c : float) : float := ffma binary64 RNE a b c.
+Definition add64 (a : float) (b : float) : float := fadd64 a b.
+Definition mul64 (a : float) (b : float) : float := fmul64 a b.
+Definition fma64 (a : float) (b : float) (c : float) : float := ffma64 a b c.
 }
 
 location L {

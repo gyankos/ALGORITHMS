@@ -746,6 +746,15 @@ std::vector<FunctionReport> Architecture::verify_pass(const mdf::MathConfig& mat
                 }
                 fr.obligations.push_back(std::move(it));
             }
+            for (const auto& d : rep.domains) {
+                // a partial function's arguments within its domain
+                FunctionReport::Item it{named(d.source) + " within its domain" + (d.proven ? "" : " (" + d.why + ")"), d.label, {}, {}, d.proven};
+                if (!d.proven) {
+                    fr.verified = false;
+                    fr.unproven.insert("domain:" + std::to_string(d.label) + ":" + d.source);
+                }
+                fr.obligations.push_back(std::move(it));
+            }
             for (const auto& [label, msg] : rep.warnings)
                 if (!havoc_labels.contains(label)) fr.warnings.push_back("block " + std::to_string(label) + ": " + msg);
             out.push_back(std::move(fr));

@@ -463,6 +463,21 @@ Definition feq (x : float) (y : float) : bool :=
     end
   end.
 
+(* ---------------------------------------------------------------- binary64, to nearest
+
+   The services exchange binary64 values (mdf::number_value refuses any other), and the language's
+   DOUBLE operations round to nearest, ties to even: these are the operations a service calls. They
+   are the definitions above at binary64 and RNE; compiled, each is the processor's operation
+   (spec::chr::native_op), which tests/test_christine.cpp checks against these definitions bit for
+   bit. *)
+
+Definition fadd64 (x : float) (y : float) : float := fadd binary64 RNE x y.
+Definition fsub64 (x : float) (y : float) : float := fsub binary64 RNE x y.
+Definition fmul64 (x : float) (y : float) : float := fmul binary64 RNE x y.
+Definition fdiv64 (x : float) (y : float) : float := fdiv binary64 RNE x y.
+Definition fsqrt64 (x : float) : float := fsqrt binary64 RNE x.
+Definition ffma64 (a : float) (b : float) (c : float) : float := ffma binary64 RNE a b c.
+
 (* ---------------------------------------------------------------- the interchange format: bits *)
 
 Definition frac_bits (f : format) : bin := pred (prec f).

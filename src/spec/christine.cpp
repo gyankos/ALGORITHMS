@@ -1101,7 +1101,18 @@ public:
             m_.entry[f] = cur_;
             const std::string rv = reg("result");
             note(rv);
-            emit(p_.funs[f].body, rv);
+            if (const std::string op = native_op(p_.funs[f]); !op.empty()) {
+                // a machine operation: one instruction on the codes of its arguments
+                Instr i;
+                i.k = Instr::K::native;
+                i.op = op;
+                i.dst = rv;
+                i.args = m_.params[f];
+                i.fn = native_on_codes(op);
+                add(i);
+            } else {
+                emit(p_.funs[f].body, rv);
+            }
             Block& b = blk(cur_);
             b.term = Block::Term::ret;
             b.value = rv;
@@ -1160,6 +1171,44 @@ private:
         return b.id;
     }
     Block& blk(int id) { return m_.blocks[static_cast<std::size_t>(id - 1)]; }
+
+    /// a machine operation on the program's codes: a Peano number is its numeral, a bool its
+    /// constructor's index, a float its code (decoded to the binary64 it is, and encoded back)
+    std::shared_ptr<const std::function<BigInt(const std::vector<BigInt>&)>> native_on_codes(const std::string& op) const {
+        auto prog = std::make_shared<const Program>(p_);
+        BigInt t(1);
+        int fl = -1;
+        for (std::size_t i = 0; i < p_.inds.size(); ++i) {
+            const Ind& I = p_.inds[i];
+            if (short_name(I.name) == "float") fl = static_cast<int>(i);
+            if (I.enc == Ind::Enc::enumeration && short_name(I.name) == "bool")
+                for (std::size_t c = 0; c < I.ctors.size(); ++c)
+                    if (short_name(I.ctors[c].name) == "true") t = BigInt(static_cast<long long>(c));
+        }
+        const BigInt f = BigInt(1) - t;
+        return std::make_shared<const std::function<BigInt(const std::vector<BigInt>&)>>([prog, op, t, f, fl](const std::vector<BigInt>& a) -> BigInt {
+            if (native_float(op)) {
+                std::vector<double> xs;
+                for (const auto& x : a) {
+                    const auto d = mdf::float_double(value_of(*prog, fl, x));
+                    if (!d) throw std::runtime_error("a float that is no binary64 value, given to " + op);
+                    xs.push_back(*d);
+                }
+                return code_of(*prog, mdf::float_data(native_float_op(op, xs)));
+            }
+            const BigInt& x = a[0];
+            const BigInt y = a.size() > 1 ? a[1] : BigInt(0);
+            if (op == "plus") return x + y;
+            if (op == "mult") return x * y;
+            if (op == "minus") return x > y ? x - y : BigInt(0);
+            if (op == "max") return x > y ? x : y;
+            if (op == "leb") return x <= y ? t : f;
+            if (op == "ltb") return x < y ? t : f;
+            if (op == "beq_nat") return x == y ? t : f;
+            if (op == "evenb") return BigInt::divmod_euclid(x, BigInt(2)).second.is_zero() ? t : f;
+            throw std::invalid_argument("no machine operation " + op);
+        });
+    }
     void add(Instr i) { blk(cur_).code.push_back(std::move(i)); }
     void set_num(const std::string& d, const BigInt& v) {
         Instr i;
@@ -1378,6 +1427,12 @@ std::optional<Config> BlockMachine::step(const Config& c0) const {
                 auto [x, y] = unpair(R.at(i.a));
                 R[i.dst] = x;
                 R[i.dst2] = y;
+                break;
+            }
+            case Instr::K::native: {
+                std::vector<BigInt> xs;
+                for (const auto& r : i.args) xs.push_back(R.at(r));
+                R[i.dst] = (*i.fn)(xs);
                 break;
             }
         }
@@ -1845,8 +1900,41 @@ private:
         return std::make_tuple(cost::num(0), cost::subst(c, zero(ihs)), n);
     }
 
+    /// A bound on the bits of the code of a binary64 float: ⟨x, y⟩ has at most 2·|x| + |y| + 2 bits; a
+    /// bin of n digits (each ⟨1 or 2, rest⟩, BZ ⟨0, 0⟩) at most 6n + 2; a z ⟨≤ 2, bin⟩; FFin s m e is
+    /// ⟨3, ⟨s, ⟨m, e⟩⟩⟩, its significand of 53 digits at most, its exponent's magnitude of 11
+    static long long float_code_bits() {
+        const auto pr = [](long long x, long long y) { return 2 * x + y + 2; };
+        const long long m = 6 * 53 + 2, e = pr(2, 6 * 11 + 2);
+        return pr(2, pr(1, pr(m, e)));
+    }
+
     Summary compute(int f) {
         const Fun& fn = p_.funs[static_cast<std::size_t>(f)];
+        if (const std::string op = native_op(fn); !op.empty()) {
+            // a machine operation: its block (one instruction), its result by the operation
+            Summary s;
+            s.blocks = cost::num(static_cast<double>(m_.block_count[static_cast<std::size_t>(f)]));
+            const Cost v0 = pv(0), v1 = fn.params.size() > 1 ? pv(1) : cost::num(0);
+            const Cost b0 = pb(0), b1 = fn.params.size() > 1 ? pb(1) : cost::num(0);
+            if (native_float(op)) {
+                // a binary64 value: its code has at most as many bits as the largest code of one
+                const Cost k = cost::num(static_cast<double>(float_code_bits()));
+                // (the numbers it holds: a significand below 2^53, an exponent of at most 1074; its
+                // structures: a bin of 53 digits at most)
+                s.result = {cost::num(9007199254740992.0), k, cost::num(64), cost::num(64)};
+                s.bits = k;
+                notes.push_back(fn.name + ": the processor's binary64 operation, one instruction");
+                return s;
+            }
+            if (op == "plus") s.result = {cost::add(v0, v1), cost::add(cost::max(b0, b1), cost::num(1))};
+            else if (op == "mult") s.result = {cost::mul(v0, v1), cost::add(b0, b1)};
+            else if (op == "minus") s.result = {v0, b0};
+            else if (op == "max") s.result = {cost::max(v0, v1), cost::max(b0, b1)};
+            else s.result = {cost::num(1), cost::num(1)};  // (a bool)
+            s.bits = cost::max(cost::max(b0, b1), s.result.b);
+            return s;
+        }
         Ctx c;
         c.self = fn.recursive ? f : -1;
         for (std::size_t i = 0; i < fn.params.size(); ++i) {
@@ -2151,254 +2239,6 @@ std::optional<Certificate> certify_by_enumeration(const Program& p, const Machin
                       std::to_string(worst) + " blocks");
     c.tight = true;  // (exact: the worst case itself)
     return c;
-}
-
-// ================================================================ While
-
-namespace {
-
-Expr num_x(long long v) {
-    Expr e;
-    e.kind = Expr::Kind::number;
-    e.value = mdf::Rational(BigInt(v));
-    return e;
-}
-Expr num_x(const BigInt& v) {
-    Expr e;
-    e.kind = Expr::Kind::number;
-    e.value = mdf::Rational(v);
-    return e;
-}
-Target tgt(const std::string& n) {
-    Target t;
-    t.name = n;
-    t.path = {n};
-    return t;
-}
-Expr rd(const std::string& n) {
-    Expr e;
-    e.kind = Expr::Kind::target;
-    e.target = tgt(n);
-    return e;
-}
-Expr bin(char op, Expr a, Expr b) {
-    Expr e;
-    e.kind = Expr::Kind::binary;
-    e.op = op;
-    e.kids = {std::move(a), std::move(b)};
-    return e;
-}
-Expr fn(const std::string& f, Expr a, Expr b) {
-    Expr e;
-    e.kind = Expr::Kind::apply;
-    e.target = tgt(f);
-    e.kids = {std::move(a), std::move(b)};
-    return e;
-}
-Cond cmp(const std::string& op, Expr a, Expr b) {
-    Cond c;
-    c.kind = Cond::Kind::compare;
-    c.op = op;
-    c.sides = {std::move(a), std::move(b)};
-    return c;
-}
-Cond conj(Cond a, Cond b) {
-    Cond c;
-    c.kind = Cond::Kind::conjunction;
-    c.kids = {std::move(a), std::move(b)};
-    return c;
-}
-Statement assign(const std::string& x, Expr v) {
-    Statement s;
-    s.kind = Statement::Kind::assign;
-    s.target = tgt(x);
-    s.value = std::move(v);
-    return s;
-}
-Statement ite(Cond c, std::vector<Statement> t, std::vector<Statement> f) {
-    Statement s;
-    s.kind = Statement::Kind::ite;
-    s.cond = std::move(c);
-    s.body = std::move(t);
-    s.otherwise = std::move(f);
-    return s;
-}
-Statement loop(Cond c, std::vector<Statement> body, const Cost& bound, std::vector<Expr> args, const std::string& why) {
-    Statement s;
-    s.kind = Statement::Kind::loop;
-    s.cond = std::move(c);
-    s.body = std::move(body);
-    s.bound = bound;
-    s.bound_args = std::move(args);
-    s.bound_reason = why;
-    return s;
-}
-
-struct Writer {
-    const Machine& m;
-    const std::string prefix;
-    Cost inner;                    ///< the bound of the pairing's loops
-    std::vector<Expr> bound_args;
-    std::set<std::string> locals;
-
-    std::string r(const std::string& reg) {
-        std::string s = prefix;
-        for (char c : reg) s += (std::isalnum(static_cast<unsigned char>(c)) || c == '_') ? c : '_';
-        locals.insert(s);
-        return s;
-    }
-
-    /// dst := ⟨a, b⟩ (b read before dst is written): [K zeros][1][L: K bits][a: L bits][b]
-    void pair(std::vector<Statement>& out, const std::string& dst, const Expr& a, const Expr& b) {
-        const std::string p = r("tp"), L = r("tl"), q = r("tq"), K = r("tk");
-        const char* why = "the bit length of a value (Christine: certified)";
-        out.push_back(assign(p, num_x(1)));
-        out.push_back(assign(L, num_x(0)));
-        out.push_back(loop(cmp("<=", rd(p), a), {assign(p, bin('*', rd(p), num_x(2))), assign(L, bin('+', rd(L), num_x(1)))}, inner, bound_args, why));
-        out.push_back(assign(q, num_x(1)));
-        out.push_back(assign(K, num_x(0)));
-        out.push_back(loop(cmp("<=", rd(q), rd(L)), {assign(q, bin('*', rd(q), num_x(2))), assign(K, bin('+', rd(K), num_x(1)))}, inner, bound_args, why));
-        out.push_back(assign(dst, bin('+', rd(q), bin('*', bin('*', num_x(2), rd(q)), bin('+', rd(L), bin('*', rd(q), bin('+', a, bin('*', rd(p), b))))))));
-    }
-    /// (d1, d2) := the components of v (v read before d1, d2 are written)
-    void unpair(std::vector<Statement>& out, const std::string& d1, const std::string& d2, const std::string& v) {
-        const std::string q = r("tq"), w = r("tw"), L = r("tl"), p = r("tp"), i = r("ti");
-        const char* why = "the bit length of a value (Christine: certified)";
-        out.push_back(assign(q, num_x(1)));
-        out.push_back(loop(conj(cmp(">", rd(v), num_x(0)), cmp("==", fn("mod", fn("idiv", rd(v), rd(q)), num_x(2)), num_x(0))),
-                           {assign(q, bin('*', rd(q), num_x(2)))}, inner, bound_args, why));
-        out.push_back(assign(w, fn("idiv", rd(v), bin('*', num_x(2), rd(q)))));
-        out.push_back(assign(L, fn("mod", rd(w), rd(q))));
-        out.push_back(assign(w, fn("idiv", rd(w), rd(q))));
-        out.push_back(assign(p, num_x(1)));
-        out.push_back(assign(i, num_x(0)));
-        out.push_back(loop(cmp("<", rd(i), rd(L)), {assign(p, bin('*', rd(p), num_x(2))), assign(i, bin('+', rd(i), num_x(1)))}, inner, bound_args, why));
-        out.push_back(assign(d1, fn("mod", rd(w), rd(p))));
-        out.push_back(assign(d2, fn("idiv", rd(w), rd(p))));
-    }
-
-    std::vector<Statement> block(const Block& b) {
-        std::vector<Statement> out;
-        for (const auto& i : b.code) switch (i.k) {
-                case Instr::K::set_num: out.push_back(assign(r(i.dst), num_x(i.num))); break;
-                case Instr::K::copy: out.push_back(assign(r(i.dst), rd(r(i.a)))); break;
-                case Instr::K::inc: out.push_back(assign(r(i.dst), bin('+', rd(r(i.a)), num_x(1)))); break;
-                case Instr::K::dec: out.push_back(assign(r(i.dst), bin('-', rd(r(i.a)), num_x(1)))); break;
-                case Instr::K::pair: pair(out, r(i.dst), rd(r(i.a)), rd(r(i.b))); break;
-                case Instr::K::unpair: {
-                    // (into temporaries when the code is read: dst2 may be the code itself)
-                    const std::string x = r("tx");
-                    unpair(out, x, r(i.dst2), r(i.a));
-                    out.push_back(assign(r(i.dst), rd(x)));
-                    break;
-                }
-            }
-        const std::string pc = r("pc"), sp = r("sp");
-        switch (b.term) {
-            case Block::Term::jump: out.push_back(assign(pc, num_x(b.next))); break;
-            case Block::Term::halt: out.push_back(assign(pc, num_x(0))); break;
-            case Block::Term::branch:
-                out.push_back(ite(cmp("==", rd(r(b.test)), num_x(b.with)), {assign(pc, num_x(b.next))}, {assign(pc, num_x(b.other))}));
-                break;
-            case Block::Term::call: {
-                std::vector<std::string> vals;
-                for (const auto& a : b.args) vals.push_back(r(a));
-                for (const auto& reg : b.saved) pair(out, sp, rd(r(reg)), rd(sp));
-                pair(out, sp, num_x(b.next), rd(sp));
-                const auto& ps = m.params[static_cast<std::size_t>(b.callee)];
-                for (std::size_t k = 0; k < ps.size(); ++k) out.push_back(assign(r(ps[k]), rd(vals[k])));
-                out.push_back(assign(pc, num_x(m.entry[static_cast<std::size_t>(b.callee)])));
-                break;
-            }
-            case Block::Term::ret: {
-                out.push_back(assign(r("rv"), rd(r(b.value))));
-                // back to the caller: its continuation, then its registers (by the continuation's function)
-                std::vector<Statement> back;
-                unpair(back, pc, sp, sp);
-                // the registers to restore depend on the continuation: one branch per call site
-                std::vector<Statement> restore;
-                for (auto it = m.blocks.rbegin(); it != m.blocks.rend(); ++it) {
-                    if (it->term != Block::Term::call || it->saved.empty()) continue;
-                    std::vector<Statement> rs;
-                    for (std::size_t j = it->saved.size(); j-- > 0;) {
-                        const std::string x = r("tx");
-                        unpair(rs, x, sp, sp);
-                        rs.push_back(assign(r(it->saved[j]), rd(x)));
-                    }
-                    restore = {ite(cmp("==", rd(pc), num_x(it->next)), rs, restore)};
-                }
-                back.insert(back.end(), restore.begin(), restore.end());
-                out.push_back(ite(cmp("==", rd(sp), num_x(0)), {assign(pc, num_x(0))}, back));
-                break;
-            }
-        }
-        return out;
-    }
-
-    /// if (pc <= mid) … else …: a binary dispatch on the block number
-    std::vector<Statement> dispatch(int lo, int hi) {
-        if (lo == hi) return block(m.blocks[static_cast<std::size_t>(lo - 1)]);
-        const int mid = (lo + hi) / 2;
-        return {ite(cmp("<=", rd(r("pc")), num_x(mid)), dispatch(lo, mid), dispatch(mid + 1, hi))};
-    }
-};
-
-}  // namespace
-
-Compiled to_while(const Program& p, const Machine& m, const Certificate& cert, const std::string& prefix,
-                  const std::vector<Expr>& args, const Target& result) {
-    Compiled out;
-    // the bounds, in the call's arguments as written (the caller's expressions: the code never
-    // writes the caller's variables), each taken as ⌊max(0, x)⌋ ≤ max(0, x)
-    std::map<std::string, Cost> pos_args;
-    for (std::size_t i = 0; i < args.size(); ++i) pos_args["@" + std::to_string(i)] = cost::pos(cost::var("@" + std::to_string(i)));
-    const Cost blocks = cost::subst(cert.blocks, pos_args);
-    Writer w{m, prefix, cost::subst(cost::add(cert.bits, cost::num(1)), pos_args), {}, {}};
-    // the arguments, kept for the bounds (never written by the machine)
-    for (std::size_t i = 0; i < args.size(); ++i) {
-        // a natural number: ⌊max(0, x)⌋
-        const std::string a = w.r("a" + std::to_string(i));
-        Expr clamp;
-        clamp.kind = Expr::Kind::apply;
-        clamp.target = tgt("floor");
-        clamp.kids = {fn("max", args[i], num_x(0))};
-        out.code.push_back(assign(a, clamp));
-        w.bound_args.push_back(args[i]);
-    }
-    if (p.proposition) {
-        Statement s;
-        s.kind = Statement::Kind::assign;
-        s.target = result;
-        s.value = num_x(1);
-        out.code.push_back(s);
-    } else {
-        for (const auto& reg : m.registers) out.code.push_back(assign(w.r(reg), num_x(0)));
-        for (std::size_t i = 0; i < m.params[0].size(); ++i) out.code.push_back(assign(w.r(m.params[0][i]), rd(w.r("a" + std::to_string(i)))));
-        out.code.push_back(assign(w.r("pc"), num_x(m.entry[0])));
-        out.code.push_back(loop(cmp("!=", rd(w.r("pc")), num_x(0)), w.dispatch(1, static_cast<int>(m.blocks.size())), blocks,
-                                w.bound_args, "the blocks the Christine function runs (certified by its structural recursion)"));
-        Statement s;
-        s.kind = Statement::Kind::assign;
-        s.target = result;
-        s.value = rd(w.r("rv"));
-        out.code.push_back(s);
-    }
-    out.locals.assign(w.locals.begin(), w.locals.end());
-    // the private function, for the IDE
-    FunctionDecl f;
-    f.name = p.entry_name;
-    for (std::size_t i = 0; i < args.size(); ++i) f.params.push_back(Parameter{prefix + "a" + std::to_string(i), onto::NativeType::INTEGER, std::nullopt});
-    f.result_type = onto::NativeType::INTEGER;
-    f.body = std::vector<Statement>(out.code.begin() + static_cast<long>(args.size()), out.code.end());
-    if (!f.body.empty() && f.body.back().kind == Statement::Kind::assign && f.body.back().target && f.body.back().target->name == result.name) {
-        Statement r;
-        r.kind = Statement::Kind::ret;
-        r.value = f.body.back().value;
-        f.body.back() = r;
-    }
-    out.text = "private " + spec::gen::print(f, 0);
-    out.decl = std::make_shared<const FunctionDecl>(f);
-    return out;
 }
 
 }  // namespace spec::chr
@@ -2901,6 +2741,12 @@ private:
                 const Ind& I = prog->inds[static_cast<std::size_t>(prog->result_ind)];
                 if (I.enc == Ind::Enc::peano) x->range = {mdf::Rational(0), mdf::Rational(mdf::BigInt::parse("9223372036854775807"))};
                 if (I.enc == Ind::Enc::enumeration) x->range = {mdf::Rational(0), mdf::Rational(static_cast<long long>(I.ctors.size()) - 1)};
+                // a float read back is a binary64 value (mdf::number_value: any other is inadmissible),
+                // finite: at most (2^53 - 1) 2^971 in magnitude
+                if (short_name(I.name) == "float") {
+                    const mdf::BigInt mx = (mdf::BigInt::pow(mdf::BigInt(2), 53) - mdf::BigInt(1)) * mdf::BigInt::pow(mdf::BigInt(2), 971);
+                    x->range = {mdf::Rational(mdf::BigInt(0) - mx), mdf::Rational(mx)};
+                }
             }
             x->apply = [go, program](const std::vector<mdf::Number>& xs) {
                 try {

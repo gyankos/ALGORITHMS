@@ -658,8 +658,17 @@ Interval refine(const AbsVal& x, Rop op, const AbsVal& other, const MathConfig& 
             const double v = std::fabs(b.value.to_double());
             return 2 * std::max(cfg.cmp_abs_tolerance, cfg.cmp_rel_tolerance * v);
         };
-        const Bound lo = y.lo().finite() ? lower_from_double(down(y.lo().value.to_double() - slack(y.lo()), 4)) : y.lo();
-        const Bound hi = y.hi().finite() ? upper_from_double(up(y.hi().value.to_double() + slack(y.hi()), 4)) : y.hi();
+        // (against 0 exactly the comparison is |x| <= max(abs, rel·|x|), x itself not rounded: for
+        // |x| <= 1, |x| <= abs exactly -- the bound is ∓abs, no slack, so that a test x >= 0 keeps
+        // x where the safe functions' snapping (x >= -tolerance) applies)
+        auto at_zero = [&](const Bound& b) { return b.finite() && b.value == Rational() && cfg.cmp_rel_tolerance <= 1; };
+        const std::optional<Rational> abs_tol = Rational::from_double(cfg.cmp_abs_tolerance);
+        const Bound lo = at_zero(y.lo()) && abs_tol ? Bound::closed(-*abs_tol)
+                         : y.lo().finite()           ? lower_from_double(down(y.lo().value.to_double() - slack(y.lo()), 4))
+                                                     : y.lo();
+        const Bound hi = at_zero(y.hi()) && abs_tol ? Bound::closed(*abs_tol)
+                         : y.hi().finite()           ? upper_from_double(up(y.hi().value.to_double() + slack(y.hi()), 4))
+                                                     : y.hi();
         y = Interval(lo, hi);
         if (op == Rop::Lt) op = Rop::Le;
         if (op == Rop::Gt) op = Rop::Ge;

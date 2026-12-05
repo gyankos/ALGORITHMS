@@ -13,7 +13,16 @@ Otherwise they are reals.
 
 Every mathematical function is **safe**: it never returns NaN or ±inf. Where it is undefined it
 returns a safe value (the one Lean's Mathlib uses for its total functions) and flags the step
-*inadmissible*:
+*inadmissible*. That is the run-time behaviour, so the generated code never crashes. Verification
+is stricter, in three steps:
+
+1. **Each function's real domain** is known: the table below.
+2. **Each variable's interval** at each step is computed by the interval analysis, from the
+   contracts (`requires`, the locations' bounds), narrowed by the tests on the way.
+3. **Every application of a partial function is an obligation**: its arguments' intervals must lie
+   within its domain (`atan2(dy, dx) within its domain`). One that cannot be proven makes the
+   contracts *not all proven*, and the report names it (`atan2(0, 0) may occur`). In a run of
+   the intents, a step that is inadmissible aborts that run, and the report gives the reason.
 
 | Function | Undefined when | Safe value |
 |---|---|---|
@@ -124,12 +133,19 @@ location Arm {
 }
 …
     while (i < n) {
-      heading := atan2(dy, dx);
+      if (dx >= 1) { heading := atan2(dy, dx); }
+      else { if (dx <= -1) { heading := atan2(dy, dx); }
+             else { … ±pi/2 on the axis, 0 at the origin … } }
       speed := min(sqrt(pow(dx, 2) + pow(dy, 2)), 15);
       …
 ```
 
-* `atan2(0, 0)` is the safe value 0, not NaN: the `idle` client answers 0.
+* `atan2(dy, dx)` is undefined at the origin, and `dx`, `dy` range over `[-10, 10]`: applied
+  directly, its domain obligation is not proven (`atan2(0, 0) may occur`). The controller
+  decides the origin itself and applies `atan2` only where `dx >= 1` or `dx <= -1`, giving ±π/2
+  on the axis `dx = 0`. The `idle` client (0, 0) answers 0. The analysis is on intervals,
+  one variable at a time: it cannot exclude the single point (0, 0), and it cannot narrow
+  `dx != 0`. Each guard is therefore an interval with closed integer bounds.
 * The actuator limits are the invariants of `Arm`'s variables, proven for every input of the
   contract. Inexact results are rounded outward, so a bound exactly at the edge (π) cannot be
   proven: leave a little room, as `[-4, 4]` does.

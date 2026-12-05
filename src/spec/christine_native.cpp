@@ -7,6 +7,7 @@
 // (arguments into parameters, fields into the variables of a case, the cases into the match) is
 // computed by iteration to a fixpoint; a variable nothing flows into is a word.
 // GNU GPL v3 or later (see COPYING).
+#include <cmath>
 #include <map>
 #include <set>
 #include <sstream>
@@ -150,10 +151,11 @@ private:
         for (int round = 0; round < 1000; ++round) {
             changed_ = false;
             for (std::size_t f = 0; f < p_.funs.size(); ++f) {
-                if (!native_op(p_.funs[f]).empty()) {
-                    // (words in, a word or a bool out)
-                    for (const auto& x : p_.funs[f].params) flow(var_ref(f, x), word());
-                    flow(res_[f], word());
+                if (const std::string op = native_op(p_.funs[f]); !op.empty()) {
+                    // (words in, a word or a bool out; binary64: floats in and out)
+                    const Ty t = native_float(op) ? of_ind(float_ind()) : word();
+                    for (const auto& x : p_.funs[f].params) flow(var_ref(f, x), t);
+                    flow(res_[f], t);
                     continue;
                 }
                 const Ty t = infer(f, p_.funs[f].body);
@@ -377,6 +379,25 @@ private:
         o << signature(f) << " {   // " << fn.name << "\n  ctx.steps += 1;\n";
         Out out{o};
         const std::string op = native_op(fn);
+        if (native_float(op)) {
+            // Data.Float's binary64 operation: the processor's, on the floats as the binary64 they are
+            const int fi = float_ind();
+            std::string xs;
+            for (std::size_t i = 0; i < fn.params.size(); ++i) {
+                o << "  const auto x" << i << " = mdf::float_double(to_" << fi << "(" << vname(fn.params[i]) << "));\n";
+                o << "  if (!x" << i << ") orch::chr::fail(\"a float that is no binary64 value, given to " << op << "\");\n";
+                xs += std::string(i ? ", " : "") + "*x" + std::to_string(i);
+            }
+            std::string v;
+            if (op == "fadd64") v = "*x0 + *x1";
+            else if (op == "fsub64") v = "*x0 - *x1";
+            else if (op == "fmul64") v = "*x0 * *x1";
+            else if (op == "fdiv64") v = "*x0 / *x1";
+            else if (op == "fsqrt64") v = "std::sqrt(*x0)";
+            else v = "std::fma(" + xs + ")";
+            o << "  return from_" << fi << "(mdf::float_data(" << v << "));   // the processor's operation\n}\n";
+            return;
+        }
         if (!op.empty()) {
             // the prelude's operation on Peano numbers: one machine operation
             const std::string a = vname(fn.params[0]), b = fn.params.size() > 1 ? vname(fn.params[1]) : "";
@@ -401,6 +422,12 @@ private:
         o << "  orch::chr::fail(\"no value\");\n}\n";
     }
 
+    int float_ind() const {
+        for (std::size_t i = 0; i < p_.inds.size(); ++i)
+            if (short_of(p_.inds[i].name) == "float") return static_cast<int>(i);
+        throw std::invalid_argument("a binary64 operation without Data.Float's float");
+    }
+
     int true_index() const {
         for (const auto& I : p_.inds)
             if (I.enc == Ind::Enc::enumeration && short_of(I.name) == "bool")
@@ -413,12 +440,29 @@ private:
 }  // namespace
 
 std::string native_op(const Fun& f) {
-    static const std::map<std::string, std::size_t> ops = {{"plus", 2}, {"mult", 2}, {"minus", 2},   {"max", 2},
-                                                           {"leb", 2},  {"ltb", 2},  {"beq_nat", 2}, {"evenb", 1}};
+    // the prelude's (Coq.…) on Peano numbers, Data.Float's on binary64 (to nearest)
+    static const std::map<std::string, std::size_t> ops = {{"plus", 2},   {"mult", 2},   {"minus", 2},   {"max", 2},    {"leb", 2},
+                                                           {"ltb", 2},    {"beq_nat", 2}, {"evenb", 1},  {"fadd64", 2}, {"fsub64", 2},
+                                                           {"fmul64", 2}, {"fdiv64", 2},  {"fsqrt64", 1}, {"ffma64", 3}};
     if (f.name.find('[') != std::string::npos) return "";
-    const std::string n = f.name.rfind("Coq.", 0) == 0 ? f.name.substr(4) : f.name;
+    std::string n = f.name;
+    for (const char* m : {"Coq.", "Data.Float."})
+        if (n.rfind(m, 0) == 0) n = n.substr(std::string(m).size());
     auto it = ops.find(n);
     return it != ops.end() && f.params.size() == it->second ? n : "";
+}
+
+bool native_float(const std::string& op) { return op.size() > 2 && op.compare(op.size() - 2, 2, "64") == 0; }
+
+double native_float_op(const std::string& op, const std::vector<double>& a) {
+    // (the processor's, in its default mode: to nearest, ties to even)
+    if (op == "fadd64") return a[0] + a[1];
+    if (op == "fsub64") return a[0] - a[1];
+    if (op == "fmul64") return a[0] * a[1];
+    if (op == "fdiv64") return a[0] / a[1];
+    if (op == "fsqrt64") return std::sqrt(a[0]);
+    if (op == "ffma64") return std::fma(a[0], a[1], a[2]);
+    throw std::invalid_argument("no binary64 operation " + op);
 }
 
 std::string structured_cpp(const Program& p, const std::string& entry) { return Gen(p, entry).run(); }

@@ -9,6 +9,7 @@
 #include <set>
 
 #include "mdf/data.hpp"
+#include "mdf/safe_math.hpp"
 
 namespace spec::chr::rt {
 
@@ -35,12 +36,13 @@ struct Code {
     std::vector<Case> cases;  ///< match: by constructor
 };
 
-enum class Native { none, plus, mult, minus, max, leb, ltb, beq, evenb };
+enum class Native { none, plus, mult, minus, max, leb, ltb, beq, evenb, binary64 };
 
 struct FunCode {
     int nparams = 0, nslots = 0;
     Code body;
     Native native = Native::none;
+    std::string op;  ///< binary64: Data.Float's operation (fadd64, …)
     std::string name;
 };
 
@@ -52,6 +54,8 @@ struct Runtime::Impl {
     std::int64_t true_index = 1;
 
     Impl(const Program& prog, bool natives) : p(prog) {
+        for (std::size_t i = 0; i < p.inds.size(); ++i)
+            if (short_name(p.inds[i].name) == "float") float_ind = static_cast<int>(i);
         for (const auto& I : p.inds)
             if (I.enc == Ind::Enc::enumeration && short_name(I.name) == "bool")
                 for (std::size_t c = 0; c < I.ctors.size(); ++c)
@@ -67,6 +71,7 @@ struct Runtime::Impl {
             fc.nslots = next;
             live_before(fc.body, {});
             fc.native = natives ? native_of(f) : Native::none;
+            if (fc.native == Native::binary64) fc.op = native_op(f);
             funs.push_back(std::move(fc));
         }
     }
@@ -108,7 +113,9 @@ struct Runtime::Impl {
         static const std::map<std::string, Native> ops = {{"plus", Native::plus}, {"mult", Native::mult},   {"minus", Native::minus},
                                                            {"max", Native::max},   {"leb", Native::leb},     {"ltb", Native::ltb},
                                                            {"beq_nat", Native::beq}, {"evenb", Native::evenb}};
-        auto it = ops.find(native_op(f));
+        const std::string op = native_op(f);
+        if (native_float(op)) return Native::binary64;
+        auto it = ops.find(op);
         return it == ops.end() ? Native::none : it->second;
     }
 
@@ -193,6 +200,20 @@ struct Runtime::Impl {
         return r;
     }
 
+    int float_ind = -1;  ///< Data.Float's float, in the program
+
+    /// a binary64 operation: the values as the binary64 they are, the processor's operation, the
+    /// result as a float again
+    Val binary64(const std::string& op, const Val* a, std::size_t n) const {
+        std::vector<double> xs;
+        for (std::size_t i = 0; i < n; ++i) {
+            const auto d = mdf::float_double(to_number(a[i], float_ind));
+            if (!d) throw std::runtime_error("a float that is no binary64 value, given to " + op);
+            xs.push_back(*d);
+        }
+        return of_number(mdf::float_data(native_float_op(op, xs)), float_ind);
+    }
+
     std::int64_t native(Native op, const Val* a) const {
         const std::int64_t x = a[0].n, y = op == Native::evenb ? 0 : a[1].n;
         const std::int64_t t = true_index, f = 1 - true_index;
@@ -209,7 +230,8 @@ struct Runtime::Impl {
             case Native::ltb: return x < y ? t : f;
             case Native::beq: return x == y ? t : f;
             case Native::evenb: return x % 2 == 0 ? t : f;
-            case Native::none: break;
+            case Native::none:
+            case Native::binary64: break;
         }
         return 0;
     }
@@ -226,6 +248,7 @@ struct Runtime::Impl {
             if (fc.native != Native::none) {
                 ++s.natives;
                 ++s.steps;
+                if (fc.native == Native::binary64) return std::optional<Val>(binary64(fc.op, a, n));
                 Val r;
                 r.n = native(fc.native, a);
                 return std::optional<Val>(r);

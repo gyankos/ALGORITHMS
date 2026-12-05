@@ -205,6 +205,13 @@ std::vector<std::pair<DataStep, Concrete>> concrete_steps(const Concrete& c, con
         }
         if (!enabled) continue;
         if (auto why = abort_reason(step)) d.term = aborted_term(*why);
+        // an inadmissible operation (atan2(0, 0), an overflow, an infinite float read back, …) aborts
+        // the run at verification: the argument is outside the operation's domain (at run time the
+        // generated code takes the safe value and reports it, so it never crashes)
+        if (!ds.admissible) {
+            d.term = aborted_term("inadmissible: " + ds.reason);
+            ds.action += " ⚠ inadmissible: " + ds.reason;
+        }
         key_concrete(d);
         out.emplace_back(std::move(ds), std::move(d));
     }

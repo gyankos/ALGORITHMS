@@ -7,6 +7,7 @@
 #include <tuple>
 #include <limits>
 #include <cmath>
+#include <optional>
 #include <cstdlib>
 #include <stdexcept>
 
@@ -418,6 +419,27 @@ Number christine_value(const Number& v, const std::string& type) {
     return v;
 }
 
+std::optional<double> float_double(const Number& v) {
+    const Data* d = v.data();
+    if (!d) return std::nullopt;
+    const auto sign = [&](std::size_t i) { return i < d->fields.size() && !d->fields[i].is_zero(); };
+    if (d->tag == "float.FZero") return sign(0) ? -0.0 : 0.0;
+    if (d->tag == "float.FInf") return sign(0) ? -std::numeric_limits<double>::infinity() : std::numeric_limits<double>::infinity();
+    if (d->tag == "float.FNaN") return std::numeric_limits<double>::quiet_NaN();
+    if (d->tag != "float.FFin") return std::nullopt;
+    const Safe s = number_value(v);  // (exact, and refused unless a binary64 value)
+    if (!s.admissible) return std::nullopt;
+    return s.value.to_double();  // (exact: a binary64 value)
+}
+
+Number float_data(double d) {
+    if (std::isnan(d)) return make_data("float.FNaN", {});
+    const Number sign(std::signbit(d) ? 1 : 0);
+    if (std::isinf(d)) return make_data("float.FInf", {sign});
+    if (d == 0) return make_data("float.FZero", {sign});
+    return christine_value(Number::real(d), "float");
+}
+
 Safe number_value(const Number& v) {
     const Data* d = v.data();
     if (!d) return {v, 1, {}};
@@ -430,6 +452,10 @@ Safe number_value(const Number& v) {
         if (m && e) {
             const auto ee = e->to_ll();
             if (!ee) return {Number(0), 0, "a float's exponent beyond any machine"};
+            // the services exchange binary64 values only: m < 2^53 and e in [-1074, 971] (m 2^e at
+            // most the largest binary64, (2^53 - 1) 2^971); a float of a wider format is not one
+            if (!(*m < BigInt::pow(BigInt(2), 53)) || *ee < -1074 || *ee > 971)
+                return {Number(0), 0, "a float that is no binary64 value (the services exchange binary64 only)"};
             const BigInt p = BigInt::pow(BigInt(2), static_cast<std::uint64_t>(*ee < 0 ? -*ee : *ee));
             Rational q = *ee < 0 ? Rational(*m, p) : Rational(*m * p, BigInt(1));
             if (!d->fields[0].is_zero()) q = -q;

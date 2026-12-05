@@ -1,7 +1,9 @@
-// Robotics: a steering controller.  The heading is atan2(dy, dx), undefined at the origin:
-// the safe mathematics gives its safe value 0 there, never NaN, and the interval analysis
-// proves the actuator commands stay within their physical limits for every input of the
-// contract.  The control loop runs a bounded number of
+// Robotics: a steering controller.  The heading is atan2(dy, dx), undefined at the origin: the
+// interval analysis requires every application of a partial function to have its arguments in
+// its domain, so the controller decides the origin itself (it keeps heading 0) and applies atan2
+// only where dx >= 1 or dx <= -1 (integers: the bounds written closed, so that the intervals
+// keep 0 out) -- on the axis dx = 0 the heading is ±pi/2.  It also proves the
+// actuator commands stay within their physical limits for every input of the contract.  The control loop runs a bounded number of
 // cycles, so its worst-case step count is a certified formula in that number.
 architecture Rover;
 
@@ -22,7 +24,23 @@ service Controller at Arm {
   {
     i := 0;
     while (i < n) {
-      heading := atan2(dy, dx);
+      if (dx >= 1) {
+        heading := atan2(dy, dx);
+      } else {
+        if (dx <= -1) {
+          heading := atan2(dy, dx);
+        } else {
+          if (dy >= 1) {
+            heading := 1.5707963267948966;
+          } else {
+            if (dy <= -1) {
+              heading := -1.5707963267948966;
+            } else {
+              heading := 0;   // the origin: no direction, the rover keeps heading 0
+            }
+          }
+        }
+      }
       speed := min(sqrt(pow(dx, 2) + pow(dy, 2)), 15);
       cycles := min(cycles + 1, 1000000);
       i := i + 1;
@@ -32,7 +50,7 @@ service Controller at Arm {
 }
 
 intent forward : Controller.steer(3, 4, 5);
-intent idle : Controller.steer(0, 0, 2);       // atan2(0, 0): the safe value 0, not NaN
+intent idle : Controller.steer(0, 0, 2);       // the origin: heading 0, decided by the controller
 
 // The actuator limits are the invariants of Arm's variables: proven for every input of the
 // contract by the interval analysis (outward-rounded, so a little room is left above pi).

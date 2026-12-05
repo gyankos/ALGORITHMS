@@ -1375,8 +1375,14 @@ std::string Report::to_string() const {
     if (parametric_states)
         o << "  for every value of the clients' parameters (parametric runs): " << parametric_states << " states, " << parametric_transitions
           << " transitions" << (parametric_quotient ? ", " + std::to_string(parametric_quotient) + " modulo branching bisimilarity" : std::string())
-          << ": " << (parametric_verified ? "verified" : parametric_complete ? "FAILS" : "not complete") << "\n";
+          << ": "
+          << (parametric_verified                                    ? "verified"
+              : !parametric_complete                                 ? "not complete"
+              : parametric_errors.empty() && !parametric_unknown.empty() ? "not proven"
+                                                                     : "FAILS")
+          << "\n";
     for (const auto& n : parametric_notes) o << "    note: " << n << "\n";
+    for (const auto& n : parametric_unknown) o << "    not proven: " << n << "\n";
     if (!parametric.empty()) {
         std::size_t n = 0, e = 0;
         for (const auto& l : parametric) {
@@ -2257,6 +2263,9 @@ Report run_checked(const Specification& spec, const RunOptions& opt) {
     rep.states = g.states.size();
     rep.transitions = g.lts.R.size();
     for (bool a : gr.aborted) rep.aborted += a;
+    std::set<std::string> abort_reasons;  // (each aborted configuration's reason, once)
+    for (std::size_t q = 0; q < g.states.size(); ++q)
+        if (gr.aborted[q]) abort_reasons.insert(g.states[q]->term.key.substr(std::string("⊥ aborted: ").size()));
     // deadlocks in these runs: a final configuration, not aborted, where an
     // intent has not finished (its event @<intent>.done is still to come)
     for (std::size_t q = 0; q < g.states.size() && rep.deadlock_free; ++q) {
@@ -2546,6 +2555,21 @@ Report run_checked(const Specification& spec, const RunOptions& opt) {
                 if (polyadic_formula(k)) return true;
             return false;
         };
+        // what the parametric runs over-approximate (a function of a parameter as a fresh symbol)
+        // makes a failure there no counterexample: the failing state may be no state of the system.
+        // Such a property is not proven, rather than refuted (the runs of the intents decide it on
+        // their data, exactly)
+        std::string approximated;
+        for (const auto& a : sl.approximations) approximated += (approximated.empty() ? "" : ", ") + a;
+        auto refuted = [&](const std::string& what) {
+            if (approximated.empty()) {
+                rep.parametric_errors.push_back(what);
+                return;
+            }
+            rep.parametric_unknown.push_back(what.substr(0, what.find(" fails for some data")) +
+                                             ": not proven for every value (the parametric runs over-approximate " + approximated +
+                                             "; their counterexample may be no run of the system)");
+        };
         for (const auto& p : spec.properties) {
             if (p.deadlockfree) continue;
             if (polyadic_formula(p.formula)) {
@@ -2566,8 +2590,8 @@ Report run_checked(const Specification& spec, const RunOptions& opt) {
                                       [](std::size_t) { return true; });
                 if (r) {
                     const std::string w = sym::witness(sl, *r);
-                    rep.parametric_errors.push_back("property " + p.name + " fails for some data in the contracts" +
-                                                    (w.empty() ? "" : " -- for instance with " + w) + ": a reachable state breaks it");
+                    refuted("property " + p.name + " fails for some data in the contracts" + (w.empty() ? "" : " -- for instance with " + w) +
+                            ": a reachable state breaks it");
                 }
                 continue;
             }
@@ -2578,7 +2602,7 @@ Report run_checked(const Specification& spec, const RunOptions& opt) {
                     i = instance(p.formula);
                 } catch (const std::exception&) {  // (its explanation is the check's)
                 }
-                rep.parametric_errors.push_back("property " + p.name + " fails for some data in the contracts" + i + ": " + detail(r.detail));
+                refuted("property " + p.name + " fails for some data in the contracts" + i + ": " + detail(r.detail));
             }
         }
         for (const auto& w : spec.pathways) {
@@ -2590,12 +2614,12 @@ Report run_checked(const Specification& spec, const RunOptions& opt) {
                     i = instance(w.formula());
                 } catch (const std::exception&) {
                 }
-                rep.parametric_errors.push_back("pathway " + w.to_string() + " fails for some data in the contracts" + i + ": " + detail(r.detail));
+                refuted("pathway " + w.to_string() + " fails for some data in the contracts" + i + ": " + detail(r.detail));
             }
         }
         if (std::getenv("ORCH_TIMING"))
             std::cerr << "parametric checks done: " << std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count() << " s\n";
-        rep.parametric_verified = sl.complete && rep.parametric_errors.empty();
+        rep.parametric_verified = sl.complete && rep.parametric_errors.empty() && rep.parametric_unknown.empty();
         for (const auto& e : rep.parametric_errors) rep.errors.push_back("for every value of the parameters: " + e);
         if (!sl.complete)
             rep.parametric_notes.push_back("the parametric runs exceed " + std::to_string(opt.parametric_max_states) + " states or " +
@@ -2613,9 +2637,11 @@ Report run_checked(const Specification& spec, const RunOptions& opt) {
     const bool tbox_ok = !rep.tbox.present || (rep.tbox.errors.empty() && rep.tbox.consistent &&
                                                std::all_of(rep.tbox.entailments.begin(), rep.tbox.entailments.end(),
                                                            [](const auto& e) { return e.second; }));
-    if (rep.aborted)
-        rep.errors.push_back("some runs of the intents abort (" + std::to_string(rep.aborted) +
-                             " final configurations): an intent's data is outside a contract");
+    if (rep.aborted) {
+        std::string why;
+        for (const auto& r : abort_reasons) why += (why.empty() ? "" : "; ") + r;
+        rep.errors.push_back("some runs of the intents abort (" + std::to_string(rep.aborted) + " final configurations): " + why);
+    }
     rep.certified = tbox_ok && rep.aborted == 0 && rep.composed && rep.verified && rep.deadlock_free && rep.properties_hold && pathways_hold && g.complete &&
                     rep.races.empty() && rep.parametric_errors.empty();
     if (opt.export_lts) rep.lts = export_lts(g, gr, c.regs, spec);
