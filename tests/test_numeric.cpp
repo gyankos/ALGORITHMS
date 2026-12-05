@@ -141,10 +141,65 @@ void test_machine() {
 
 }  // namespace
 
+/// The word/GMP boundary of BigInt: values around ±2^63, where a sum, product or quotient
+/// leaves the machine word (or comes back to it), against __int128; and the canonical
+/// representation (a value that fits a word equals, and hashes as, the same value built otherwise)
+void test_word_boundary() {
+    using I = __int128;
+    auto text = [](I v) {
+        if (v == 0) return std::string("0");
+        const bool neg = v < 0;
+        unsigned __int128 m = neg ? -static_cast<unsigned __int128>(v) : static_cast<unsigned __int128>(v);
+        std::string s;
+        for (; m; m /= 10) s.insert(s.begin(), static_cast<char>('0' + static_cast<int>(m % 10)));
+        return (neg ? "-" : "") + s;
+    };
+    std::mt19937_64 rng(2026);
+    const long long M = std::numeric_limits<long long>::max(), m = std::numeric_limits<long long>::min();
+    auto pick = [&]() -> long long {
+        switch (rng() % 5) {
+            case 0: return M - static_cast<long long>(rng() % 1000);
+            case 1: return m + static_cast<long long>(rng() % 1000);
+            case 2: return static_cast<long long>(rng() % 2000) - 1000;
+            case 3: return static_cast<long long>(rng() >> (rng() % 63));
+            default: return -static_cast<long long>(rng() >> 1 >> (rng() % 62));
+        }
+    };
+    for (int k = 0; k < 20000; ++k) {
+        const long long x = pick(), y = pick();
+        const BigInt a(x), b(y);
+        const I X = x, Y = y;
+        const std::string at = "boundary " + std::to_string(x) + ", " + std::to_string(y);
+        expect((a + b).to_string() == text(X + Y), at + " +", (a + b).to_string());
+        expect((a - b).to_string() == text(X - Y), at + " -", (a - b).to_string());
+        expect((a * b).to_string() == text(X * Y), at + " *", (a * b).to_string());
+        if (y != 0) {
+            auto [q, r] = BigInt::divmod_trunc(a, b);
+            expect(q.to_string() == text(X / Y) && r.to_string() == text(X % Y), at + " divmod", q.to_string() + " " + r.to_string());
+        }
+        // back to a word: (a + b) - b is a, equal and hashed as a
+        const BigInt c = (a + b) - b, d = (a * b) - (a * b) + a;
+        expect(c == a && d == a && c.hash() == a.hash() && (c <=> a) == 0 && c.to_ll() == x, at + " canonical", c.to_string());
+        expect(((a + b) <=> (b + a)) == 0 && sgn(a <=> b) == (x < y ? -1 : x > y ? 1 : 0), at + " order", "");
+        expect(BigInt::parse(text(X * Y)) == a * b, at + " parse", BigInt::parse(text(X * Y)).to_string());
+        expect(BigInt::gcd(a, b).to_string() == BigInt::gcd(BigInt::parse(text(X)), BigInt::parse(text(Y))).to_string(), at + " gcd", "");
+    }
+    // the decimal digits at the powers of ten (mpz_sizeinbase may be one too big)
+    BigInt p(1);
+    for (std::size_t n = 1; n < 60; ++n) {
+        expect(p.digits() == n && (p - BigInt(1)).digits() == std::max<std::size_t>(1, n - 1), "digits 10^" + std::to_string(n - 1), std::to_string(p.digits()));
+        p = p * BigInt(10);
+    }
+    // -2^63: negating it leaves the word
+    expect((-BigInt(m)).to_string() == "9223372036854775808" && -(-BigInt(m)) == BigInt(m), "negating -2^63", (-BigInt(m)).to_string());
+    expect(BigInt::gcd(BigInt(m), BigInt(0)).to_string() == "9223372036854775808", "gcd(-2^63, 0)", BigInt::gcd(BigInt(m), BigInt(0)).to_string());
+}
+
 int main(int argc, char** argv) {
     run_vectors(argc > 1 ? argv[1] : "tests/numeric/vectors.txt");
     test_number();
     test_machine();
+    test_word_boundary();
     std::cout << checks - failures << '/' << checks << " numeric checks passed\n";
     return failures == 0 ? 0 : 1;
 }

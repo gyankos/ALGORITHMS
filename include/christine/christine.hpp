@@ -4,9 +4,10 @@
 // Definition, Fixpoint, Theorem/Lemma ... Proof. ... Qed., Axiom, Check, Eval, Print, Import),
 // the desugaring (match into eliminators, recursive calls into induction hypotheses), the
 // type checker of its calculus of inductive constructions (infer, check, reduce, normalize,
-// equal), the tactics (intro(s), simpl, ring, exact, apply ... with, reflexivity, split, left,
-// right, induction/destruct ... as, exists, rewrite [<-] ... with, intuition, discriminate,
-// inversion, assert, assumption, and sequences t1; t2), the module loader and the REPL.
+// equal), the tactics (intro(s), simpl, exact, apply ... with, reflexivity, split, left, right,
+// induction/destruct ... as, exists, rewrite [<-] ... with, discriminate, inversion, assert,
+// assumption, and sequences t1; t2; the original's ring and intuition, which built no proof term
+// and are not Matita's, are removed), the module loader and the REPL.
 //
 // The port follows the original function by function (lib/christine/*.ex): the same
 // leniency (an ill-typed term infers an error value, which is printed as such), the same
@@ -119,7 +120,7 @@ bool is_var(const T& t, const std::string& name);
 /// Elixir's ==: the same structure everywhere
 bool deep_equal(const T& x, const T& y);
 bool deep_equal(const IndP& x, const IndP& y);
-/// A total order on terms (for the polynomials of `ring`)
+/// A total order on terms
 int compare(const T& x, const T& y);
 
 /// AST.to_string

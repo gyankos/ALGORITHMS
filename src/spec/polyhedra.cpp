@@ -30,47 +30,87 @@ Linear plus(const Linear& a, const Linear& b) {
     return out;
 }
 
-/// Eliminate x: every pair of a lower and an upper bound on x combined.
-std::vector<Constraint> eliminate(const std::vector<Constraint>& cs, const std::string& x) {
-    std::vector<Constraint> pos, neg, out;
-    for (const auto& c : cs) {
-        auto it = c.e.coef.find(x);
-        if (it == c.e.coef.end() || it->second.sign() == 0) out.push_back(c);
-        else (it->second.sign() > 0 ? pos : neg).push_back(c);
-    }
-    for (const auto& p : pos)
-        for (const auto& n : neg) {
-            const Q ap = p.e.coef.at(x), an = abs_(n.e.coef.at(x));
-            Constraint c{plus(scale(p.e, Q(mdf::BigInt(1)) / ap), scale(n.e, Q(mdf::BigInt(1)) / an)), p.strict || n.strict};
-            c.e.coef.erase(x);
-            out.push_back(c);
-        }
-    return out;
+/// The canonical form: the first coefficient ±1 (positive multiples of a constraint are the same
+/// constraint).  A constraint without variables is left as it is.
+Constraint canonical(Constraint c) {
+    if (c.e.coef.empty()) return c;
+    const Q k = abs_(c.e.coef.begin()->second);
+    if (k == Q(mdf::BigInt(1))) return c;
+    const Q inv = Q(mdf::BigInt(1)) / k;
+    for (auto& [x, a] : c.e.coef) a = a * inv;
+    c.e.constant = c.e.constant * inv;
+    return c;
 }
 
 bool trivially_false(const Constraint& c) {
     return c.e.coef.empty() && (c.e.constant.sign() > 0 || (c.strict && c.e.constant.sign() == 0));
 }
 
-bool empty_cs(std::vector<Constraint> cs) {
-    std::set<std::string> vars;
-    for (const auto& c : cs)
-        for (const auto& [x, a] : c.e.coef) vars.insert(x);
-    for (const auto& x : vars) {
-        cs = eliminate(cs, x);
-        // keep the sets small: drop duplicates
-        std::map<std::string, Constraint> uniq;
-        for (const auto& c : cs) uniq.emplace(c.to_string(), c);
-        cs.clear();
-        for (auto& [k, c] : uniq) cs.push_back(c);
+/// Canonical constraints, sorted by their linear part, only the tightest of each linear part (e + k
+/// ≤ 0 with k larger is stronger, strict stronger on ties), constraints without variables decided:
+/// false if one is false (the set is empty), else dropped.
+bool tighten(std::vector<Constraint>& cs) {
+    for (auto& c : cs) c = canonical(std::move(c));
+    std::sort(cs.begin(), cs.end(), [](const Constraint& a, const Constraint& b) {
+        if (a.e.coef != b.e.coef) return a.e.coef < b.e.coef;
+        if (a.e.constant != b.e.constant) return a.e.constant > b.e.constant;
+        return a.strict && !b.strict;
+    });
+    std::size_t out = 0;
+    for (std::size_t i = 0; i < cs.size(); ++i) {
+        if (cs[i].e.coef.empty()) {
+            if (trivially_false(cs[i])) return false;
+            continue;
+        }
+        if (out > 0 && cs[out - 1].e.coef == cs[i].e.coef) continue;  // a looser one of the same linear part
+        if (out != i) cs[out] = std::move(cs[i]);
+        ++out;
     }
-    for (const auto& c : cs)
-        if (trivially_false(c)) return true;
-    return false;
+    cs.resize(out);
+    return true;
+}
+
+/// Eliminate x: every pair of a lower and an upper bound on x combined.
+std::vector<Constraint> eliminate(std::vector<Constraint> cs, const std::string& x) {
+    std::vector<Constraint> pos, neg, out;
+    for (auto& c : cs) {
+        auto it = c.e.coef.find(x);
+        if (it == c.e.coef.end() || it->second.sign() == 0) out.push_back(std::move(c));
+        else (it->second.sign() > 0 ? pos : neg).push_back(std::move(c));
+    }
+    out.reserve(out.size() + pos.size() * neg.size());
+    for (const auto& p : pos)
+        for (const auto& n : neg) {
+            const Q ap = p.e.coef.at(x), an = abs_(n.e.coef.at(x));
+            Constraint c{plus(scale(p.e, Q(mdf::BigInt(1)) / ap), scale(n.e, Q(mdf::BigInt(1)) / an)), p.strict || n.strict};
+            c.e.coef.erase(x);
+            out.push_back(std::move(c));
+        }
+    return out;
+}
+
+bool empty_cs(std::vector<Constraint> cs) {
+    if (!tighten(cs)) return true;
+    for (;;) {
+        // the variable with the fewest lower × upper pairs first (the set grows the least)
+        std::map<std::string, std::pair<std::size_t, std::size_t>> count;
+        for (const auto& c : cs)
+            for (const auto& [x, a] : c.e.coef) (a.sign() > 0 ? count[x].first : count[x].second)++;
+        if (count.empty()) return false;  // no variables left, none false (tighten decided them)
+        auto best = count.begin();
+        for (auto it = count.begin(); it != count.end(); ++it)
+            if (it->second.first * it->second.second < best->second.first * best->second.second) best = it;
+        cs = eliminate(std::move(cs), best->first);
+        if (!tighten(cs)) return true;
+    }
 }
 
 Constraint negate(const Constraint& c) {  // ¬(e ≤ 0) = -e < 0;  ¬(e < 0) = -e ≤ 0
     return Constraint{scale(c.e, Q(mdf::BigInt(-1))), !c.strict};
+}
+
+std::size_t mix(std::size_t seed, std::size_t v) noexcept {
+    return seed ^ (v + 0x9e3779b97f4a7c15ULL + (seed << 6) + (seed >> 2));
 }
 
 }  // namespace
@@ -94,6 +134,20 @@ std::string Linear::to_string() const {
 
 std::string Constraint::to_string() const { return e.to_string() + (strict ? " < 0" : " <= 0"); }
 
+std::size_t Linear::hash() const noexcept {
+    std::size_t h = constant.hash();
+    for (const auto& [x, a] : coef) h = mix(mix(h, std::hash<std::string>{}(x)), a.hash());
+    return h;
+}
+
+std::size_t Constraint::hash() const noexcept { return mix(e.hash(), strict ? 1 : 2); }
+
+std::size_t Polyhedron::hash() const noexcept {
+    std::size_t h = bottom_ ? 0x7f4a7c15 : 0x9e3779b9;
+    for (const auto& c : cs_) h = mix(h, c.hash());
+    return h;
+}
+
 Polyhedron Polyhedron::bottom() {
     Polyhedron p;
     p.bottom_ = true;
@@ -103,34 +157,7 @@ Polyhedron Polyhedron::bottom() {
 Polyhedron::Polyhedron(std::vector<Constraint> cs) : cs_(std::move(cs)) { normalise(); }
 
 void Polyhedron::normalise() {
-    if (bottom_) {
-        cs_.clear();
-        return;
-    }
-    // scale: the first coefficient ±1; constraints without variables decided
-    std::map<std::string, Constraint> best;  // by the linear part (without the constant)
-    for (auto c : cs_) {
-        if (c.e.coef.empty()) {
-            if (trivially_false(c)) {
-                bottom_ = true;
-                cs_.clear();
-                return;
-            }
-            continue;
-        }
-        c.e = scale(c.e, Q(mdf::BigInt(1)) / abs_(c.e.coef.begin()->second));
-        Linear l = c.e;
-        l.constant = Q();
-        const auto key = l.to_string();
-        auto it = best.find(key);
-        // the tighter: the larger constant (e + k ≤ 0 with k larger is stronger), strict on ties
-        if (it == best.end() || c.e.constant > it->second.e.constant ||
-            (c.e.constant == it->second.e.constant && c.strict && !it->second.strict))
-            best[key] = c;
-    }
-    cs_.clear();
-    for (auto& [k, c] : best) cs_.push_back(c);
-    if (empty_cs(cs_)) {
+    if (bottom_ || !tighten(cs_) || empty_cs(cs_)) {
         bottom_ = true;
         cs_.clear();
         return;
@@ -138,10 +165,11 @@ void Polyhedron::normalise() {
     // drop the redundant constraints (implied by the others)
     for (std::size_t i = 0; i < cs_.size();) {
         std::vector<Constraint> others;
+        others.reserve(cs_.size());
         for (std::size_t j = 0; j < cs_.size(); ++j)
             if (j != i) others.push_back(cs_[j]);
         others.push_back(negate(cs_[i]));
-        if (empty_cs(others)) cs_.erase(cs_.begin() + static_cast<long>(i));
+        if (empty_cs(std::move(others))) cs_.erase(cs_.begin() + static_cast<long>(i));
         else ++i;
     }
 }
@@ -158,7 +186,7 @@ Polyhedron Polyhedron::meet(const Polyhedron& o) const {
 Polyhedron Polyhedron::forget(const std::set<std::string>& vars) const {
     if (bottom_) return bottom();
     std::vector<Constraint> cs = cs_;
-    for (const auto& x : vars) cs = eliminate(cs, x);
+    for (const auto& x : vars) cs = eliminate(std::move(cs), x);
     return Polyhedron(std::move(cs));
 }
 
@@ -168,7 +196,7 @@ bool Polyhedron::includes(const Polyhedron& o) const {
     for (const auto& c : cs_) {
         std::vector<Constraint> t = o.cs_;
         t.push_back(negate(c));
-        if (!empty_cs(t)) return false;
+        if (!empty_cs(std::move(t))) return false;
     }
     return true;
 }
@@ -394,8 +422,13 @@ std::optional<std::vector<Polyhedron>> pieces(const Cond& c, bool positive) {
     return std::nullopt;
 }
 
+// (projected and met, then normalised once)
 Polyhedron post(const Polyhedron& p, const std::set<std::string>& writes, const Polyhedron& c) {
-    return p.forget(writes).meet(c);
+    if (p.empty() || c.empty()) return Polyhedron::bottom();
+    std::vector<Constraint> cs = p.constraints();
+    for (const auto& x : writes) cs = eliminate(std::move(cs), x);
+    cs.insert(cs.end(), c.constraints().begin(), c.constraints().end());
+    return Polyhedron(std::move(cs));
 }
 
 Polyhedron pre(const Polyhedron& q, const std::set<std::string>& writes, const Polyhedron& c) {

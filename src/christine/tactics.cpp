@@ -131,7 +131,6 @@ Tac parse_tactic(const std::string& str0) {
     }
     if (str == "intros" || str == "intros.") { t.kind = "intros"; return t; }
     if (str == "simpl" || str == "simpl.") { t.kind = "simpl"; return t; }
-    if (str == "ring" || str == "ring.") { t.kind = "ring"; return t; }
     if (starts(str, "exact ")) { t.kind = "exact"; t.arg = rest(6); return t; }
     static const std::regex with(R"(^(.*?)\s+with\s+\((.*?)\)$)");
     if (starts(str, "apply ")) {
@@ -226,7 +225,6 @@ Tac parse_tactic(const std::string& str0) {
     }
     if (str == "reflexivity" || str == "reflexivity.") { t.kind = "reflexivity"; return t; }
     if (str == "split" || str == "split.") { t.kind = "split"; return t; }
-    if (str == "intuition" || str == "intuition.") { t.kind = "intuition"; return t; }
     if (str == "assumption" || str == "assumption.") { t.kind = "assumption"; return t; }
     if (str == "left" || str == "left.") { t.kind = "left"; return t; }
     if (starts(str, "exists ")) { t.kind = "exists"; t.arg = rest(7); return t; }
@@ -491,136 +489,6 @@ bool impossible_eq(const Env& env, const T& l, const T& r) {
     auto vl = unwrap_constr(normalize(env, l)), vr = unwrap_constr(normalize(env, r));
     return vl && vr && vl->first != vr->first && names_match(vl->second, vr->second);
 }
-
-// ---------------------------------------------------------------- ring
-
-struct Mono {
-    long long coeff = 1;
-    std::vector<std::pair<T, long long>> vars;  // sorted by compare
-};
-using Poly = std::vector<Mono>;
-
-int cmp_vars(const std::vector<std::pair<T, long long>>& a, const std::vector<std::pair<T, long long>>& b) {
-    for (std::size_t i = 0; i < std::min(a.size(), b.size()); ++i) {
-        if (int c = compare(a[i].first, b[i].first)) return c;
-        if (a[i].second != b[i].second) return a[i].second < b[i].second ? -1 : 1;
-    }
-    if (a.size() != b.size()) return a.size() < b.size() ? -1 : 1;
-    return 0;
-}
-Mono mono_var(const T& t) {
-    Mono m;
-    m.vars.emplace_back(t, 1);
-    return m;
-}
-Poly poly_mult(const Poly& p1, const Poly& p2) {
-    Poly out;
-    for (const auto& a : p1)
-        for (const auto& b : p2) {
-            Mono m;
-            m.coeff = a.coeff * b.coeff;
-            m.vars = a.vars;
-            for (const auto& [v, k] : b.vars) {
-                auto it = std::find_if(m.vars.begin(), m.vars.end(), [&](const auto& x) { return deep_equal(x.first, v); });
-                if (it != m.vars.end()) it->second += k;
-                else m.vars.emplace_back(v, k);
-            }
-            std::sort(m.vars.begin(), m.vars.end(), [](const auto& x, const auto& y) { return compare(x.first, y.first) < 0; });
-            out.push_back(m);
-        }
-    return out;
-}
-Poly poly_normalize(const Poly& p) {
-    Poly out;
-    for (const auto& m : p) {
-        auto it = std::find_if(out.begin(), out.end(), [&](const Mono& x) { return cmp_vars(x.vars, m.vars) == 0; });
-        if (it != out.end()) it->coeff += m.coeff;
-        else out.push_back(m);
-    }
-    std::erase_if(out, [](const Mono& m) { return m.coeff == 0; });
-    std::sort(out.begin(), out.end(), [](const Mono& a, const Mono& b) { return cmp_vars(a.vars, b.vars) < 0; });
-    return out;
-}
-bool poly_eq(const Poly& a, const Poly& b) {
-    if (a.size() != b.size()) return false;
-    for (std::size_t i = 0; i < a.size(); ++i)
-        if (a[i].coeff != b[i].coeff || cmp_vars(a[i].vars, b[i].vars) != 0) return false;
-    return true;
-}
-bool is_named(const T& t, std::initializer_list<const char*> ns) {
-    if (is(t, Node::K::Var)) {
-        for (const char* n : ns)
-            if (t->name == n) return true;
-        return false;
-    }
-    if (is(t, Node::K::App)) return is_named(t->a, ns);
-    return false;
-}
-bool is_plus(const T& t) { return is_named(t, {"plus", "+", "Coq.plus"}); }
-bool is_mult(const T& t) { return is_named(t, {"mult", "*", "Coq.mult"}); }
-bool is_succ(const T& t) {
-    if (is(t, Node::K::Var)) return ends(t->name, "Succ") || ends(t->name, "S");
-    if (is(t, Node::K::Constr)) return t->index == 2 && (t->ind->name == "nat" || t->ind->name == "Coq.nat");
-    if (is(t, Node::K::App)) return is_succ(t->a);
-    return false;
-}
-bool is_zero(const T& t) {
-    if (is(t, Node::K::Var)) return ends(t->name, "Zero") || ends(t->name, "O");
-    if (is(t, Node::K::Constr)) return t->index == 1 && (t->ind->name == "nat" || t->ind->name == "Coq.nat");
-    return false;
-}
-Poly to_poly(const Env& env, const T& e);
-Poly to_poly_norm(const Env& env, const T& e) {
-    const T n = normalize(env, e);
-    if (is(n, Node::K::Number)) return {Mono{n->value, {}}};
-    if (is(n, Node::K::App)) {
-        const T f = n->a, b = n->b;
-        if (is(f, Node::K::App)) {
-            if (is_plus(f->a)) {
-                Poly p = to_poly(env, f->b), q2 = to_poly(env, b);
-                p.insert(p.end(), q2.begin(), q2.end());
-                return p;
-            }
-            if (is_mult(f->a)) return poly_mult(to_poly(env, f->b), to_poly(env, b));
-            return {mono_var(normalize(env, e))};
-        }
-        if (is_succ(f)) {
-            Poly p{Mono{1, {}}};
-            Poly r = to_poly(env, b);
-            p.insert(p.end(), r.begin(), r.end());
-            return p;
-        }
-        return {mono_var(normalize(env, e))};
-    }
-    if (is_zero(n)) return {};
-    if (is_succ(n)) return {Mono{1, {}}};
-    return {mono_var(n)};
-}
-Poly to_poly(const Env& env, const T& e) {
-    if (is(e, Node::K::Number)) return {Mono{e->value, {}}};
-    if (is(e, Node::K::App)) {
-        const T f = e->a, b = e->b;
-        if (is(f, Node::K::App)) {
-            if (is_plus(f->a)) {
-                Poly p = to_poly(env, f->b), q2 = to_poly(env, b);
-                p.insert(p.end(), q2.begin(), q2.end());
-                return p;
-            }
-            if (is_mult(f->a)) return poly_mult(to_poly(env, f->b), to_poly(env, b));
-            return to_poly_norm(env, e);
-        }
-        if (is_succ(f)) {
-            Poly p{Mono{1, {}}};
-            Poly r = to_poly(env, b);
-            p.insert(p.end(), r.begin(), r.end());
-            return p;
-        }
-        return {mono_var(normalize(env, e))};
-    }
-    return to_poly_norm(env, e);
-}
-
-// ---------------------------------------------------------------- induction
 
 std::optional<std::string> extract_ind_name(const T& t) {
     if (is(t, Node::K::App)) return extract_ind_name(t->a);
@@ -944,17 +812,6 @@ TacticResult apply_parsed(const ProofState& ps, const Tac& tac) {
         gs.insert(gs.end(), rest.begin(), rest.end());
         return good(with_goals(gs, old));
     }
-    if (k == "ring") {
-        const T n = normalize(env, current);
-        if (!n) return fail(ps, ":not_an_equation");
-        auto lr = unwrap_eq_t(n);
-        if (!lr) return fail(ps, ":not_an_equation");
-        const Poly p1 = poly_normalize(to_poly(env, lr->first)), p2 = poly_normalize(to_poly(env, lr->second));
-        if (!poly_eq(p1, p2)) return fail(ps, "{:ring_mismatch, …}");
-        // (no proof term: with the corrected desugaring, which the kernel checks, refused)
-        if (!options().original_desugaring) return fail(ps, "{:no_proof_term, :ring}");
-        return solve_goal(ps, var("ring_solved"));
-    }
     if (k == "exact") {
         const Env ec = with_goal_ctx(env, ctx);
         auto pe = parse_and_eval(tac.arg, ec);
@@ -1256,11 +1113,6 @@ TacticResult apply_parsed(const ProofState& ps, const Tac& tac) {
             holes[0] = app(app(var("rewrite_" + h), lb), holes[0]);
             return old(holes);
         }));
-    }
-    if (k == "intuition") {
-        // (no proof search: with the corrected desugaring, which the kernel checks, refused)
-        if (!options().original_desugaring) return fail(ps, "{:no_proof_term, :intuition}");
-        return solve_goal(ps, var("intuition_placeholder"));
     }
     if (k == "discriminate") {
         if (tac.has_arg) {

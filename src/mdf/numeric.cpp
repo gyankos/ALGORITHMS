@@ -12,6 +12,8 @@
 #include <limits>
 #include <stdexcept>
 
+#include <gmp.h>
+
 namespace mdf {
 
 namespace {
@@ -21,227 +23,207 @@ std::size_t mix(std::size_t seed, std::size_t v) noexcept {
 }  // namespace
 
 // =========================================================================== BigInt
+//
+// GMP (gmplib.org) for the values beyond a long long; the arithmetic on small values tries the
+// machine word first (__builtin_*_overflow) and goes to GMP only when it overflows.  Notes from
+// GMP's manual: mpz_get_d truncates towards zero (so to_double does not use it: it rounds to
+// nearest as before); mpz_sizeinbase in base 10 is exact or 1 too big (digits() corrects it);
+// mpz_root truncates (iroot's floor, for a ≥ 0).
 
-BigInt::BigInt(long long v) {
-    neg_ = v < 0;
-    unsigned long long m = neg_ ? 0ULL - static_cast<unsigned long long>(v) : static_cast<unsigned long long>(v);
-    while (m) {
-        mag_.push_back(static_cast<std::uint32_t>(m % BASE));
-        m /= BASE;
+static_assert(sizeof(long) == sizeof(long long), "mpz_set_si/mpz_get_si take a long: 64 bits");
+
+struct BigIntAccess {
+    static mpz_ptr z(const BigInt& b) noexcept { return static_cast<mpz_ptr>(b.big_); }
+    /// out := b
+    static void load(mpz_ptr out, const BigInt& b) {
+        if (b.big_) mpz_set(out, z(b));
+        else mpz_set_si(out, b.s_);
+    }
+    /// the canonical BigInt of z (a word when it fits)
+    static BigInt from(mpz_srcptr v) {
+        BigInt r;
+        if (mpz_fits_slong_p(v)) {
+            r.s_ = mpz_get_si(v);
+        } else {
+            auto* p = new __mpz_struct;
+            mpz_init_set(p, v);
+            r.big_ = p;
+        }
+        return r;
+    }
+};
+
+namespace {
+/// a temporary mpz
+struct Z {
+    mpz_t v;
+    Z() { mpz_init(v); }
+    explicit Z(const BigInt& b) {
+        mpz_init(v);
+        BigIntAccess::load(v, b);
+    }
+    Z(const Z&) = delete;
+    Z& operator=(const Z&) = delete;
+    ~Z() { mpz_clear(v); }
+    BigInt get() const { return BigIntAccess::from(v); }
+};
+
+unsigned long long magnitude(long long v) noexcept {
+    return v < 0 ? 0ULL - static_cast<unsigned long long>(v) : static_cast<unsigned long long>(v);
+}
+}  // namespace
+
+BigInt::BigInt(const BigInt& o) : s_(o.s_) {
+    if (o.big_) {
+        auto* p = new __mpz_struct;
+        mpz_init_set(p, static_cast<mpz_srcptr>(o.big_));
+        big_ = p;
     }
 }
 
-void BigInt::trim() noexcept {
-    while (!mag_.empty() && mag_.back() == 0) mag_.pop_back();
-    if (mag_.empty()) neg_ = false;
+BigInt& BigInt::operator=(const BigInt& o) {
+    if (this == &o) return *this;
+    if (o.big_) {
+        if (big_) {
+            mpz_set(static_cast<mpz_ptr>(big_), static_cast<mpz_srcptr>(o.big_));
+        } else {
+            auto* p = new __mpz_struct;
+            mpz_init_set(p, static_cast<mpz_srcptr>(o.big_));
+            big_ = p;
+        }
+    } else if (big_) {
+        mpz_clear(static_cast<mpz_ptr>(big_));
+        delete static_cast<mpz_ptr>(big_);
+        big_ = nullptr;
+    }
+    s_ = o.s_;
+    return *this;
+}
+
+BigInt& BigInt::operator=(BigInt&& o) noexcept {
+    if (this == &o) return *this;
+    if (big_) {
+        mpz_clear(static_cast<mpz_ptr>(big_));
+        delete static_cast<mpz_ptr>(big_);
+    }
+    s_ = o.s_;
+    big_ = o.big_;
+    o.s_ = 0;
+    o.big_ = nullptr;
+    return *this;
+}
+
+BigInt::~BigInt() {
+    if (big_) {
+        mpz_clear(static_cast<mpz_ptr>(big_));
+        delete static_cast<mpz_ptr>(big_);
+    }
+}
+
+int BigInt::sign() const noexcept {
+    if (big_) return mpz_sgn(static_cast<mpz_srcptr>(big_));
+    return (s_ > 0) - (s_ < 0);
+}
+
+bool BigInt::is_even() const noexcept {
+    if (big_) return mpz_even_p(static_cast<mpz_srcptr>(big_));
+    return (s_ & 1) == 0;
 }
 
 BigInt BigInt::parse(std::string_view s) {
-    bool neg = false;
-    if (!s.empty() && (s.front() == '-' || s.front() == '+')) {
-        neg = s.front() == '-';
-        s.remove_prefix(1);
-    }
-    if (s.empty() || !std::all_of(s.begin(), s.end(), [](char c) { return c >= '0' && c <= '9'; }))
+    std::string_view d = s;
+    if (!d.empty() && (d.front() == '-' || d.front() == '+')) d.remove_prefix(1);
+    if (d.empty() || !std::all_of(d.begin(), d.end(), [](char c) { return c >= '0' && c <= '9'; }))
         throw std::invalid_argument("BigInt::parse: not an integer");
-    BigInt r;
-    for (std::size_t end = s.size(); end > 0;) {
-        const std::size_t begin = end >= 9 ? end - 9 : 0;
-        std::uint32_t limb = 0;
-        for (std::size_t k = begin; k < end; ++k) limb = limb * 10 + static_cast<std::uint32_t>(s[k] - '0');
-        r.mag_.push_back(limb);
-        end = begin;
+    const bool neg = s.front() == '-';
+    if (d.size() <= 18) {  // < 10^18 < 2^63: a word
+        long long v = 0;
+        for (char c : d) v = v * 10 + (c - '0');
+        return BigInt(neg ? -v : v);
     }
-    r.neg_ = neg;
-    r.trim();
-    return r;
+    Z z;
+    mpz_set_str(z.v, std::string(d).c_str(), 10);
+    if (neg) mpz_neg(z.v, z.v);
+    return z.get();
 }
 
 std::optional<BigInt> BigInt::from_double(double d) {
     if (!std::isfinite(d) || std::floor(d) != d) return std::nullopt;
-    char buf[400];
-    std::snprintf(buf, sizeof buf, "%.0f", d);  // exact for integral doubles (glibc, MSVC)
-    return parse(buf);
+    Z z;
+    mpz_set_d(z.v, d);  // exact: d is integral
+    return z.get();
 }
 
 std::size_t BigInt::digits() const noexcept {
-    if (mag_.empty()) return 1;
-    std::size_t top = 0;
-    for (std::uint32_t t = mag_.back(); t; t /= 10) ++top;
-    return (mag_.size() - 1) * 9 + top;
+    if (!big_) {
+        std::size_t n = 1;
+        for (unsigned long long m = magnitude(s_); m >= 10; m /= 10) ++n;
+        return n;
+    }
+    const auto z = static_cast<mpz_srcptr>(big_);
+    std::size_t n = mpz_sizeinbase(z, 10);  // exact or 1 too big
+    mpz_t p;
+    mpz_init(p);
+    mpz_ui_pow_ui(p, 10, n - 1);
+    if (mpz_cmpabs(z, p) < 0) --n;
+    mpz_clear(p);
+    return n;
 }
 
-std::optional<long long> BigInt::to_ll() const noexcept {
-    static const BigInt lo(std::numeric_limits<long long>::min()), hi(std::numeric_limits<long long>::max());
-    if (*this < lo || *this > hi) return std::nullopt;
-    unsigned long long m = 0;  // |value| <= 2^63 fits
-    for (std::size_t k = mag_.size(); k-- > 0;) m = m * BASE + mag_[k];
-    return neg_ ? static_cast<long long>(0ULL - m) : static_cast<long long>(m);
+double BigInt::to_double() const {
+    if (!big_) return static_cast<double>(s_);  // rounded as the hardware rounds
+    return std::strtod(to_string().c_str(), nullptr);
 }
-
-double BigInt::to_double() const { return std::strtod(to_string().c_str(), nullptr); }
 
 std::string BigInt::to_string() const {
-    if (mag_.empty()) return "0";
-    std::string s = neg_ ? "-" : "";
-    s += std::to_string(mag_.back());
-    char buf[16];
-    for (std::size_t k = mag_.size() - 1; k-- > 0;) {
-        std::snprintf(buf, sizeof buf, "%09u", mag_[k]);
-        s += buf;
-    }
-    return s;
-}
-
-int BigInt::cmp_mag(const std::vector<std::uint32_t>& a, const std::vector<std::uint32_t>& b) {
-    if (a.size() != b.size()) return a.size() < b.size() ? -1 : 1;
-    for (std::size_t k = a.size(); k-- > 0;)
-        if (a[k] != b[k]) return a[k] < b[k] ? -1 : 1;
-    return 0;
-}
-
-std::vector<std::uint32_t> BigInt::add_mag(const std::vector<std::uint32_t>& a, const std::vector<std::uint32_t>& b) {
-    std::vector<std::uint32_t> r;
-    r.reserve(std::max(a.size(), b.size()) + 1);
-    std::uint32_t carry = 0;
-    for (std::size_t k = 0; k < std::max(a.size(), b.size()) || carry; ++k) {
-        std::uint64_t cur = carry;
-        if (k < a.size()) cur += a[k];
-        if (k < b.size()) cur += b[k];
-        r.push_back(static_cast<std::uint32_t>(cur % BASE));
-        carry = static_cast<std::uint32_t>(cur / BASE);
-    }
-    return r;
-}
-
-// |a| >= |b| required.
-std::vector<std::uint32_t> BigInt::sub_mag(const std::vector<std::uint32_t>& a, const std::vector<std::uint32_t>& b) {
-    std::vector<std::uint32_t> r(a);
-    std::int64_t borrow = 0;
-    for (std::size_t k = 0; k < r.size(); ++k) {
-        std::int64_t cur = static_cast<std::int64_t>(r[k]) - borrow - (k < b.size() ? b[k] : 0);
-        borrow = cur < 0;
-        if (cur < 0) cur += BASE;
-        r[k] = static_cast<std::uint32_t>(cur);
-    }
-    while (!r.empty() && r.back() == 0) r.pop_back();
-    return r;
-}
-
-std::vector<std::uint32_t> BigInt::mul_mag(const std::vector<std::uint32_t>& a, const std::vector<std::uint32_t>& b) {
-    if (a.empty() || b.empty()) return {};
-    std::vector<std::uint64_t> acc(a.size() + b.size(), 0);
-    for (std::size_t i = 0; i < a.size(); ++i) {
-        std::uint64_t carry = 0;
-        for (std::size_t j = 0; j < b.size() || carry; ++j) {
-            std::uint64_t cur = acc[i + j] + carry + (j < b.size() ? static_cast<std::uint64_t>(a[i]) * b[j] : 0);
-            acc[i + j] = cur % BASE;
-            carry = cur / BASE;
-        }
-    }
-    std::vector<std::uint32_t> r(acc.begin(), acc.end());
-    while (!r.empty() && r.back() == 0) r.pop_back();
-    return r;
-}
-
-std::vector<std::uint32_t> BigInt::mul_small(const std::vector<std::uint32_t>& a, std::uint32_t m) {
-    if (m == 0 || a.empty()) return {};
-    std::vector<std::uint32_t> r;
-    r.reserve(a.size() + 1);
-    std::uint64_t carry = 0;
-    for (std::size_t k = 0; k < a.size() || carry; ++k) {
-        std::uint64_t cur = carry + (k < a.size() ? static_cast<std::uint64_t>(a[k]) * m : 0);
-        r.push_back(static_cast<std::uint32_t>(cur % BASE));
-        carry = cur / BASE;
-    }
-    return r;
-}
-
-std::pair<std::vector<std::uint32_t>, std::vector<std::uint32_t>> BigInt::divmod_mag(
-    const std::vector<std::uint32_t>& a, const std::vector<std::uint32_t>& b) {
-    if (cmp_mag(a, b) < 0) return {{}, a};
-    if (b.size() == 1) {  // short division
-        std::vector<std::uint32_t> q(a.size());
-        std::uint64_t rem = 0;
-        for (std::size_t k = a.size(); k-- > 0;) {
-            std::uint64_t cur = a[k] + rem * BASE;
-            q[k] = static_cast<std::uint32_t>(cur / b[0]);
-            rem = cur % b[0];
-        }
-        while (!q.empty() && q.back() == 0) q.pop_back();
-        std::vector<std::uint32_t> r;
-        if (rem) r.push_back(static_cast<std::uint32_t>(rem));
-        return {q, r};
-    }
-    // Schoolbook long division; each quotient digit found by binary search.
-    std::vector<std::uint32_t> q(a.size(), 0), r;
-    for (std::size_t k = a.size(); k-- > 0;) {
-        r.insert(r.begin(), a[k]);
-        while (!r.empty() && r.back() == 0) r.pop_back();
-        std::uint32_t lo = 0, hi = BASE - 1;
-        while (lo < hi) {
-            const std::uint32_t mid = lo + (hi - lo + 1) / 2;
-            if (cmp_mag(mul_small(b, mid), r) <= 0)
-                lo = mid;
-            else
-                hi = mid - 1;
-        }
-        q[k] = lo;
-        if (lo) r = sub_mag(r, mul_small(b, lo));
-    }
-    while (!q.empty() && q.back() == 0) q.pop_back();
-    return {q, r};
+    if (!big_) return std::to_string(s_);
+    const auto z = static_cast<mpz_srcptr>(big_);
+    std::string out(mpz_sizeinbase(z, 10) + 2, '\0');
+    mpz_get_str(out.data(), 10, z);
+    out.resize(std::char_traits<char>::length(out.c_str()));
+    return out;
 }
 
 BigInt BigInt::operator-() const {
-    BigInt r = *this;
-    if (!r.is_zero()) r.neg_ = !r.neg_;
-    return r;
+    if (!big_ && s_ != std::numeric_limits<long long>::min()) return BigInt(-s_);
+    Z z(*this);
+    mpz_neg(z.v, z.v);
+    return z.get();
 }
 
-BigInt BigInt::abs() const {
-    BigInt r = *this;
-    r.neg_ = false;
-    return r;
-}
+BigInt BigInt::abs() const { return sign() < 0 ? -*this : *this; }
 
 BigInt operator+(const BigInt& a, const BigInt& b) {
-    BigInt r;
-    if (a.neg_ == b.neg_) {
-        r.mag_ = BigInt::add_mag(a.mag_, b.mag_);
-        r.neg_ = a.neg_;
-    } else if (BigInt::cmp_mag(a.mag_, b.mag_) >= 0) {
-        r.mag_ = BigInt::sub_mag(a.mag_, b.mag_);
-        r.neg_ = a.neg_;
-    } else {
-        r.mag_ = BigInt::sub_mag(b.mag_, a.mag_);
-        r.neg_ = b.neg_;
-    }
-    r.trim();
-    return r;
+    long long r;
+    if (!a.big_ && !b.big_ && !__builtin_add_overflow(a.s_, b.s_, &r)) return BigInt(r);
+    Z x(a), y(b);
+    mpz_add(x.v, x.v, y.v);
+    return x.get();
 }
 
-BigInt operator-(const BigInt& a, const BigInt& b) { return a + (-b); }
+BigInt operator-(const BigInt& a, const BigInt& b) {
+    long long r;
+    if (!a.big_ && !b.big_ && !__builtin_sub_overflow(a.s_, b.s_, &r)) return BigInt(r);
+    Z x(a), y(b);
+    mpz_sub(x.v, x.v, y.v);
+    return x.get();
+}
 
 BigInt operator*(const BigInt& a, const BigInt& b) {
-    BigInt r;
-    r.mag_ = BigInt::mul_mag(a.mag_, b.mag_);
-    r.neg_ = a.neg_ != b.neg_;
-    r.trim();
-    return r;
+    long long r;
+    if (!a.big_ && !b.big_ && !__builtin_mul_overflow(a.s_, b.s_, &r)) return BigInt(r);
+    Z x(a), y(b);
+    mpz_mul(x.v, x.v, y.v);
+    return x.get();
 }
 
 std::pair<BigInt, BigInt> BigInt::divmod_trunc(const BigInt& a, const BigInt& b) {
     if (b.is_zero()) throw std::domain_error("BigInt: division by zero");
-    auto [qm, rm] = divmod_mag(a.mag_, b.mag_);
-    BigInt q, r;
-    q.mag_ = std::move(qm);
-    q.neg_ = a.neg_ != b.neg_;
-    q.trim();
-    r.mag_ = std::move(rm);
-    r.neg_ = a.neg_;
-    r.trim();
-    return {q, r};
+    if (!a.big_ && !b.big_ && !(a.s_ == std::numeric_limits<long long>::min() && b.s_ == -1))
+        return {BigInt(a.s_ / b.s_), BigInt(a.s_ % b.s_)};  // C++ truncates, as mpz_tdiv_qr
+    Z x(a), y(b), q, r;
+    mpz_tdiv_qr(q.v, r.v, x.v, y.v);
+    return {q.get(), r.get()};
 }
 
 std::pair<BigInt, BigInt> BigInt::divmod_euclid(const BigInt& a, const BigInt& b) {
@@ -255,55 +237,67 @@ std::pair<BigInt, BigInt> BigInt::divmod_euclid(const BigInt& a, const BigInt& b
             r = r + b;
         }
     }
-    return {q, r};
+    return {std::move(q), std::move(r)};
 }
 
 BigInt BigInt::gcd(BigInt a, BigInt b) {
-    a = a.abs();
-    b = b.abs();
-    while (!b.is_zero()) {
-        BigInt r = divmod_trunc(a, b).second;
-        a = std::move(b);
-        b = std::move(r);
+    if (!a.big_ && !b.big_) {
+        unsigned long long x = magnitude(a.s_), y = magnitude(b.s_);
+        while (y) {
+            const unsigned long long t = x % y;
+            x = y;
+            y = t;
+        }
+        if (x <= static_cast<unsigned long long>(std::numeric_limits<long long>::max())) return BigInt(static_cast<long long>(x));
     }
-    return a;
+    Z x(a), y(b);
+    mpz_gcd(x.v, x.v, y.v);
+    return x.get();
 }
 
 BigInt BigInt::pow(const BigInt& base, std::uint64_t exp) {
-    BigInt result(1), b = base;
-    while (exp) {
-        if (exp & 1) result = result * b;
-        exp >>= 1;
-        if (exp) b = b * b;
-    }
-    return result;
+    Z z(base);
+    mpz_pow_ui(z.v, z.v, exp);
+    return z.get();
 }
 
 BigInt BigInt::iroot(const BigInt& a, std::uint64_t n) {
     if (a.is_negative() || n == 0) throw std::domain_error("BigInt::iroot");
     if (a.is_zero() || n == 1) return a;
-    // a < 10^digits <= 2^(4·digits): for n >= 4·digits the root is in [1, 2), i.e. 1.
-    if (n >= 4 * static_cast<std::uint64_t>(a.digits())) return BigInt(1);
-    // Start above the root: 10^ceil(digits/n) > a^(1/n).
-    BigInt x = pow(BigInt(10), (a.digits() + n - 1) / n);
-    const BigInt nn(static_cast<long long>(n)), n1(static_cast<long long>(n - 1));
-    for (;;) {
-        BigInt y = divmod_trunc(n1 * x + divmod_trunc(a, pow(x, n - 1)).first, nn).first;
-        if (y >= x) return x;
-        x = std::move(y);
-    }
+    Z z(a);
+    mpz_root(z.v, z.v, n);  // truncated: ⌊a^(1/n)⌋
+    return z.get();
 }
 
-std::strong_ordering operator<=>(const BigInt& a, const BigInt& b) {
-    if (a.neg_ != b.neg_) return a.neg_ ? std::strong_ordering::less : std::strong_ordering::greater;
-    const int c = BigInt::cmp_mag(a.mag_, b.mag_);
-    const int s = a.neg_ ? -c : c;
-    return s < 0 ? std::strong_ordering::less : (s > 0 ? std::strong_ordering::greater : std::strong_ordering::equal);
+bool operator==(const BigInt& a, const BigInt& b) noexcept {
+    if (!a.big_ && !b.big_) return a.s_ == b.s_;
+    if (!a.big_ || !b.big_) return false;  // canonical: one fits a word, the other does not
+    return mpz_cmp(static_cast<mpz_srcptr>(a.big_), static_cast<mpz_srcptr>(b.big_)) == 0;
+}
+
+std::strong_ordering operator<=>(const BigInt& a, const BigInt& b) noexcept {
+    int c;
+    if (!a.big_ && !b.big_) return a.s_ <=> b.s_;
+    if (!a.big_) c = -mpz_cmp_si(static_cast<mpz_srcptr>(b.big_), a.s_);
+    else if (!b.big_) c = mpz_cmp_si(static_cast<mpz_srcptr>(a.big_), b.s_);
+    else c = mpz_cmp(static_cast<mpz_srcptr>(a.big_), static_cast<mpz_srcptr>(b.big_));
+    return c < 0 ? std::strong_ordering::less : (c > 0 ? std::strong_ordering::greater : std::strong_ordering::equal);
 }
 
 std::size_t BigInt::hash() const noexcept {
-    std::size_t h = neg_ ? 0x51ed27 : 0x2545f491;
-    for (std::uint32_t limb : mag_) h = mix(h, limb);
+    // as before GMP: the limbs of |x| in base 10^9, least significant first (hashes, and the order
+    // of unordered containers, unchanged)
+    constexpr unsigned long BASE = 1000000000UL;
+    std::size_t h = sign() < 0 ? 0x51ed27 : 0x2545f491;
+    if (!big_) {
+        for (unsigned long long m = magnitude(s_); m; m /= BASE) h = mix(h, static_cast<std::uint32_t>(m % BASE));
+        return h;
+    }
+    mpz_t m;
+    mpz_init(m);
+    mpz_abs(m, static_cast<mpz_srcptr>(big_));
+    while (mpz_sgn(m) != 0) h = mix(h, static_cast<std::uint32_t>(mpz_tdiv_q_ui(m, m, BASE)));
+    mpz_clear(m);
     return h;
 }
 

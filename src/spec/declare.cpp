@@ -4,12 +4,16 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
+#include <cstdlib>
 #include <deque>
 #include <functional>
 #include <limits>
 #include <set>
 #include <sstream>
 #include <stdexcept>
+#include <unordered_map>
+#include <unordered_set>
 
 namespace spec::declare {
 
@@ -145,33 +149,32 @@ std::string Letter::to_string(const std::map<std::string, double>& values) const
 }
 
 std::size_t Alphabet::activity(const ActionSpec& a) const {
-    const auto k = a.to_string();
+    if (auto it = activity_index.find(a); it != activity_index.end()) return it->second;
     for (std::size_t i = 0; i < activities.size(); ++i)
-        if (activities[i].to_string() == k) return i;
-    throw std::logic_error("activity not in the alphabet: " + k);
+        if (activities[i] == a) return i;
+    throw std::logic_error("activity not in the alphabet: " + a.to_string());
 }
 
 std::size_t Alphabet::condition(const Cond& c) const {
-    const auto k = spec::to_string(c);
+    if (auto it = condition_index.find(c); it != condition_index.end()) return it->second;
     for (std::size_t i = 0; i < conditions.size(); ++i)
-        if (spec::to_string(conditions[i]) == k) return i;
-    throw std::logic_error("condition not in the alphabet: " + k);
+        if (conditions[i] == c) return i;
+    throw std::logic_error("condition not in the alphabet: " + spec::to_string(c));
 }
 
 namespace {
-void collect(const Hml& h, Alphabet& a, std::set<std::string>& acts, std::set<std::string>& conds,
-             const std::vector<std::size_t>& above = {}) {
+void collect(const Hml& h, Alphabet& a, const std::vector<std::size_t>& above = {}) {
     std::vector<std::size_t> here = above;
     if (h.kind == Hml::Kind::diamond || h.kind == Hml::Kind::box) {
         here.clear();
         if (!h.any)
             for (const auto& s : h.actions) {
-                if (acts.insert(s.to_string()).second) a.activities.push_back(s);
+                if (a.activity_index.emplace(s, a.activities.size()).second) a.activities.push_back(s);
                 if (!h.complement) here.push_back(a.activity(s));
             }
     }
     if (h.kind == Hml::Kind::data) {
-        if (conds.insert(spec::to_string(h.data)).second) {
+        if (a.condition_index.emplace(h.data, a.conditions.size()).second) {
             a.conditions.push_back(h.data);
             a.attached.emplace_back();
         }
@@ -180,22 +183,22 @@ void collect(const Hml& h, Alphabet& a, std::set<std::string>& acts, std::set<st
             if (std::find(at.begin(), at.end(), i) == at.end()) at.push_back(i);
         if (above.empty()) at.push_back(SIZE_MAX);  // also at any step
     }
-    for (const auto& k : h.kids) collect(k, a, acts, conds, here);
+    for (const auto& k : h.kids) collect(k, a, here);
 }
 }  // namespace
 
 Alphabet alphabet(const Hml& expanded, const Env& env) {
     Alphabet a;
-    std::set<std::string> acts, conds, seen;
+    std::set<std::string> seen;
     std::function<void(const Hml&)> vars = [&](const Hml& h) {  // the definitions reachable from h
         if (h.kind == Hml::Kind::var && seen.insert(h.name).second)
             if (auto it = env.defs.find(h.name); it != env.defs.end()) {
-                collect(it->second.body, a, acts, conds);
+                collect(it->second.body, a);
                 vars(it->second.body);
             }
         for (const auto& k : h.kids) vars(k);
     };
-    collect(expanded, a, acts, conds);
+    collect(expanded, a);
     vars(expanded);
     return a;
 }
@@ -420,7 +423,7 @@ std::vector<Letter> representative_letters(const Alphabet& a, bool polyadic) {
                 for (const auto& c : cells)
                     for (const auto& q : *p) {
                         auto m = c.meet(q);
-                        if (!m.empty()) next.push_back(m);
+                        if (!m.empty()) next.push_back(std::move(m));
                     }
                 cells = std::move(next);
             }
@@ -458,33 +461,53 @@ struct Progress {
         return h.complement ? !in : in;
     }
 
+    /// Flattened, tt/ff absorbed, duplicates (by value) dropped, the parts in a canonical order
+    /// (by hash; equal formulas hash alike, so a ∧ b and b ∧ a become the same formula).
     static Hml simplify(Hml h) {
         if (h.kind != Hml::Kind::conjunction && h.kind != Hml::Kind::disjunction) return h;
         const bool c = h.kind == Hml::Kind::conjunction;
-        std::map<std::string, Hml> parts;
-        std::function<bool(const Hml&)> add = [&](const Hml& k) {  // false: absorbed
-            if (k.kind == h.kind) {
-                for (const auto& kk : k.kids)
-                    if (!add(kk)) return false;
+        std::vector<Hml> parts;
+        std::unordered_set<std::size_t> hashes;
+        struct Add {
+            Hml::Kind kind;
+            bool c;
+            std::vector<Hml>& parts;
+            bool operator()(Hml&& k) const {  // false: absorbed
+                if (k.kind == kind) {
+                    for (auto& kk : k.kids)
+                        if (!(*this)(std::move(kk))) return false;
+                    return true;
+                }
+                if (k.kind == (c ? Hml::Kind::ff : Hml::Kind::tt)) return false;
+                if (k.kind == (c ? Hml::Kind::tt : Hml::Kind::ff)) return true;
+                parts.push_back(std::move(k));
                 return true;
             }
-            if (k.kind == (c ? Hml::Kind::ff : Hml::Kind::tt)) return false;
-            if (k.kind == (c ? Hml::Kind::tt : Hml::Kind::ff)) return true;
-            parts.emplace(k.to_string(), k);
-            return true;
         };
-        for (const auto& k : h.kids)
-            if (!add(k)) return c ? h_ff() : h_tt();
-        if (parts.empty()) return c ? h_tt() : h_ff();
-        if (parts.size() == 1) return parts.begin()->second;
+        const Add add{h.kind, c, parts};
+        for (auto& k : h.kids)
+            if (!add(std::move(k))) return c ? h_ff() : h_tt();
+        std::vector<std::pair<std::size_t, std::size_t>> order;  // (hash, position)
+        order.reserve(parts.size());
+        for (std::size_t i = 0; i < parts.size(); ++i) order.emplace_back(hash(parts[i]), i);
+        std::sort(order.begin(), order.end());
+        // which to keep: the first of each equal run (an equal one has the same hash, so it is
+        // among the previous ones of the same hash); decided before any is moved
+        std::vector<char> keep(order.size(), 1);
+        for (std::size_t i = 0; i < order.size(); ++i)
+            for (std::size_t j = i; keep[i] && j-- > 0 && order[j].first == order[i].first;)
+                if (keep[j] && parts[order[j].second] == parts[order[i].second]) keep[i] = 0;
         Hml out{h.kind, false, {}, {}, {}};
-        for (auto& [key, k] : parts) out.kids.push_back(std::move(k));
+        for (std::size_t i = 0; i < order.size(); ++i)
+            if (keep[i]) out.kids.push_back(std::move(parts[order[i].second]));
+        if (out.kids.empty()) return c ? h_tt() : h_ff();
+        if (out.kids.size() == 1) return std::move(out.kids.front());
         return out;
     }
 
     /// The formula at a configuration with the data `val`: variables unfolded
     /// and data conditions decided up to the modalities.
-    Hml now(const Hml& h, const std::vector<char>* val, std::vector<std::string>& unfolding) {
+    Hml now(Hml h, const std::vector<char>* val, std::vector<std::string>& unfolding) {
         switch (h.kind) {
             case Hml::Kind::data: {
                 if (!val) throw std::invalid_argument("data");
@@ -502,9 +525,8 @@ struct Progress {
             }
             case Hml::Kind::conjunction:
             case Hml::Kind::disjunction: {
-                Hml out{h.kind, false, {}, {}, {}};
-                for (const auto& k : h.kids) out.kids.push_back(now(k, val, unfolding));
-                return simplify(std::move(out));
+                for (auto& k : h.kids) k = now(std::move(k), val, unfolding);
+                return simplify(std::move(h));
             }
             default: return h;  // tt, ff, diamond, box
         }
@@ -551,23 +573,41 @@ std::size_t Graph::edge_count() const {
 
 Graph build(const Hml& expanded, const Env& env, const Alphabet& a, std::vector<Letter> letters, std::size_t max_states) {
     Progress pr{env, a, {}};
-    // a state: the formula still to satisfy, and (when generating) the polyhedron of the data
+    // the polyhedra, interned (hash-consed): a state refers to its polyhedron by number, and equal
+    // polyhedra (canonical after normalisation) have the same number
+    std::vector<poly::Polyhedron> polys;
+    std::unordered_multimap<std::size_t, std::size_t> poly_index;
+    auto intern = [&](poly::Polyhedron p) {
+        const std::size_t h = p.hash();
+        for (auto [it, end] = poly_index.equal_range(h); it != end; ++it)
+            if (polys[it->second] == p) return it->second;
+        poly_index.emplace(h, polys.size());
+        polys.push_back(std::move(p));
+        return polys.size() - 1;
+    };
+    const std::size_t top = intern(poly::Polyhedron::top());
+    // a state: the formula still to satisfy (and its hash), and (when generating) the polyhedron of
+    // the data, by number
     struct S {
         Hml f;
-        poly::Polyhedron p;
+        std::size_t fh = 0;
+        std::size_t pid = 0;
         bool start = false;
     };
     std::vector<S> st;
     std::vector<std::vector<std::pair<std::size_t, std::size_t>>> edges;
-    std::map<std::string, std::size_t> index;
-    auto state = [&](S x) {
-        const auto key = x.start ? std::string("<start>") : x.f.to_string() + " | " + x.p.key();
-        auto it = index.find(key);
-        if (it != index.end()) return std::make_pair(it->second, false);
+    // the states by value: (formula, polyhedron), or the start; by hash, compared structurally
+    std::unordered_multimap<std::size_t, std::size_t> index;
+    auto state = [&](const Hml& f, std::size_t fh, std::size_t pid, bool start = false) {
+        const std::size_t key = start ? 0x5a17 : fh * 31 + pid;
+        for (auto [it, end] = index.equal_range(key); it != end; ++it) {
+            const S& y = st[it->second];
+            if (y.start == start && (start || (y.pid == pid && y.fh == fh && y.f == f))) return std::make_pair(it->second, false);
+        }
         if (st.size() >= max_states)
             throw std::runtime_error("the graph of the specification exceeds " + std::to_string(max_states) + " states");
         index.emplace(key, st.size());
-        st.push_back(std::move(x));
+        st.push_back(S{f, fh, pid, start});
         edges.emplace_back();
         return std::make_pair(st.size() - 1, true);
     };
@@ -582,13 +622,48 @@ Graph build(const Hml& expanded, const Env& env, const Alphabet& a, std::vector<
     auto step_data = [&](const poly::Polyhedron& p, const Letter& l) {
         return l.cell ? poly::post(p, l.writes, *l.cell) : p;
     };
+    // the data step of letter i from polyhedron pid, computed once: the polyhedron after it, by
+    // number, or SIZE_MAX when empty (the data cannot be so)
+    std::unordered_map<std::uint64_t, std::size_t> posts;
+    auto post_of = [&](std::size_t pid, std::size_t i) {
+        if (!letters[i].cell) return pid;
+        const std::uint64_t k = static_cast<std::uint64_t>(pid) * letters.size() + i;
+        if (auto it = posts.find(k); it != posts.end()) return it->second;
+        poly::Polyhedron p = step_data(polys[pid], letters[i]);
+        const std::size_t r = p.empty() ? SIZE_MAX : intern(std::move(p));
+        posts.emplace(k, r);
+        return r;
+    };
+    // the letters by signature: the formula's step depends only on the activities a letter matches
+    // and its valuation (not on its cell), so it is computed once per signature
+    std::vector<std::size_t> sig(letters.size()), sig_rep;
+    {
+        std::unordered_multimap<std::size_t, std::size_t> by;
+        for (std::size_t i = 0; i < letters.size(); ++i) {
+            std::size_t h = 0;
+            for (char c : letters[i].matched) h = h * 3 + static_cast<unsigned char>(c);
+            for (char c : letters[i].valuation) h = h * 3 + static_cast<unsigned char>(c) + 7;
+            std::size_t found = SIZE_MAX;
+            for (auto [it, end] = by.equal_range(h); it != end && found == SIZE_MAX; ++it) {
+                const Letter& r = letters[sig_rep[it->second]];
+                if (r.matched == letters[i].matched && r.valuation == letters[i].valuation) found = it->second;
+            }
+            if (found == SIZE_MAX) {
+                found = sig_rep.size();
+                sig_rep.push_back(i);
+                by.emplace(h, found);
+            }
+            sig[i] = found;
+        }
+    }
     std::vector<std::string> unfolding;
     std::deque<std::size_t> todo;
     std::size_t initial;
     std::vector<Letter> all = letters;
     bool start_data = false;
     try {
-        initial = state(S{pr.now(expanded, nullptr, unfolding), poly::Polyhedron::top()}).first;
+        Hml f0 = pr.now(expanded, nullptr, unfolding);
+        initial = state(f0, hash(f0), top).first;
         todo.push_back(initial);
     } catch (const std::invalid_argument& e) {
         if (std::string(e.what()) != "data") throw;
@@ -596,40 +671,54 @@ Graph build(const Hml& expanded, const Env& env, const Alphabet& a, std::vector<
     }
     if (start_data) {
         // a virtual first step, "@start", carrying the first configuration: it writes every variable
-        initial = state(S{h_tt(), poly::Polyhedron::top(), true}).first;
-        std::set<std::string> seen;
+        initial = state(h_tt(), 0, top, true).first;
+        std::vector<const Letter*> seen;  // (by valuation and cell)
         for (const auto& l : letters) {
             bool activity = false;
             for (char m : l.matched) activity = activity || m;
             if (data ? activity : false) continue;  // generating: the valuations of a step of no activity
-            const auto key = std::string(l.valuation.begin(), l.valuation.end()) + (l.cell ? l.cell->key() : "");
-            if (!seen.insert(key).second) continue;
+            if (std::any_of(seen.begin(), seen.end(), [&](const Letter* o) { return o->valuation == l.valuation && o->cell == l.cell; }))
+                continue;
+            seen.push_back(&l);
             Letter s0 = l;
             s0.label = "@start";
             std::fill(s0.matched.begin(), s0.matched.end(), 0);
             s0.writes = all_vars;
-            all.push_back(s0);
             unfolding.clear();
-            const auto p = step_data(poly::Polyhedron::top(), s0);
+            auto p = step_data(poly::Polyhedron::top(), s0);
+            Hml f0 = pr.now(expanded, &s0.valuation, unfolding);
+            all.push_back(std::move(s0));
             if (p.empty()) continue;
-            const auto [d, fresh] = state(S{pr.now(expanded, &s0.valuation, unfolding), p});
+            const auto [d, fresh] = state(f0, hash(f0), intern(std::move(p)));
             edges[initial].emplace_back(all.size() - 1, d);
             if (fresh) todo.push_back(d);
         }
     }
     std::set<std::size_t> done;
+    std::vector<char> computed(sig_rep.size());
+    std::vector<Hml> next(sig_rep.size());
+    std::vector<std::size_t> next_h(sig_rep.size());
     while (!todo.empty()) {
         const std::size_t q = todo.front();
         todo.pop_front();
         if (!done.insert(q).second) continue;
         if (st[q].f.kind == Hml::Kind::ff) continue;  // dead
+        const Hml f = st[q].f;  // (st grows below)
+        const std::size_t pid = st[q].pid;
+        std::fill(computed.begin(), computed.end(), 0);
         for (std::size_t i = 0; i < letters.size(); ++i) {
-            unfolding.clear();
-            Hml next = pr.now(pr.step(st[q].f, letters[i]), &letters[i].valuation, unfolding);
-            if (next.kind == Hml::Kind::ff) continue;  // a step that violates
-            poly::Polyhedron p = step_data(st[q].p, letters[i]);
-            if (p.empty()) continue;  // the data cannot be so
-            const auto [d, fresh] = state(S{std::move(next), std::move(p)});
+            const std::size_t g = sig[i];
+            if (!computed[g]) {
+                unfolding.clear();
+                const Letter& r = letters[sig_rep[g]];
+                next[g] = pr.now(pr.step(f, r), &r.valuation, unfolding);
+                next_h[g] = next[g].kind == Hml::Kind::ff ? 0 : hash(next[g]);
+                computed[g] = 1;
+            }
+            if (next[g].kind == Hml::Kind::ff) continue;  // a step that violates
+            const std::size_t p = post_of(pid, i);
+            if (p == SIZE_MAX) continue;  // the data cannot be so
+            const auto [d, fresh] = state(next[g], next_h[g], p);
             edges[q].emplace_back(i, d);
             if (fresh) todo.push_back(d);
         }
@@ -666,7 +755,7 @@ Graph build(const Hml& expanded, const Env& env, const Alphabet& a, std::vector<
     for (std::size_t q = 0; q < n; ++q)
         if (live[q]) {
             renumber[q] = out.states.size();
-            out.states.push_back(st[q].start ? "<start>" : st[q].f.to_string() + (data ? " | " + st[q].p.key() : ""));
+            out.states.push_back(st[q].start ? "<start>" : st[q].f.to_string() + (data ? " | " + polys[st[q].pid].key() : ""));
             out.accepting.push_back(acc[q]);
         }
     out.pruned = n - out.states.size();

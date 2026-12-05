@@ -19,7 +19,7 @@ christine --original test FILE…    the same, desugaring as the original does
 
 **Faithful, then corrected.** With `--original` (`christine::options().original_desugaring`) the
 port prints, byte for byte, what the original prints on its library and tests (`christine/golden`,
-captured from `mix christine.test`).  The original has bugs, which the default mode corrects
+captured from `mix christine.test`), except `Test.Bertot`, which uses the removed `intuition`.  The original has bugs, which the default mode corrects
 (`christine/expected` holds its outputs; `christine/corrected` the original's test proofs that
 were only accepted because of them):
 
@@ -74,8 +74,9 @@ position. `destruct` named an anonymous constructor argument `a`, then renamed `
 binder's type: with a context `a b : Prop` its `H3 : a` became `H3 : H3`. A name is now renamed only
 in the binders after it, and a name the constructor's type mentions is not chosen. `intuition` and
 `ring` closed goals with a placeholder (`intuition_placeholder`, `ring_solved`) and no proof term.
-With the corrected desugaring they are refused (`{:no_proof_term, :intuition}`). In the original
-desugaring the golden tests still reproduce the original output, bugs included.
+Matita has neither, so both are removed. In the original desugaring the golden tests still
+reproduce the original output, bugs included, except for `Test.Bertot`, which used `intuition` and
+is now refused.
 
 One rule is added to Matita's guard: a match applied to arguments passes each argument smaller
 than the recursive one to the λ of each case that binds it, as Coq's guard checker does; without

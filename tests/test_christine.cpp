@@ -89,6 +89,13 @@ void test_golden(bool original) {
         bool ok = false;
         std::string mod;
         const std::string got = run_file(path, ok, mod);
+        // the tactics only the original had, with no proof term and not in Matita (intuition,
+        // ring), are removed: the original's module that uses one is refused now
+        if (original && name == "test_Test_Bertot") {
+            check(!ok && got.find("intuition") != std::string::npos, name + ": refused (intuition is removed)");
+            ++n;
+            continue;
+        }
         check(ok, name + " compiles");
         const std::string want = golden_body(g);
         check(got == want, name + (original ? " prints what the original prints" : " prints what is expected"));
@@ -165,11 +172,11 @@ void test_soundness() {
                                       out);
         check(c.ok && c.kernel_checked == 1, "destruct: the names it picks capture nothing");
     }
-    // tactics with no proof term are refused, rather than leaving a placeholder for the kernel
+    // intuition and ring are not tactics (they were the original's, with no proof term; Matita has neither)
     fails("Module S14.\nTheorem t : forall (a b : Prop), and a b -> and b a.\nProof.\nintros a b H. intuition.\nQed.\n",
-          "intuition (no proof term)");
+          "intuition (not a tactic)");
     fails("Module S15.\nTheorem t : forall (n : nat), eq nat (plus n Zero) n.\nProof.\nintros n. ring.\nQed.\n",
-          "ring (no proof term)");
+          "ring (not a tactic)");
 }
 
 /// The evaluator (closed terms, an environment machine with call by need) and the reducer

@@ -34,7 +34,11 @@ target_include_directories(matita_dataflow PUBLIC
   $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
   $<INSTALL_INTERFACE:include>)
 target_compile_features(matita_dataflow PUBLIC cxx_std_20)
-target_link_libraries(matita_dataflow PUBLIC lattice_lib)
+# exact integers beyond a machine word: GMP (mdf::BigInt)
+find_library(GMP_LIBRARY NAMES gmp REQUIRED)
+find_path(GMP_INCLUDE_DIR gmp.h REQUIRED)
+target_include_directories(matita_dataflow PRIVATE ${GMP_INCLUDE_DIR})
+target_link_libraries(matita_dataflow PUBLIC lattice_lib ${GMP_LIBRARY})
 if(MSVC)
   target_compile_options(matita_dataflow PRIVATE /W4 /utf-8)
 else()
@@ -121,7 +125,7 @@ if(NOT MSVC)
   target_compile_options(services_lib PRIVATE -Wall -Wextra -Wpedantic)
 endif()
 # The orchestration language (grammar/Orchestration.g4): parser, driver, CLI.
-add_library(spec_lib src/spec/parser.cpp src/spec/driver.cpp src/spec/declare.cpp src/spec/reducer.cpp src/spec/bitprecise.cpp src/spec/lrat.cpp src/spec/machine_ops.cpp src/spec/tbox.cpp src/spec/polyhedra.cpp src/spec/generate.cpp src/spec/place.cpp src/spec/ide.cpp src/spec/christine.cpp src/spec/christine_rt.cpp src/spec/christine_native.cpp src/spec/caf.cpp src/spec/parametric.cpp src/spec/latex.cpp src/spec/symbolic.cpp
+add_library(spec_lib src/spec/equality.cpp src/spec/parser.cpp src/spec/driver.cpp src/spec/declare.cpp src/spec/reducer.cpp src/spec/bitprecise.cpp src/spec/lrat.cpp src/spec/machine_ops.cpp src/spec/tbox.cpp src/spec/polyhedra.cpp src/spec/generate.cpp src/spec/place.cpp src/spec/ide.cpp src/spec/christine.cpp src/spec/christine_rt.cpp src/spec/christine_native.cpp src/spec/caf.cpp src/spec/parametric.cpp src/spec/latex.cpp src/spec/symbolic.cpp
     src/spec/bisim.cpp)
 # Gather all .cpp and .c files in the 'src' directory
 file(GLOB CADICAL_SOURCES CONFIGURE_DEPENDS

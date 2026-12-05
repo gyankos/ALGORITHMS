@@ -32,6 +32,8 @@ struct Linear {
     std::map<std::string, Q> coef;
     Q constant;
     std::string to_string() const;
+    friend bool operator==(const Linear&, const Linear&) = default;
+    std::size_t hash() const noexcept;
 };
 
 /// e ≤ 0, or e < 0 (strict).
@@ -39,6 +41,8 @@ struct Constraint {
     Linear e;
     bool strict = false;
     std::string to_string() const;
+    friend bool operator==(const Constraint&, const Constraint&) = default;
+    std::size_t hash() const noexcept;
 };
 
 class Polyhedron {
@@ -59,8 +63,11 @@ public:
     std::set<std::string> vars() const;
     const std::vector<Constraint>& constraints() const noexcept { return cs_; }
     /// A canonical text: equal polyhedra written the same way (after normalisation and
-    /// removal of the redundant constraints).
+    /// removal of the redundant constraints).  For printing: to compare or hash, == and hash().
     std::string key() const;
+    /// equal constraint sets (canonical after normalisation: equal polyhedra compare equal)
+    friend bool operator==(const Polyhedron&, const Polyhedron&) = default;
+    std::size_t hash() const noexcept;
     std::string to_string() const;
 
 private:
@@ -80,3 +87,13 @@ Polyhedron post(const Polyhedron& p, const std::set<std::string>& writes, const 
 Polyhedron pre(const Polyhedron& q, const std::set<std::string>& writes, const Polyhedron& c);
 
 }  // namespace spec::poly
+
+template <> struct std::hash<spec::poly::Linear> {
+    std::size_t operator()(const spec::poly::Linear& l) const noexcept { return l.hash(); }
+};
+template <> struct std::hash<spec::poly::Constraint> {
+    std::size_t operator()(const spec::poly::Constraint& c) const noexcept { return c.hash(); }
+};
+template <> struct std::hash<spec::poly::Polyhedron> {
+    std::size_t operator()(const spec::poly::Polyhedron& p) const noexcept { return p.hash(); }
+};

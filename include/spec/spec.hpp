@@ -311,6 +311,26 @@ struct Hml {
 /// An equation of a system: mu X = φ or nu X = φ.  The equations of all the
 /// blocks form one system, mutually recursive, in the order they are written
 /// (the first is the outermost).
+// Structural equality and hashing (src/spec/equality.cpp): to compare, deduplicate and key
+// maps by these, never by their text.  Source positions (line), how a form was written and the
+// attached function's implementation are not part of the value.
+bool operator==(const Target& a, const Target& b);
+bool operator==(const Expr& a, const Expr& b);
+bool operator==(const Cond& a, const Cond& b);
+bool operator==(const ActionSpec& a, const ActionSpec& b);
+bool operator==(const DeclareAct& a, const DeclareAct& b);
+bool operator==(const Hml& a, const Hml& b);
+std::size_t hash(const Target& t) noexcept;
+std::size_t hash(const Expr& e) noexcept;
+std::size_t hash(const Cond& c) noexcept;
+std::size_t hash(const ActionSpec& a) noexcept;
+std::size_t hash(const Hml& h) noexcept;
+/// for unordered containers: std::unordered_map<Hml, V, Hash>
+struct Hash {
+    template <class T>
+    std::size_t operator()(const T& t) const noexcept { return hash(t); }
+};
+
 struct Equation {
     std::string name;
     bool least = true;  ///< mu (least) or nu (greatest)

@@ -22,24 +22,35 @@
 
 namespace mdf {
 
+/// An integer of any size: a machine word inline while the value fits in a long long, GMP's mpz
+/// (gmplib.org) beyond -- so that the common, small values allocate nothing.  The representation
+/// is canonical (a value that fits is never an mpz): equality and hashing are by value.
 class BigInt {
 public:
     BigInt() = default;
-    BigInt(long long v);  // NOLINT: implicit, like an integer literal
-    /// Decimal digits with an optional leading '-' or '+'; throws std::invalid_argument otherwise.
+    BigInt(long long v) : s_(v) {}  // NOLINT: implicit, like an integer literal
+    BigInt(const BigInt& o);
+    BigInt(BigInt&& o) noexcept : s_(o.s_), big_(o.big_) { o.s_ = 0; o.big_ = nullptr; }
+    BigInt& operator=(const BigInt& o);
+    BigInt& operator=(BigInt&& o) noexcept;
+    ~BigInt();
+    /// Decimal digits, optional sign; throws std::invalid_argument
     static BigInt parse(std::string_view s);
-    /// The integer value of an integral, finite double (exact); nullopt otherwise.
+    /// The integral value of a finite integral double; nullopt otherwise
     static std::optional<BigInt> from_double(double d);
 
-    bool is_zero() const noexcept { return mag_.empty(); }
-    bool is_negative() const noexcept { return neg_; }
-    int sign() const noexcept { return is_zero() ? 0 : (neg_ ? -1 : 1); }
-    bool is_even() const noexcept { return is_zero() || mag_.front() % 2 == 0; }
-    /// Number of decimal digits of |x| (1 for zero).
+    bool is_zero() const noexcept { return !big_ && s_ == 0; }
+    bool is_negative() const noexcept { return sign() < 0; }
+    int sign() const noexcept;
+    bool is_even() const noexcept;
+    /// decimal digits of |x| (1 for 0)
     std::size_t digits() const noexcept;
-    /// The value if it fits in a long long.
-    std::optional<long long> to_ll() const noexcept;
-    /// Correctly rounded to the nearest double (±inf when too large).
+    /// the value if it fits in a long long
+    std::optional<long long> to_ll() const noexcept {
+        if (big_) return std::nullopt;
+        return s_;
+    }
+    /// the nearest double (in the current rounding direction)
     double to_double() const;
     std::string to_string() const;
 
@@ -48,32 +59,23 @@ public:
     friend BigInt operator+(const BigInt& a, const BigInt& b);
     friend BigInt operator-(const BigInt& a, const BigInt& b);
     friend BigInt operator*(const BigInt& a, const BigInt& b);
-    /// Truncated division (toward zero), like C++; throws std::domain_error on a zero divisor.
+    /// quotient truncated towards zero, remainder with the dividend's sign; throws on b = 0
     static std::pair<BigInt, BigInt> divmod_trunc(const BigInt& a, const BigInt& b);
-    /// Euclidean division: a = q*b + r with 0 <= r < |b|; throws on a zero divisor.
+    /// remainder in [0, |b|)
     static std::pair<BigInt, BigInt> divmod_euclid(const BigInt& a, const BigInt& b);
     static BigInt gcd(BigInt a, BigInt b);
     static BigInt pow(const BigInt& base, std::uint64_t exp);
-    /// floor(n-th root of a), for a >= 0 and n >= 1.
+    /// ⌊a^(1/n)⌋ for a ≥ 0, n ≥ 1; throws std::domain_error otherwise
     static BigInt iroot(const BigInt& a, std::uint64_t n);
 
-    friend bool operator==(const BigInt& a, const BigInt& b) = default;
-    friend std::strong_ordering operator<=>(const BigInt& a, const BigInt& b);
+    friend bool operator==(const BigInt& a, const BigInt& b) noexcept;
+    friend std::strong_ordering operator<=>(const BigInt& a, const BigInt& b) noexcept;
     std::size_t hash() const noexcept;
 
 private:
-    static constexpr std::uint32_t BASE = 1000000000u;
-    static int cmp_mag(const std::vector<std::uint32_t>& a, const std::vector<std::uint32_t>& b);
-    static std::vector<std::uint32_t> add_mag(const std::vector<std::uint32_t>& a, const std::vector<std::uint32_t>& b);
-    static std::vector<std::uint32_t> sub_mag(const std::vector<std::uint32_t>& a, const std::vector<std::uint32_t>& b);
-    static std::vector<std::uint32_t> mul_mag(const std::vector<std::uint32_t>& a, const std::vector<std::uint32_t>& b);
-    static std::vector<std::uint32_t> mul_small(const std::vector<std::uint32_t>& a, std::uint32_t m);
-    static std::pair<std::vector<std::uint32_t>, std::vector<std::uint32_t>> divmod_mag(
-        const std::vector<std::uint32_t>& a, const std::vector<std::uint32_t>& b);
-    void trim() noexcept;
-
-    bool neg_ = false;
-    std::vector<std::uint32_t> mag_;  // little-endian limbs in base 10^9, no leading zeros
+    long long s_ = 0;      // the value, when big_ is null
+    void* big_ = nullptr;  // an mpz_t (__mpz_struct*), only when the value does not fit in s_
+    friend struct BigIntAccess;
 };
 
 class Rational {
