@@ -1506,7 +1506,11 @@ std::map<std::string, std::string> generate(const Report& report) {
        << "  endif()\n"
        << "endif()\n\n"
        << "add_library(orch_runtime STATIC runtime/mdf/numeric.cpp runtime/mdf/safe_math.cpp runtime/orch_runtime.cpp src/architecture.cpp src/terminal.cpp)\n"
-       << "target_include_directories(orch_runtime PUBLIC runtime src)\n\n"
+       << "target_include_directories(orch_runtime PUBLIC runtime src)\n"
+       << "# exact integers beyond a machine word (mdf::BigInt): GMP\n"
+       << "find_library(GMP_LIBRARY NAMES gmp REQUIRED)\nfind_path(GMP_INCLUDE_DIR gmp.h REQUIRED)\n"
+       << "target_include_directories(orch_runtime PRIVATE ${GMP_INCLUDE_DIR})\n"
+       << "target_link_libraries(orch_runtime PUBLIC ${GMP_LIBRARY})\n\n"
        << "# every location in one process, the calls direct: no CAF\n"
        << "add_executable(" << name << "_local src/local_main.cpp)\ntarget_link_libraries(" << name << "_local PRIVATE orch_runtime)\n\n"
        << "if(" << name << "_WITH_CAF)\n  add_executable(" << name << " src/main.cpp)\n  target_link_libraries(" << name << " PRIVATE orch_runtime CAF::core CAF::io)\n"
@@ -1533,6 +1537,8 @@ std::map<std::string, std::string> generate(const Report& report) {
               "involved and the runtime errors.\n\n"
            << "Distributed: list the nodes in `cluster.ini`, start `" << name << " --node=i` on each, then `" << name << "`.\n\n"
            << "`" << name << "_local` runs the same code without actors (no CAF needed).\n\n"
+           << "It needs a C++20 compiler, CMake and GMP (`apt install libgmp-dev`): exact integers beyond a "
+              "machine word.\n\n"
            << "`caf/` holds the sources of CAF 1.2.0 (BSD-3-Clause, see caf/LICENSE), built with the project; "
               "`-D" << name << "_SYSTEM_CAF=ON` uses an installed CAF instead.\n";
     files["README.md"] = readme.str();
