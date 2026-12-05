@@ -74,8 +74,8 @@ struct Alphabet {
     std::size_t activity(const ActionSpec& a) const;   ///< its index
     std::size_t condition(const Cond& c) const;
     /// the indices by value (filled by alphabet(); a hand-built alphabet is searched)
-    std::unordered_map<ActionSpec, std::size_t, Hash> activity_index;
-    std::unordered_map<Cond, std::size_t, Hash> condition_index;
+    std::unordered_map<ActionSpec, std::size_t, fl::Hash> activity_index;
+    std::unordered_map<Cond, std::size_t, fl::Hash> condition_index;
 };
 Alphabet alphabet(const Hml& expanded, const Env& env);
 

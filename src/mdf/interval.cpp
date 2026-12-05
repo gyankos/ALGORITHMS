@@ -270,6 +270,14 @@ std::string Interval::to_string() const {
     return s;
 }
 
+std::size_t Interval::hash() const noexcept {
+    if (empty_) return 0xe3;
+    auto bound = [](const Bound& b) {
+        return (static_cast<std::size_t>(b.kind) * 31 + (b.finite() ? b.value.hash() : 0)) * 2 + (b.open ? 1 : 0);
+    };
+    return bound(lo_) * 0x9e3779b97f4a7c15ULL ^ bound(hi_);
+}
+
 bool operator==(const Interval& a, const Interval& b) {
     if (a.empty_ || b.empty_) return a.empty_ == b.empty_;
     return a.lo_ == b.lo_ && a.hi_ == b.hi_;

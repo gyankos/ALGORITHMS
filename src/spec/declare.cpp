@@ -489,7 +489,7 @@ struct Progress {
             if (!add(std::move(k))) return c ? h_ff() : h_tt();
         std::vector<std::pair<std::size_t, std::size_t>> order;  // (hash, position)
         order.reserve(parts.size());
-        for (std::size_t i = 0; i < parts.size(); ++i) order.emplace_back(hash(parts[i]), i);
+        for (std::size_t i = 0; i < parts.size(); ++i) order.emplace_back(fl::hash(parts[i]), i);
         std::sort(order.begin(), order.end());
         // which to keep: the first of each equal run (an equal one has the same hash, so it is
         // among the previous ones of the same hash); decided before any is moved
@@ -663,7 +663,7 @@ Graph build(const Hml& expanded, const Env& env, const Alphabet& a, std::vector<
     bool start_data = false;
     try {
         Hml f0 = pr.now(expanded, nullptr, unfolding);
-        initial = state(f0, hash(f0), top).first;
+        initial = state(f0, fl::hash(f0), top).first;
         todo.push_back(initial);
     } catch (const std::invalid_argument& e) {
         if (std::string(e.what()) != "data") throw;
@@ -689,7 +689,7 @@ Graph build(const Hml& expanded, const Env& env, const Alphabet& a, std::vector<
             Hml f0 = pr.now(expanded, &s0.valuation, unfolding);
             all.push_back(std::move(s0));
             if (p.empty()) continue;
-            const auto [d, fresh] = state(f0, hash(f0), intern(std::move(p)));
+            const auto [d, fresh] = state(f0, fl::hash(f0), intern(std::move(p)));
             edges[initial].emplace_back(all.size() - 1, d);
             if (fresh) todo.push_back(d);
         }
@@ -712,7 +712,7 @@ Graph build(const Hml& expanded, const Env& env, const Alphabet& a, std::vector<
                 unfolding.clear();
                 const Letter& r = letters[sig_rep[g]];
                 next[g] = pr.now(pr.step(f, r), &r.valuation, unfolding);
-                next_h[g] = next[g].kind == Hml::Kind::ff ? 0 : hash(next[g]);
+                next_h[g] = next[g].kind == Hml::Kind::ff ? 0 : fl::hash(next[g]);
                 computed[g] = 1;
             }
             if (next[g].kind == Hml::Kind::ff) continue;  // a step that violates

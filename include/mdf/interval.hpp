@@ -91,6 +91,8 @@ public:
 
     std::string to_string() const;  ///< "[0, +∞)", "(-∞, 5]", "(1/2, 3)", "∅"
     friend bool operator==(const Interval& a, const Interval& b);
+    /// consistent with ==: every empty interval hashes alike
+    std::size_t hash() const noexcept;
 
 private:
     bool empty_ = true;

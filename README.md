@@ -8,7 +8,7 @@ One specification describes where the data lives, the code that changes it (writ
 generated from the requirements), who uses it, the schemas each service speaks, and the
 requirements it must meet. ALGORItHMS deploys it on a formal model, verifies it on every
 interleaving of its clients and for every value of their parameters, certifies the cost of every
-computation, and generates a C++ project on the C++ Actor Framework. It is a set of C++20
+computation, and generates a C++ project on the C++ Actor Framework. It is a set of C++26
 libraries; each letter of the name is one of them, or one part of the
 [orchestration language](docs/language/README.md):
 
@@ -71,9 +71,15 @@ cd build && ctest -LE slow                # the tests (-L slow: the C++ projects
 
 ### Dependencies
 
-* A C++20 compiler (tested with GCC 13 and Clang 18) and CMake ≥ 3.20.
-* Eigen 3 and zlib (the ontologies); serd for OWL/RDF import, if found; CaDiCaL (the TBox):
-  `apt install libeigen3-dev zlib1g-dev libserd-dev libcadical-dev`.
+* A C++26 compiler with static reflection (P2996) and annotations (P3394), which equality and
+  hashing are derived with (`include/util/reflect.hpp`): GCC 16 or later (`-freflection`, set by
+  the build), and CMake ≥ 3.20 that knows its C++26 flag (CMake 4). Where the distribution has no
+  GCC 16, conda-forge does: `micromamba create -p /opt/gcc16 -c conda-forge gxx_linux-64=16 gmp zlib`,
+  then `CC=/opt/gcc16/bin/x86_64-conda-linux-gnu-gcc CXX=/opt/gcc16/bin/x86_64-conda-linux-gnu-g++
+  cmake -DCMAKE_PREFIX_PATH=/opt/gcc16 -DCMAKE_EXE_LINKER_FLAGS=-Wl,-rpath,/opt/gcc16/lib ..`.
+* GMP (exact integers beyond a machine word), Eigen 3 and zlib (the ontologies); serd for OWL/RDF
+  import, if found; CaDiCaL (the TBox):
+  `apt install libgmp-dev libeigen3-dev zlib1g-dev libserd-dev libcadical-dev`.
 * IC3ref, minisat and aiger (submodules `submodules/IC3ref`, `submodules/minisat`,
   `submodules/aiger`; the latter is the GitHub mirror of the AIGER tools, whose JKU tarball site
   did not answer) are built into one static library, for the IC3 engine of the machine mode

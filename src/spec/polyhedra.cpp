@@ -134,19 +134,9 @@ std::string Linear::to_string() const {
 
 std::string Constraint::to_string() const { return e.to_string() + (strict ? " < 0" : " <= 0"); }
 
-std::size_t Linear::hash() const noexcept {
-    std::size_t h = constant.hash();
-    for (const auto& [x, a] : coef) h = mix(mix(h, std::hash<std::string>{}(x)), a.hash());
-    return h;
-}
-
-std::size_t Constraint::hash() const noexcept { return mix(e.hash(), strict ? 1 : 2); }
-
-std::size_t Polyhedron::hash() const noexcept {
-    std::size_t h = bottom_ ? 0x7f4a7c15 : 0x9e3779b9;
-    for (const auto& c : cs_) h = mix(h, c.hash());
-    return h;
-}
+std::size_t Linear::hash() const noexcept { return fl::hash_members(*this); }
+std::size_t Constraint::hash() const noexcept { return fl::hash_members(*this); }
+std::size_t Polyhedron::hash() const noexcept { return fl::hash_members(*this); }
 
 Polyhedron Polyhedron::bottom() {
     Polyhedron p;

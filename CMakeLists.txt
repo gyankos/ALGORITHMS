@@ -5,7 +5,15 @@ project(ALGORITHMS
         DESCRIPTION "Theory of concurrent systems (CCS, HML) and the Matita Dataflow Library in C++"
         LANGUAGES CXX C)
 
-set(CMAKE_CXX_STANDARD 20)
+# C++26 with static reflection (P2996) and annotations (P3394): equality and hashing are derived
+# from the members (include/util/reflect.hpp).  GCC 16 or later, with -freflection.
+set(CMAKE_CXX_STANDARD 26)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU" AND CMAKE_CXX_COMPILER_VERSION VERSION_LESS 16)
+  message(FATAL_ERROR "C++26 reflection is needed: GCC 16 or later (found ${CMAKE_CXX_COMPILER_VERSION})")
+endif()
+# (only where the target is C++26: the vendored IC3ref and MiniSat stay C++11)
+add_compile_options($<$<AND:$<COMPILE_LANGUAGE:CXX>,$<STREQUAL:$<TARGET_PROPERTY:CXX_STANDARD>,26>>:-freflection>)
 set(CMAKE_POSITION_INDEPENDENT_CODE ON)  # the libraries also go into the Python module
 
 option(MDF_BUILD_EXAMPLES "Build the all_lib example program" ON)
@@ -125,7 +133,7 @@ if(NOT MSVC)
   target_compile_options(services_lib PRIVATE -Wall -Wextra -Wpedantic)
 endif()
 # The orchestration language (grammar/Orchestration.g4): parser, driver, CLI.
-add_library(spec_lib src/spec/equality.cpp src/spec/parser.cpp src/spec/driver.cpp src/spec/declare.cpp src/spec/reducer.cpp src/spec/bitprecise.cpp src/spec/lrat.cpp src/spec/machine_ops.cpp src/spec/tbox.cpp src/spec/polyhedra.cpp src/spec/generate.cpp src/spec/place.cpp src/spec/ide.cpp src/spec/christine.cpp src/spec/christine_rt.cpp src/spec/christine_native.cpp src/spec/caf.cpp src/spec/parametric.cpp src/spec/latex.cpp src/spec/symbolic.cpp
+add_library(spec_lib src/spec/parser.cpp src/spec/driver.cpp src/spec/declare.cpp src/spec/reducer.cpp src/spec/bitprecise.cpp src/spec/lrat.cpp src/spec/machine_ops.cpp src/spec/tbox.cpp src/spec/polyhedra.cpp src/spec/generate.cpp src/spec/place.cpp src/spec/ide.cpp src/spec/christine.cpp src/spec/christine_rt.cpp src/spec/christine_native.cpp src/spec/caf.cpp src/spec/parametric.cpp src/spec/latex.cpp src/spec/symbolic.cpp
     src/spec/bisim.cpp)
 # Gather all .cpp and .c files in the 'src' directory
 file(GLOB CADICAL_SOURCES CONFIGURE_DEPENDS
@@ -145,6 +153,13 @@ string(REPLACE "namespace IC3 {\n\n  class IC3 {"
 string(REPLACE "        if (fr.borderCubes.empty())\n          return true;"
                "        if (fr.borderCubes.empty()) {  // (formallogic: the inductive invariant, its cubes)\n          if (invariant_out) { invariant_out->clear(); for (size_t j = i + 1; j < frames.size(); ++j) invariant_out->insert(invariant_out->end(), frames[j].borderCubes.begin(), frames[j].borderCubes.end()); }\n          return true;\n        }"
                IC3REF_SOURCE "${IC3REF_SOURCE}")
+# its set comparators' operator() are not const (an error with GCC 16's library): made const
+string(REPLACE "bool operator()(const LitVec & v1, const LitVec & v2) {"
+               "bool operator()(const LitVec & v1, const LitVec & v2) const {"
+               IC3REF_SOURCE "${IC3REF_SOURCE}")
+string(REPLACE "bool operator()(const Obligation & o1, const Obligation & o2) {"
+               "bool operator()(const Obligation & o1, const Obligation & o2) const {"
+               IC3REF_SOURCE "${IC3REF_SOURCE}")
 string(FIND "${IC3REF_SOURCE}" "invariant_out->clear" IC3REF_PATCHED)
 if(IC3REF_PATCHED EQUAL -1)
   message(FATAL_ERROR "IC3ref: the patch exposing its invariant does not apply (submodules/IC3ref/IC3.cpp changed)")
@@ -162,6 +177,7 @@ target_include_directories(ic3ref PUBLIC submodules/IC3ref submodules/aiger subm
 set_target_properties(ic3ref PROPERTIES CXX_STANDARD 11 CXX_EXTENSIONS ON)
 target_compile_options(ic3ref PRIVATE -w $<$<COMPILE_LANGUAGE:CXX>:-fpermissive>)
 set_target_properties(ic3ref PROPERTIES POSITION_INDEPENDENT_CODE ON)
+target_link_libraries(ic3ref PUBLIC ZLIB::ZLIB)  # (MiniSat reads gzipped DIMACS)
 target_include_directories(spec_lib PRIVATE submodules)
 target_compile_definitions(spec_lib PRIVATE FORMALLOGIC_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
 target_link_libraries(spec_lib PUBLIC services_lib hmllib christine_lib PRIVATE cadical ic3ref)
