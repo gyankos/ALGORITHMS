@@ -4,8 +4,7 @@
 // mdf::number_value; tests/test_caf.sh compares the two).
 //   - Num.badd, Num.bmul: an INTEGER becomes a bin (floor(max(0, x))): 3 + 1, 6 * 7
 //   - Num.zdist: two INTEGERs become z (toward zero): -2 - 3 = -5, a negative result read back
-// (Data.Float's `float` maps the same way -- the nearest binary64 --, but its functions are too large
-// for the While extraction of Christine today: see docs/libraries/christine.md.)
+// (Data.Float's `float` maps the same way -- the nearest binary64 --: christine_floats.orch.)
 architecture ChristineNumbers;
 
 christine {

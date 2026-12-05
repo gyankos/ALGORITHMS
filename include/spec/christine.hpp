@@ -23,6 +23,9 @@
 //    the machine is a COtt small-step semantics (BlockMachine), and the While code compiled
 //    into the microservice is the same machine -- `while (pc != 0) { if (pc == 1) {…} … }`,
 //    one iteration per block -- so the steps COtt counts are the iterations the While code runs.
+//    The machine is the model the cost certificate bounds; the services run the program on
+//    machine words and shared data (spec/christine_rt.hpp), the generated projects as native C++
+//    (structured_cpp), each in no more steps than the machine's blocks.
 //
 //  * Cost.  CerCo's labelling applied to Christine: a function is total (structural
 //    recursion), so the number of blocks it runs has a bound in its arguments: at most
@@ -113,9 +116,20 @@ Program extract(const christine::Env& env, const std::string& name, std::size_t 
 /// are Type.Ctor(…) taken apart by match, a Peano number a numeral (Succ k is k + 1), an enumeration
 /// its index; its functions call each other (recursion: certified terminating)
 std::string structured_while(const Program& p, const std::string& name);
-/// The same as C++ for the generated projects (orch::Number; a block counted per activation and per
-/// match -- no more than the machine's blocks the certificate bounds); `entry` names the wrapper
+/// The program as native C++ for the generated projects: a Peano number, an enumeration's index or
+/// a proof is a std::int64_t; a general inductive type a C++ type of its own -- a std::variant of a
+/// struct per constructor, its fields typed, shared (std::shared_ptr<const T>: values are immutable);
+/// a match a switch on the constructor; a function a C++ function; a field of a type parameter a
+/// boxed value (orch::chr::Any).  The arithmetic is the runtime's checked one (orch::chr: an overflow
+/// is inadmissible), the prelude's operations on Peano numbers one machine operation each
+/// (native_op).  The entry `entry(Ctx&, std::vector<Number>)` converts at the boundary; a step is
+/// counted per activation and per match, as the simulation's runtime (spec/christine_rt.hpp) counts.
 std::string structured_cpp(const Program& p, const std::string& entry);
+
+/// The prelude's operation on Peano numbers a function is (Coq.plus: "plus"; mult, minus, max, leb,
+/// ltb, beq_nat, evenb), run as one machine operation; "" if none.  A name is defined once
+/// (christine::compile_module), so Coq.plus is the prelude's.
+std::string native_op(const Fun& f);
 
 /// The reference semantics (big-step, call by value): the result, and the activations.
 BigInt evaluate(const Program& p, const std::vector<BigInt>& args, std::size_t* calls = nullptr);

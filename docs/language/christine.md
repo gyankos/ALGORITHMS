@@ -37,19 +37,45 @@ Christine never enters the state space.
   immutable; inlining both at every use repeated their code, exponentially in the depth of the
   calls. Only constants and definitions taking functions are inlined. A theorem is a proposition: its proof is erased, and
   the call returns 1.
-* **Execution.** The program is compiled to blocks run by a small-step machine (COtt); the private
-  While function is that machine, and in the CAF project the same function in C++.
-* **Data.** A Peano number is its numeral, an enumeration (`bool`) its constructor's index; the
+* **Execution.** Three readings of the same extracted program, each with its own job:
+  * **the block machine** (COtt small-step semantics): blocks of straight-line code on numbers, a
+    structured value one integer (nested pairs). It is the model the cost certificate bounds
+    (CerCo's labelling counts its blocks), and nothing else runs it;
+  * **the services' runtime** (`spec/christine_rt.hpp`), which runs the call in the simulation: a
+    Peano number, an enumeration's constructor or a proof is a 64-bit word; a value of a general
+    inductive type is a node (its constructor, its fields) shared, never copied — values are
+    immutable, so sharing is safe. A match jumps on the constructor's index, and a matched variable
+    read nowhere after gives its node's fields away (moved, not copied) when nothing else holds the
+    node. The prelude's arithmetic on Peano numbers (`plus`, `mult`, `minus`, `max`, `leb`, `ltb`,
+    `beq_nat`, `evenb`) is one machine operation each rather than n activations: a name is defined
+    once, so `Coq.plus` is the prelude's, and the tests check each against the program's own
+    definition. The runtime keeps its own stack: a recursion a million activations deep runs in
+    memory. One step is counted per activation and per match, never more than the blocks the
+    certificate bounds (`tests/test_christine_spec.cpp` checks both, case by case);
+  * **native C++** in the generated projects (`spec::chr::structured_cpp`): a word is a
+    `std::int64_t`, each general inductive type a C++ type of its own — a `std::variant` of one struct
+    per constructor, its fields typed, held by `std::shared_ptr<const T>` — a match a `switch`, a
+    function a C++ function. The extraction erases types; they are inferred back, first order (a
+    field of a type parameter, or a variable where two types meet, is a boxed `orch::chr::Any`). The
+    project's runtime supplies only the checked arithmetic (`orch::chr::add`, `mul`, `succ`,
+    `monus`). `tests/test_caf.sh` checks that the generated C++ answers as the simulation does.
+
+  A natural number past 2^63 − 1 (a successor, a sum, a product) is an **overflow**: inadmissible,
+  as the language's own `int64` operations are — the call reports it and returns 0. A Peano result
+  is known to lie in [0, 2^63 − 1], which the contracts' interval analysis uses.
+* **Data.** A Peano number is a word, an enumeration (`bool`) its constructor's index; the
   general inductive types are [data types](data.md#data-types-tagged-unions-and-tuples) of the
   services, converted at the boundary. A number passed where `Data.Bin`'s `bin`, `Data.Z`'s `z`
   or `Data.Float`'s `float` is expected becomes that value, and such a result becomes a number
-  again (`mdf::christine_value`, `mdf::number_value`), in the simulation and in the C++ alike;
-  `examples/specs/christine_numbers.orch` checks it end to end for `bin` and `z` (every argument
-  of the contracts in the parametric runs, the generated C++ against the simulation).
-  **Limit:** inside the machine a structured value is one integer (nested pairs, Cantor-style), and
-  `Data.Float`'s operations are too large for it today — the machine of one `fadd` does not fit in
-  16 GB. Floats are checked in Christine itself (`tests/test_christine.cpp`, 2,160 operations against
-  the processor), not yet through a service.
+  again (`mdf::christine_value`, `mdf::number_value`), in the simulation and in the C++ alike.
+  [`examples/specs/christine_numbers.orch`](../../examples/specs/christine_numbers.orch) checks it
+  end to end for `bin` and `z`, and
+  [`examples/specs/christine_floats.orch`](../../examples/specs/christine_floats.orch) for
+  `Data.Float`: `0.1 + 0.2 = 0.30000000000000004`, `0.1 · 3` the same, `fma(0.1, 10, −1) = 2^−54`.
+  One `fadd` takes 0.5 ms (the block machine on its pairs took 2.5 s). **Limit:** a float result
+  stored into a `DOUBLE` keeps its overflow obligation unproven, because `Data.Float` takes any
+  binary format, and a wider one can exceed binary64's range. The cost of `Data.Float`'s operations
+  is not certified either: they recurse twice on overlapping parts of a bin.
 
 ## Inductive types as data types
 

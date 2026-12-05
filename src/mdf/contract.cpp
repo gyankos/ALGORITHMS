@@ -133,7 +133,10 @@ struct Analyzer {
         Fn f;
         if (auto p = std::get_if<Expr::App>(&n)) {
             for (const Expr& a : p->args) args.push_back(eval(a, s));
-            if (p->ext) return {p->ext->natural ? Interval::at_least(Rational(0)) : Interval::top(), true};
+            if (p->ext) {
+                if (p->ext->range) return {Interval::closed(p->ext->range->first, p->ext->range->second), true};
+                return {p->ext->natural ? Interval::at_least(Rational(0)) : Interval::top(), true};
+            }
             f = p->fn;
         } else {
             const auto& v = std::get<Expr::Val>(n);

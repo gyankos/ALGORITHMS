@@ -18,6 +18,7 @@
 #include <stdexcept>
 
 #include "mdf/data.hpp"
+#include "spec/christine_rt.hpp"
 #include "spec/generate.hpp"
 
 namespace spec::chr {
@@ -378,7 +379,15 @@ private:
                         break;
                     }
         }
-        if (auto it = inds_.find(ind->name); it != inds_.end()) return it->second;
+        // (one inductive, named qualified or not -- Data.Bin.bin, bin --: one type of the program; a
+        // name is defined once, so a short name names one inductive)
+        auto known = [&]() -> int {
+            if (auto it = inds_.find(ind->name); it != inds_.end()) return it->second;
+            for (const auto& [n, i] : inds_)
+                if (christine::names_match(n, ind->name)) return i;
+            return -1;
+        };
+        if (int k = known(); k >= 0) return k;
         visiting_.insert(ind->name);
         Ind I;
         I.name = ind->name;
@@ -414,7 +423,7 @@ private:
             I.enc = Ind::Enc::enumeration;
         else I.enc = Ind::Enc::general;
         visiting_.erase(ind->name);
-        if (auto it = inds_.find(ind->name); it != inds_.end()) return it->second;  // (reached again, below)
+        if (int k = known(); k >= 0) return k;  // (reached again, below)
         p_.inds.push_back(I);
         inds_[ind->name] = static_cast<int>(p_.inds.size()) - 1;
         return inds_[ind->name];
@@ -1003,34 +1012,6 @@ std::string structured_while(const Program& p, const std::string& name) {
         else pr.stmts(f.body, 1, "");
         pr.o << "}\n";
     }
-    return pr.o.str();
-}
-
-std::string structured_cpp(const Program& p, const std::string& entry) {
-    Printer pr{p, entry, true};
-    // the functions, declared first (they may call each other)
-    for (std::size_t i = 0; i < p.funs.size(); ++i) {
-        std::string ps;
-        for (std::size_t k = 0; k < p.funs[i].params.size(); ++k) ps += ", Number";
-        pr.o << "Number " << entry << "_f" << i << "(Ctx&" << ps << ");\n";
-    }
-    for (std::size_t i = 0; i < p.funs.size(); ++i) {
-        const Fun& f = p.funs[i];
-        std::string ps;
-        for (const auto& x : f.params) ps += ", Number v_" + x;
-        pr.o << "Number " << entry << "_f" << i << "(Ctx& ctx" << ps << ") {   // " << f.name << "\n  ctx.steps += 1;\n";
-        Printer body{p, entry, true};
-        if (p.proposition && i == 0) body.o << "  return Number(1);\n";
-        else body.stmts(f.body, 1, "");
-        pr.o << body.o.str() << "  return Number(0);\n}\n";
-    }
-    // the entry: a natural number floor(max(0, x)), a structured value as it is
-    pr.o << "Number " << entry << "(Ctx& ctx, std::vector<Number> args) {\n";
-    pr.o << "  for (auto& a : args) if (!a.data()) a = orch::ap(ctx, mdf::Fn::floor, {orch::ap(ctx, mdf::Fn::max, {a, Number(0)}, \"\")}, \"\");\n";
-    pr.o << "  while (args.size() < " << p.funs[0].params.size() << ") args.push_back(Number(0));\n";
-    std::string as;
-    for (std::size_t k = 0; k < p.funs[0].params.size(); ++k) as += ", args[" + std::to_string(k) + "]";
-    pr.o << "  return " << entry << "_f0(ctx" << as << ");\n}\n";
     return pr.o.str();
 }
 
@@ -2886,45 +2867,47 @@ private:
                     cert = *c2;
                 }
         }
-        // the verified function, applied in one step of the LTS: its machine (COtt) runs to the end
-        // (memoized); the step costs the blocks it ran, certified by `cert.blocks`
+        // the verified function, applied in one step of the LTS: the runtime (spec/christine_rt.hpp:
+        // machine words, shared immutable data) runs it to the end; the step costs its activations and
+        // matches -- no more than the blocks of the machine (COtt) that `cert.blocks` bounds
         auto& ext = externs_[name];
         if (!ext) {
-            struct Run {
-                Machine m;
-                std::unique_ptr<BlockMachine> bm;
-                bool proposition = false;
-                std::mutex mu;
-                std::map<std::vector<BigInt>, std::pair<BigInt, std::size_t>> memo;
-            };
-            auto run = std::make_shared<Run>();
-            run->m = m;
-            run->bm = std::make_unique<BlockMachine>(run->m);
-            run->proposition = prog->proposition;
             auto program = std::make_shared<const Program>(*prog);
-            auto go = [run, program](const std::vector<mdf::Number>& xs) -> std::pair<BigInt, std::size_t> {
-                if (run->proposition) return {BigInt(1), 0};
-                std::vector<BigInt> args;
-                // a natural number: floor(max(0, x)); a structured value (Type.Ctor(…)): its code; a
-                // number where Data.Bin's bin, Data.Z's z or Data.Float's float is expected: that
-                // value (mdf::christine_value: the default mappings, as the generated C++ makes them)
+            auto runtime = std::make_shared<const rt::Runtime>(*program);
+            auto go = [runtime, program](const std::vector<mdf::Number>& xs) -> std::pair<mdf::Number, std::size_t> {
+                if (program->proposition) return {mdf::Number(1), 0};
+                std::vector<rt::Val> args;
+                // a natural number: floor(max(0, x)) (a 64-bit word); a structured value (Type.Ctor(…)):
+                // its nodes; a number where Data.Bin's bin, Data.Z's z or Data.Float's float is
+                // expected: that value (mdf::christine_value: the default mappings, as the generated C++
+                // makes them)
                 for (std::size_t i = 0; i < xs.size(); ++i) {
                     const int ind = i < program->param_inds.size() ? program->param_inds[i] : -1;
                     const std::string type = ind >= 0 ? short_name(program->inds[static_cast<std::size_t>(ind)].name) : std::string();
-                    args.push_back(code_of(*program, mdf::christine_value(xs[i], type)));
+                    args.push_back(runtime->of_number(mdf::christine_value(xs[i], type), ind));
                 }
-                std::lock_guard<std::mutex> g(run->mu);
-                if (auto it = run->memo.find(args); it != run->memo.end()) return it->second;
-                return run->memo[args] = run->bm->run(args);
+                rt::Stats st;
+                const rt::Val r = runtime->run(std::move(args), &st);
+                return {runtime->to_number(r, program->result_ind), st.steps};
             };
             auto x = std::make_shared<mdf::Extern>();
             x->name = name;
             x->arity = e.kids.size();
             x->natural = prog->result_ind < 0 || prog->inds[static_cast<std::size_t>(prog->result_ind)].enc != Ind::Enc::general;
+            if (prog->proposition) x->range = {mdf::Rational(1), mdf::Rational(1)};
+            else if (prog->result_ind >= 0) {
+                // a word: a Peano number fits in 64 bits (past it, the runtime's overflow), an
+                // enumeration is one of its constructors
+                const Ind& I = prog->inds[static_cast<std::size_t>(prog->result_ind)];
+                if (I.enc == Ind::Enc::peano) x->range = {mdf::Rational(0), mdf::Rational(mdf::BigInt::parse("9223372036854775807"))};
+                if (I.enc == Ind::Enc::enumeration) x->range = {mdf::Rational(0), mdf::Rational(static_cast<long long>(I.ctors.size()) - 1)};
+            }
             x->apply = [go, program](const std::vector<mdf::Number>& xs) {
                 try {
                     // a bin, z or float result: a number (mdf::number_value)
-                    return mdf::number_value(value_of(*program, program->result_ind, go(xs).first));
+                    return mdf::number_value(go(xs).first);
+                } catch (const rt::Overflow& e) {
+                    return mdf::Safe{mdf::Number(0), 0, std::string("overflow: ") + e.what()};
                 } catch (const std::exception& e) {
                     return mdf::Safe{mdf::Number(0), 0, e.what()};
                 }
@@ -2939,9 +2922,6 @@ private:
             ext = x;
         }
         // what the IDE shows and the generated code runs: the private function (once per service and name)
-        Target result;
-        result.name = "result";
-        result.path = {result.name};
         auto& pf = functions_[{svc_->name, name}];
         if (pf.name.empty()) {
             pf.service = svc_->name;
@@ -2957,21 +2937,11 @@ private:
             }();
             pf.type = ty;
             pf.ir = prog->to_string();
-            // the private function: its code with generic register names
-            std::vector<Expr> params;
-            for (std::size_t i = 0; i < e.kids.size(); ++i) {
-                Expr x;
-                x.kind = Expr::Kind::target;
-                x.target.name = "a" + std::to_string(i);
-                x.target.path = {x.target.name};
-                params.push_back(x);
-            }
-            const Compiled code = to_while(*prog, m, cert, "", params, result);
-            pf.code = code.text;
+            // the private function: structured recursive While (its matches, its calls), and native
+            // C++ for the generated projects -- no encoding of its values into one number
             pf.structured = structured_while(*prog, name);
+            pf.code = pf.structured;
             pf.cpp = structured_cpp(*prog, "@ENTRY@");
-            pf.decl = code.decl;
-            pf.locals = code.locals;
             pf.blocks = cert.blocks;
             pf.cost = cost::show(cert.blocks);
             pf.big_o = cert.tight ? cost::theta(cert.blocks) : cost::big_o(cert.blocks);

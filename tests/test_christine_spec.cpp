@@ -13,6 +13,7 @@
 
 #include "christine/christine.hpp"
 #include "spec/christine.hpp"
+#include "spec/christine_rt.hpp"
 #include "spec/spec.hpp"
 
 using namespace spec;
@@ -78,6 +79,20 @@ Run run(const christine::Env& env, const std::string& f, const std::vector<long 
     chr::BlockMachine bm(m);
     auto [v, steps] = bm.run(as);
     check(v == ref, f + ": the machine computes what the reference semantics computes");
+    // the services' runtime (machine words, shared data), with the prelude's operations as the
+    // machine's and as the program defines them: the same value, in no more steps than the blocks
+    {
+        const mdf::Number want = chr::value_of(p, p.result_ind, ref);
+        for (bool natives : {true, false}) {
+            chr::rt::Runtime rtm(p, natives);
+            std::vector<chr::rt::Val> vs;
+            for (std::size_t i = 0; i < args.size(); ++i) vs.push_back(rtm.of_number(mdf::Number(args[i]), i < p.param_inds.size() ? p.param_inds[i] : -1));
+            chr::rt::Stats st;
+            const mdf::Number got = rtm.to_number(rtm.run(vs, &st), p.result_ind);
+            check(got == want, f + ": the runtime computes it (" + got.to_string() + ", natives " + (natives ? "on" : "off") + ")");
+            check(st.steps <= steps, f + ": the runtime's " + std::to_string(st.steps) + " steps within the machine's " + std::to_string(steps));
+        }
+    }
     Run r{v, steps, amb::cost::eval(c.blocks, at)};
     check(static_cast<double>(steps) <= r.bound, f + ": " + std::to_string(steps) + " steps within the certified " + std::to_string(r.bound) +
                                                      " (" + amb::cost::show(c.blocks) + ")");
@@ -516,11 +531,60 @@ void test_records(const std::string& dir) {
     check(finite, "a constant certified bound needs no symbolic argument");
 }
 
+/// The services' runtime: 64-bit words with overflow inadmissible, natives, recursion deeper than
+/// the host's stack, shared nodes taken apart without copying, Data.Float
+void test_runtime() {
+    auto c = module("Module R.\nImport Data.Float.\n"
+                    "Fixpoint upto (n : nat) : list nat := match n with | Zero => nil nat | Succ k => cons nat k (upto k) end.\n"
+                    "Fixpoint total (l : list nat) : nat := match l with | nil => Zero | cons x xs => plus x (total xs) end.\n"
+                    "Definition sum_upto (n : nat) : nat := total (upto n).\n"
+                    "Definition next (n : nat) : nat := Succ n.\n"
+                    "Definition square (n : nat) : nat := mult n n.\n"
+                    "Definition add64 (a : float) (b : float) : float := fadd binary64 RNE a b.\n");
+    auto one = [&](const std::string& f, std::vector<mdf::Number> xs, chr::rt::Stats* st = nullptr) {
+        const chr::Program p = chr::extract(c.env, f, xs.size());
+        chr::rt::Runtime r(p);
+        std::vector<chr::rt::Val> vs;
+        for (std::size_t i = 0; i < xs.size(); ++i) {
+            const int ind = i < p.param_inds.size() ? p.param_inds[i] : -1;
+            const std::string type = ind >= 0 ? p.inds[static_cast<std::size_t>(ind)].name : "";
+            vs.push_back(r.of_number(mdf::christine_value(xs[i], type.substr(type.rfind('.') == std::string::npos ? 0 : type.rfind('.') + 1)), ind));
+        }
+        return r.to_number(r.run(vs, st), p.result_ind);
+    };
+    const mdf::Number max(mdf::BigInt::parse("9223372036854775807"));
+    check(one("next", {mdf::Number(41)}) == mdf::Number(42), "Succ 41 = 42");
+    bool overflow = false;
+    try {
+        one("next", {max});
+    } catch (const chr::rt::Overflow&) {
+        overflow = true;
+    }
+    check(overflow, "Succ (2^63 - 1): an overflow");
+    overflow = false;
+    try {
+        one("square", {mdf::Number(3037000500LL)});
+    } catch (const chr::rt::Overflow&) {
+        overflow = true;
+    }
+    check(overflow, "3037000500 * 3037000500: an overflow");
+    check(one("square", {mdf::Number(3037000499LL)}) == mdf::Number(mdf::BigInt::parse("9223372030926249001")), "3037000499^2 fits");
+    // a list of a million, built and summed: deeper than the host's stack, in memory
+    chr::rt::Stats st;
+    check(one("sum_upto", {mdf::Number(1000000)}, &st) == mdf::Number(499999500000LL), "sum_upto 10^6 = 499999500000");
+    check(st.max_depth >= 1000000 && st.natives == 1000000, "a million activations deep, plus as the machine's (" + std::to_string(st.natives) + ")");
+    check(st.moved >= 1000000, "each node of the list taken apart without a copy (" + std::to_string(st.moved) + " moved)");
+    // binary64, as the processor computes it
+    const mdf::Safe s = mdf::number_value(one("add64", {mdf::Number::real(0.1), mdf::Number::real(0.2)}));
+    check(s.admissible && s.value.to_double() == 0.1 + 0.2, "0.1 + 0.2 = 0.30000000000000004 (" + s.value.to_string() + ")");
+}
+
 int main(int argc, char** argv) {
     const std::string dir = argc > 1 ? argv[1] : "examples/specs";
     christine::with_big_stack([&] {
         if (!getenv("ONLY") || std::string(getenv("ONLY")) == "nat") test_nat();
         if (!getenv("ONLY") || std::string(getenv("ONLY")) == "structures") test_structures();
+        if (!getenv("ONLY") || std::string(getenv("ONLY")) == "runtime") test_runtime();
         if (!getenv("ONLY") || std::string(getenv("ONLY")) == "theta") test_theta();
         if (!getenv("ONLY") || std::string(getenv("ONLY")) == "refusals") test_refusals();
         if (!getenv("ONLY") || std::string(getenv("ONLY")) == "spec") test_specification();

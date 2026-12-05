@@ -18,6 +18,7 @@
 #include <cstddef>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <string>
 #include <variant>
 
@@ -144,6 +145,9 @@ struct Extern {
     std::size_t arity = 0;
     std::function<Safe(const std::vector<Number>&)> apply;
     bool natural = true;  ///< its results are naturals (abstractly, [0, +inf))
+    /// its results lie in [lo, hi] (abstractly; nullopt: by `natural`) -- a Christine function's
+    /// Peano result is a 64-bit word, [0, 2^63 - 1]
+    std::optional<std::pair<Rational, Rational>> range;
     /// the cost of a call on these arguments (the steps of its own machine), added to the step's
     std::function<std::size_t(const std::vector<Number>&)> cost;
     /// The operations on structured values (mdf/data.hpp) are externs too, of one step each:
