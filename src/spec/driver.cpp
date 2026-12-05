@@ -41,6 +41,7 @@
 #include "onto/services.hpp"
 #include "onto/similarity.hpp"
 #include "spec/spec.hpp"
+#include "spec/bitprecise.hpp"
 #include "spec/machine_ops.hpp"
 #include "spec/latex.hpp"
 #include "ambient/deadcode.hpp"
@@ -1365,6 +1366,7 @@ std::string Report::to_string() const {
     o << "  composed: " << (composed ? "yes" : "no") << "\n";
     o << "  contracts: " << (verified ? "all proven" : "NOT all proven") << "\n";
     for (const auto& u : unproven) o << "    unproven: " << u << "\n";
+    for (const auto& u : bitprecise) o << "    " << u << "\n";
     o << "  deadlock-free: " << (deadlock_free ? "yes" : "no") << "\n";
     if (states) {
         o << "  runs of the intents: " << states << " states, " << transitions << " transitions";
@@ -1973,7 +1975,43 @@ Report run_checked(const Specification& spec, const RunOptions& opt) {
 
     std::vector<std::string> all;
     for (const auto& i : spec.intents) all.push_back(i.name);
-    const A::CompileOptions copt{spec.automatic_sync ? A::SyncPolicy::automatic : A::SyncPolicy::none};
+    A::CompileOptions copt{spec.automatic_sync ? A::SyncPolicy::automatic : A::SyncPolicy::none};
+    if (opt.obligation_seconds > 0)
+        // (each obligation decided once: the measured runs compile the architecture again)
+        copt.decider = [&opt, cache = std::make_shared<std::map<std::string, A::ObligationAnswer>>()](const A::ObligationQuery& q) {
+            const std::string key = q.report->function + "|" + std::to_string(q.open->label) + "|" +
+                                    (q.open->var ? std::to_string(*q.open->var) : mdf::to_source(*q.open->operand)) + "|" + q.open->required.to_string();
+            if (auto it = cache->find(key); it != cache->end()) return it->second;
+            // the function's program as 64-bit words, the obligation as a reachability question
+            bitprecise::ProgramQuestion pq;
+            pq.program = q.report->program.get();
+            pq.words = q.report->words;
+            for (const auto& [x, in] : q.report->contract.inputs)
+                if (!q.report->havoc.contains(x)) pq.inputs[x] = in.range;
+            for (nat x : q.report->havoc) {
+                auto it = q.report->contract.inputs.find(x);
+                pq.havoc[x] = it != q.report->contract.inputs.end() ? it->second.range : Interval::top();
+            }
+            pq.label = q.open->label;
+            pq.var = q.open->var;
+            pq.operand = q.open->operand;
+            pq.required = q.open->required;
+            pq.name = q.name;
+            bitprecise::Options bo;
+            bo.timeout = opt.obligation_seconds;
+            const auto r = bitprecise::decide_program(pq, bo);
+            A::ObligationAnswer a;
+            if (r.answer == bitprecise::Result::Answer::unsatisfiable && r.certified) {
+                a.proven = true;
+                a.note = "proven bit-precisely by " + r.engine + " (" + r.certificate + ")";
+            } else if (r.answer == bitprecise::Result::Answer::satisfiable && r.certified) {
+                a.note = "violated: " + r.certificate;
+            } else {
+                a.note = "not decided bit-precisely: " + r.reason;
+            }
+            (*cache)[key] = a;
+            return a;
+        };
 
     // deployment: build, resolve the probes (statically), lower
     S::ServiceArchitecture s(*emb);
@@ -2059,6 +2097,7 @@ Report run_checked(const Specification& spec, const RunOptions& opt) {
         if (!r.verified) rep.verified = false;
         for (const auto& it : r.obligations)
             if (!it.proven) rep.unproven.push_back(r.function + ": " + it.what);
+            else if (it.what.find(" -- proven bit-precisely") != std::string::npos) rep.bitprecise.push_back(r.function + ": " + it.what);
     }
 
     // the compiled system, in LaTeX (the IDE)

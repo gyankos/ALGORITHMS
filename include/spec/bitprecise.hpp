@@ -40,6 +40,9 @@
 #include <vector>
 
 #include "spec/declare.hpp"
+#include "mdf/program.hpp"
+#include <functional>
+#include <optional>
 
 namespace spec::bitprecise {
 
@@ -75,5 +78,26 @@ struct Result {
 };
 
 Result decide(const declare::Graph& g, const Options& o = {});
+
+/// An obligation of a function the interval analysis did not prove, asked bit-precisely: can a
+/// value at `label` fall outside `required`?  The function's program (spec/mdf) becomes a
+/// transition system of 64-bit words -- its control one-hot, each INTEGER variable a latch, each
+/// block one step (or none: a stutter) --, its arithmetic exact (+, -, ·, negation, abs, min, max,
+/// int64's saturation, the comparisons) in words wide enough not to overflow; the same engines as
+/// decide() answer, with the same certificates (LRAT proofs; a counterexample replayed by the
+/// interpreter of mdf, from its inputs).  A program with anything else (a DOUBLE, a division, a
+/// function, a structured value, an external call) is not encoded: unknown, with the reason.
+struct ProgramQuestion {
+    const mdf::Program* program = nullptr;
+    std::map<mdf::nat, Interval> inputs;  ///< the variables given at the start: their ranges
+    std::map<mdf::nat, Interval> havoc;   ///< written by others at any time: any value of their range at each step
+    std::set<mdf::nat> words;             ///< the INTEGER variables (64-bit words)
+    mdf::nat label = 0;
+    std::optional<mdf::nat> var;          ///< an assignment's obligation: the value stored at `label`
+    std::optional<mdf::Expr> operand;     ///< an operation's: the exact value of this expression there
+    Interval required;
+    std::function<std::string(mdf::nat)> name;  ///< for the counterexample
+};
+Result decide_program(const ProgramQuestion& q, const Options& o = {});
 
 }  // namespace spec::bitprecise

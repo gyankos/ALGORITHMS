@@ -605,7 +605,7 @@ std::optional<Interval> machine_range(mdf::Machine m) {
     return std::nullopt;
 }
 
-std::vector<FunctionReport> Architecture::verify(const mdf::MathConfig& math, SyncPolicy sync) const {
+std::vector<FunctionReport> Architecture::verify(const mdf::MathConfig& math, SyncPolicy sync, const ObligationDecider& decider_) const {
     validate();
     // a function without an output contract: its result as its own analysis bounds it, assumed at
     // its calls; each pass assumes what the previous one proved (sound at every pass), so a chain of
@@ -618,6 +618,24 @@ std::vector<FunctionReport> Architecture::verify(const mdf::MathConfig& math, Sy
         if (next == inferred) break;
         inferred = std::move(next);
     }
+    // the obligations the intervals left open, asked to the decision procedure (bit-precise)
+    if (decider_)
+        for (auto& fr : out) {
+            for (const auto& o : fr.open) {
+                ObligationQuery q{&fr, &o, [this](nat x) { return x < regs_.size() ? regs_[x].name : "x" + std::to_string(x); }};
+                const ObligationAnswer a = decider_(q);
+                auto& it = fr.obligations[o.item];
+                if (a.proven) it.proven = true;
+                if (!a.note.empty()) it.what += " -- " + a.note;
+            }
+            // what is still unproven
+            std::set<std::string> still;
+            for (const auto& o : fr.open)
+                if (!fr.obligations[o.item].proven) still.insert(o.key);
+            for (const auto& o : fr.open)
+                if (!still.contains(o.key)) fr.unproven.erase(o.key);
+            fr.verified = std::all_of(fr.obligations.begin(), fr.obligations.end(), [](const FunctionReport::Item& i) { return i.proven; });
+        }
     return out;
 }
 
@@ -734,6 +752,7 @@ std::vector<FunctionReport> Architecture::verify_pass(const mdf::MathConfig& mat
                 if (!o.proven) {
                     fr.verified = false;
                     if (t.key.count(o.var)) fr.unproven.insert(t.key[o.var]);
+                    fr.open.push_back({fr.obligations.size(), t.key.count(o.var) ? t.key[o.var] : "", o.label, o.var, std::nullopt, o.required});
                 }
                 fr.obligations.push_back(std::move(it));
             }
@@ -743,6 +762,34 @@ std::vector<FunctionReport> Architecture::verify_pass(const mdf::MathConfig& mat
                 if (!o.proven) {
                     fr.verified = false;
                     fr.unproven.insert("op:" + std::to_string(o.label) + ":" + src);
+                    // the operation itself: the int64(…) of the block whose argument is `src`
+                    std::optional<Expr> op;
+                    std::function<void(const Expr&)> find = [&](const Expr& e) {
+                        if (op) return;
+                        if (const auto* a = std::get_if<Expr::App>(&e.node())) {
+                            if (!a->ext && (a->fn == mdf::Fn::int64 || a->fn == mdf::Fn::binary64) && a->args.size() == 1 && mdf::to_source(a->args[0]) == src)
+                                op = e;
+                            for (const auto& k : a->args) find(k);
+                        } else if (const auto* v = std::get_if<Expr::Val>(&e.node())) {
+                            find(v->lhs);
+                            find(v->rhs);
+                        }
+                    };
+                    std::function<void(const mdf::BExpr&)> findb = [&](const mdf::BExpr& b) {
+                        const auto& n = b.node();
+                        if (const auto* x = std::get_if<mdf::BExpr::Not>(&n)) findb(x->arg);
+                        else if (const auto* x = std::get_if<mdf::BExpr::BVal>(&n)) {
+                            findb(x->lhs);
+                            findb(x->rhs);
+                        } else if (const auto* x = std::get_if<mdf::BExpr::AVal>(&n)) {
+                            find(x->lhs);
+                            find(x->rhs);
+                        }
+                    };
+                    const mdf::Block& blk = prog.get_lth(o.label);
+                    if (const auto* a = std::get_if<mdf::AAssign>(&blk)) find(a->value);
+                    else if (const auto* b = std::get_if<mdf::ABVal>(&blk)) findb(b->cond);
+                    if (op) fr.open.push_back({fr.obligations.size(), "op:" + std::to_string(o.label) + ":" + src, o.label, std::nullopt, op, o.required});
                 }
                 fr.obligations.push_back(std::move(it));
             }
@@ -757,6 +804,13 @@ std::vector<FunctionReport> Architecture::verify_pass(const mdf::MathConfig& mat
             }
             for (const auto& [label, msg] : rep.warnings)
                 if (!havoc_labels.contains(label)) fr.warnings.push_back("block " + std::to_string(label) + ": " + msg);
+            if (!fr.open.empty()) {
+                fr.program = std::make_shared<const mdf::Program>(prog);
+                fr.contract = t.contract;
+                fr.havoc = t.havoc_sources;
+                for (nat x : prog.FV())
+                    if (x >= regs_.size() || regs_[x].machine == mdf::Machine::int64) fr.words.insert(x);
+            }
             out.push_back(std::move(fr));
         }
     return out;
@@ -1417,7 +1471,7 @@ Compiled Architecture::compile(const CompileOptions& opt) const {
     Compiled out;
     out.regs = regs_;
     for (const Client& cl : clients_) out.clients.push_back(cl.name);
-    out.reports = verify(opt.math, opt.sync);
+    out.reports = verify(opt.math, opt.sync, opt.decider);
     Compiler c{*this, opt, out, {}, {}, {}, {}, {}, {}, 0};
     c.run();
     if (opt.deadlock_check) {

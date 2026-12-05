@@ -27,6 +27,11 @@ if (divided == 1) { mean := q; } else { mean := 0; }
   for the pair. An application that is defined for every value of its other arguments is total,
   and written as any other: a division or a remainder by a nonzero constant (`x / 2`,
   `mod(i, 3)`), a power to a natural constant (`pow(x, 2)`).
+* `x` may be read only where `ok` is known to be 1: on the true branch of `ok == 1` (or
+  `ok != 0`, `ok > 0`, `ok >= 1`, alone or in a conjunction), on the false branch of `ok == 0`, and
+  after them until `ok` or `x` is assigned again. A forward dataflow analysis checks every read of
+  `x` when the specification is read; branches join conservatively (what both say), loops to a
+  fixpoint. A read where `ok` may be 0 is refused, naming the variable and the test missing.
 * Where the function is undefined, `x` is its **safe value** (the one Lean's Mathlib uses for its
   total functions) and `ok` is 0; nothing else happens — the program decides. The same holds in the
   simulation, the interval analysis (which needs no domain obligation there: `ok` reports it) and

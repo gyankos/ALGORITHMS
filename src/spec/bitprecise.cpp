@@ -17,6 +17,7 @@
 
 #include "fpu.hpp"
 #include "spec/lrat.hpp"
+#include "mdf/eval.hpp"
 
 #include <cadical.hpp>
 
@@ -615,6 +616,12 @@ std::pair<pid_t, int> start_ic3(const System& s) {
 
 }  // namespace
 
+namespace {
+/// a satisfiable answer's check: the run replayed (by the front end that built the system)
+using CertifyRun = std::function<std::optional<std::string>(const Result&, std::string&)>;
+Result engines(const System& s, const Options& o, const CertifyRun& certify_sat);
+}  // namespace
+
 Result decide(const declare::Graph& g, const Options& o) {
     Result res;
     if (g.empty()) {
@@ -633,7 +640,12 @@ Result decide(const declare::Graph& g, const Options& o) {
         res.reason = why;
         return res;
     }
-    const System& s = *sys;
+    return engines(*sys, o, [&](const Result& r, std::string& why) { return certify_run(g, o, r, why); });
+}
+
+namespace {
+Result engines(const System& s, const Options& o, const CertifyRun& certify_sat) {
+    Result res;
     // one time budget for the whole decision -- the engines, IC3 among them, and the certificates
     const auto start = std::chrono::steady_clock::now();
     const std::optional<std::chrono::steady_clock::time_point> deadline =
@@ -694,7 +706,18 @@ Result decide(const declare::Graph& g, const Options& o) {
                             out.real_values.push_back(std::move(reals));
                         }
                 }
-                out.depth = out.trace.size();
+                if (s.edges.empty()) {
+                    // a program: its variables at each step, from the first (the inputs)
+                    for (std::size_t t = 0; t <= k; ++t) {
+                        std::map<std::string, long long> vals;
+                        for (const auto& x : s.vars) vals[x] = u.read(t, s.value.at(x));
+                        vals["__idle"] = u.solver.val(u.lit(t, s.idle)) > 0 ? 1 : 0;
+                        out.values.push_back(std::move(vals));
+                    }
+                    out.depth = k;
+                } else {
+                    out.depth = out.trace.size();
+                }
                 out.reason = "a run of " + std::to_string(out.depth) + " steps, with machine values";
                 finish(std::move(out));
                 return;
@@ -826,7 +849,7 @@ Result decide(const declare::Graph& g, const Options& o) {
     if (o.certify && res.answer != Result::Answer::unknown) {
         std::string why;
         std::optional<std::string> cert;
-        if (res.answer == Result::Answer::satisfiable) cert = certify_run(g, o, res, why);
+        if (res.answer == Result::Answer::satisfiable) cert = certify_sat(res, why);
         else if (res.engine == "k-induction") {
             // the proofs the engines derived, checked as they were derived: no second solve
             if (!base_proof.ok) why = "the base's proof does not check: " + base_proof.error;
@@ -845,6 +868,378 @@ Result decide(const declare::Graph& g, const Options& o) {
         }
     }
     return res;
+}
+}  // namespace
+
+}  // namespace spec::bitprecise
+
+// ================================================================ a function's program
+
+namespace spec::bitprecise {
+
+namespace {
+
+struct Unsupported : std::runtime_error {
+    using std::runtime_error::runtime_error;
+};
+
+constexpr unsigned WORD = 64, WIDEST = 520;
+
+/// the control of a statement: each block's label and its successors (true, false for a test)
+struct Control {
+    struct Node {
+        enum class K { assign, test, skip } k = K::skip;
+        mdf::nat var = 0;
+        std::optional<mdf::Expr> value;
+        std::optional<mdf::BExpr> cond;
+        mdf::nat next = 0, other = 0;  ///< 0: the end
+    };
+    std::map<mdf::nat, Node> nodes;
+    mdf::nat init = 0;
+
+    static mdf::nat first(const mdf::IdxStm& s) {
+        const auto& n = s.node();
+        if (auto a = std::get_if<mdf::IdxStm::Assign>(&n)) return a->label;
+        if (auto k = std::get_if<mdf::IdxStm::Skip>(&n)) return k->label;
+        if (auto c = std::get_if<mdf::IdxStm::Concat>(&n)) return first(c->first);
+        if (auto i = std::get_if<mdf::IdxStm::Ifte>(&n)) return i->label;
+        return std::get<mdf::IdxStm::While>(n).label;
+    }
+    void build(const mdf::IdxStm& s, mdf::nat next) {
+        const auto& n = s.node();
+        if (auto a = std::get_if<mdf::IdxStm::Assign>(&n)) {
+            Node x;
+            x.k = Node::K::assign;
+            x.var = a->var;
+            x.value = a->value;
+            x.next = next;
+            nodes[a->label] = x;
+        } else if (auto k = std::get_if<mdf::IdxStm::Skip>(&n)) {
+            Node x;
+            x.next = next;
+            nodes[k->label] = x;
+        } else if (auto c = std::get_if<mdf::IdxStm::Concat>(&n)) {
+            build(c->first, first(c->second));
+            build(c->second, next);
+        } else if (auto i = std::get_if<mdf::IdxStm::Ifte>(&n)) {
+            Node x;
+            x.k = Node::K::test;
+            x.cond = i->cond;
+            x.next = first(i->then_branch);
+            x.other = first(i->else_branch);
+            nodes[i->label] = x;
+            build(i->then_branch, next);
+            build(i->else_branch, next);
+        } else {
+            const auto& w = std::get<mdf::IdxStm::While>(n);
+            Node x;
+            x.k = Node::K::test;
+            x.cond = w.cond;
+            x.next = first(w.body);
+            x.other = next;
+            nodes[w.label] = x;
+            build(w.body, w.label);
+        }
+    }
+};
+
+const mdf::Rational& int64_min() {
+    static const mdf::Rational r(mdf::BigInt(std::numeric_limits<long long>::min()));
+    return r;
+}
+const mdf::Rational& int64_max() {
+    static const mdf::Rational r(mdf::BigInt(std::numeric_limits<long long>::max()));
+    return r;
+}
+
+/// the exact value of an expression, as a signed word of its own width
+struct Encoder {
+    Aig& A;
+    const std::map<mdf::nat, Word>& vars;
+
+    Word fit(const Word& a, unsigned w) const { return a.size() >= w ? a : Aig::sext(a, w); }
+    Word value(const mdf::Expr& e) {
+        const auto& n = e.node();
+        if (auto v = std::get_if<mdf::Expr::Var>(&n)) {
+            auto it = vars.find(v->id);
+            if (it == vars.end()) throw Unsupported("a variable that is no INTEGER (x" + std::to_string(v->id) + ")");
+            return it->second;
+        }
+        if (auto k = std::get_if<mdf::Expr::Nat>(&n)) return constant(mdf::Rational(mdf::BigInt::parse(std::to_string(k->value))));
+        if (auto k = std::get_if<mdf::Expr::Num>(&n)) {
+            auto q = k->value.exact();
+            if (!q || !q->is_integer()) throw Unsupported("a number that is no integer (" + k->value.to_string() + ")");
+            return constant(*q);
+        }
+        if (std::get_if<mdf::Expr::Const>(&n)) throw Unsupported("π or e");
+        if (auto v = std::get_if<mdf::Expr::Val>(&n)) {
+            const Word a = value(v->lhs), b = value(v->rhs);
+            if (v->op == mdf::Aop::tim) {
+                const unsigned w = static_cast<unsigned>(a.size() + b.size());
+                if (w > WIDEST) throw Unsupported("a product too wide");
+                return A.mul(fit(a, w), fit(b, w));
+            }
+            const unsigned w = static_cast<unsigned>(std::max(a.size(), b.size()) + 1);
+            return v->op == mdf::Aop::sum ? A.add(fit(a, w), fit(b, w)) : A.sub(fit(a, w), fit(b, w));
+        }
+        const auto& app = std::get<mdf::Expr::App>(n);
+        if (app.ext) throw Unsupported("an external function (" + app.ext->name + ")");
+        std::vector<Word> xs;
+        for (const auto& x : app.args) xs.push_back(value(x));
+        switch (app.fn) {
+            case mdf::Fn::add:
+            case mdf::Fn::sub: {
+                const unsigned w = static_cast<unsigned>(std::max(xs[0].size(), xs[1].size()) + 1);
+                return app.fn == mdf::Fn::add ? A.add(fit(xs[0], w), fit(xs[1], w)) : A.sub(fit(xs[0], w), fit(xs[1], w));
+            }
+            case mdf::Fn::mul: {
+                const unsigned w = static_cast<unsigned>(xs[0].size() + xs[1].size());
+                if (w > WIDEST) throw Unsupported("a product too wide");
+                return A.mul(fit(xs[0], w), fit(xs[1], w));
+            }
+            case mdf::Fn::neg: {
+                const unsigned w = static_cast<unsigned>(xs[0].size() + 1);
+                return A.negw(fit(xs[0], w));
+            }
+            case mdf::Fn::abs: {
+                const unsigned w = static_cast<unsigned>(xs[0].size() + 1);
+                const Word x = fit(xs[0], w);
+                return A.ITE(x.back(), A.negw(x), x);
+            }
+            case mdf::Fn::min:
+            case mdf::Fn::max: {
+                const unsigned w = static_cast<unsigned>(std::max(xs[0].size(), xs[1].size()));
+                const Word a = fit(xs[0], w), b = fit(xs[1], w);
+                const ALit lt = A.slt(a, b);
+                return app.fn == mdf::Fn::min ? A.ITE(lt, a, b) : A.ITE(lt, b, a);
+            }
+            case mdf::Fn::floor:
+            case mdf::Fn::ceil:
+            case mdf::Fn::round:
+            case mdf::Fn::trunc: return xs[0];  // (integers)
+            case mdf::Fn::int64: return saturate(xs[0]);
+            default: throw Unsupported(std::string("the function ") + mdf::fn_name(app.fn));
+        }
+    }
+    Word constant(const mdf::Rational& q) {
+        const unsigned w = static_cast<unsigned>(q.num().digits() * 4 + 4);  // (≥ the bits of a decimal number, and its sign)
+        if (w > WIDEST) throw Unsupported("a constant too wide");
+        return Aig::constant(q.num(), w);
+    }
+    /// x ≤ q (strict: <), x a signed word, q an integer
+    ALit le(const Word& x, const mdf::Rational& q, bool strict) {
+        const Word c = constant(q);
+        const unsigned w = static_cast<unsigned>(std::max(x.size(), c.size()) + 1);
+        return A.le0(A.sub(fit(x, w), fit(c, w)), strict);
+    }
+    ALit ge(const Word& x, const mdf::Rational& q, bool strict) {
+        const Word c = constant(q);
+        const unsigned w = static_cast<unsigned>(std::max(x.size(), c.size()) + 1);
+        return A.le0(A.sub(fit(c, w), fit(x, w)), strict);
+    }
+    /// int64's conversion of an integer: kept within the word, saturated beyond (mdf::to_machine)
+    Word saturate(const Word& x) {
+        if (x.size() <= WORD) return fit(x, WORD);
+        const ALit below = A.neg(ge(x, int64_min(), false)), above = A.neg(le(x, int64_max(), false));
+        const Word low(x.begin(), x.begin() + WORD);
+        return A.ITE(below, Aig::constant(std::numeric_limits<long long>::min(), WORD),
+                     A.ITE(above, Aig::constant(std::numeric_limits<long long>::max(), WORD), low));
+    }
+    /// x within an interval (its integer points)
+    ALit within(const Word& x, const Interval& r) {
+        ALit in = Aig::T;
+        if (r.lo().finite()) in = A.AND(in, ge(x, r.lo().open ? r.lo().value.floor() + mdf::BigInt(1) : r.lo().value.ceil(), false));
+        if (r.hi().finite()) in = A.AND(in, le(x, r.hi().open ? r.hi().value.ceil() - mdf::BigInt(1) : r.hi().value.floor(), false));
+        return in;
+    }
+    ALit cond(const mdf::BExpr& be) {
+        const auto& n = be.node();
+        if (std::holds_alternative<mdf::BExpr::TT>(n)) return Aig::T;
+        if (std::holds_alternative<mdf::BExpr::FF>(n)) return Aig::F;
+        if (auto x = std::get_if<mdf::BExpr::Not>(&n)) return A.neg(cond(x->arg));
+        if (auto x = std::get_if<mdf::BExpr::BVal>(&n)) {
+            const ALit l = cond(x->lhs), r = cond(x->rhs);
+            return x->op == mdf::Bop::aand ? A.AND(l, r) : A.OR(l, r);
+        }
+        const auto& c = std::get<mdf::BExpr::AVal>(n);
+        const Word a = value(c.lhs), b = value(c.rhs);
+        const unsigned w = static_cast<unsigned>(std::max(a.size(), b.size()) + 1);
+        const Word d = A.sub(fit(a, w), fit(b, w));  // a - b, exact
+        switch (c.op) {
+            case mdf::Rop::Lt: return A.le0(d, true);
+            case mdf::Rop::Le: return A.le0(d, false);
+            case mdf::Rop::Gt: return A.neg(A.le0(d, false));
+            case mdf::Rop::Ge: return A.neg(A.le0(d, true));
+            case mdf::Rop::Eq: return A.is_zero(d);
+            case mdf::Rop::Ne: return A.neg(A.is_zero(d));
+        }
+        return Aig::F;
+    }
+};
+
+/// the subexpression `e` of the block, if it is in it (an operation's obligation)
+bool contains(const mdf::Expr& in, const mdf::Expr& e) {
+    if (in == e) return true;
+    const auto& n = in.node();
+    if (auto v = std::get_if<mdf::Expr::Val>(&n)) return contains(v->lhs, e) || contains(v->rhs, e);
+    if (auto a = std::get_if<mdf::Expr::App>(&n))
+        for (const auto& x : a->args)
+            if (contains(x, e)) return true;
+    return false;
+}
+bool contains(const mdf::BExpr& in, const mdf::Expr& e) {
+    const auto& n = in.node();
+    if (auto x = std::get_if<mdf::BExpr::Not>(&n)) return contains(x->arg, e);
+    if (auto x = std::get_if<mdf::BExpr::BVal>(&n)) return contains(x->lhs, e) || contains(x->rhs, e);
+    if (auto x = std::get_if<mdf::BExpr::AVal>(&n)) return contains(x->lhs, e) || contains(x->rhs, e);
+    return false;
+}
+
+}  // namespace
+
+Result decide_program(const ProgramQuestion& q, const Options& o) {
+    Result res;
+    if (!q.program) throw std::invalid_argument("no program");
+    Control ctl;
+    ctl.build(q.program->labelled(), 0);
+    ctl.init = Control::first(q.program->labelled());
+    auto at = ctl.nodes.find(q.label);
+    if (at == ctl.nodes.end()) {
+        res.reason = "no block " + std::to_string(q.label);
+        return res;
+    }
+    System s;
+    Aig& A = s.a;
+    std::vector<mdf::nat> labels;
+    for (const auto& [l, n] : ctl.nodes) labels.push_back(l);
+    try {
+        // latches first (the AIG's numbering): the control (one-hot; the end is none of them), the
+        // first step's flag, the INTEGER variables
+        std::map<mdf::nat, ALit> pc;
+        for (mdf::nat l : labels) {
+            pc[l] = A.latch();
+            A.latches.back().reset = l == ctl.init ? Aig::T : Aig::F;
+        }
+        const ALit first = A.latch();
+        A.latches.back().reset = Aig::T;
+        A.latches.back().next = Aig::F;
+        std::map<mdf::nat, Word> vars;
+        for (mdf::nat x : q.words) {
+            const std::string name = q.name ? q.name(x) : "x" + std::to_string(x);
+            s.vars.push_back(name);
+            vars[x] = A.latches_word(WORD);
+            s.value[name] = vars[x];
+            if (!q.inputs.contains(x) && !q.havoc.contains(x))
+                for (ALit b : vars[x]) A.latches[(b >> 1) - 1].reset = Aig::F;  // (unset: 0, as read before written)
+        }
+        s.idle = A.input();
+        std::map<mdf::nat, Word> fresh;  // a havoc variable's value at the next step
+        for (const auto& [x, r] : q.havoc)
+            if (vars.contains(x)) fresh[x] = A.inputs_word(WORD);
+        Encoder E{A, vars};
+        // the inputs within their ranges at the first step; a havoc variable's within its range always
+        for (const auto& [x, r] : q.inputs)
+            if (vars.contains(x)) A.constraints.push_back(A.OR(A.neg(first), E.within(vars[x], r)));
+        for (const auto& [x, w] : fresh) A.constraints.push_back(E.within(w, q.havoc.at(x)));
+        for (const auto& [x, r] : q.havoc)
+            if (vars.contains(x)) A.constraints.push_back(A.OR(A.neg(first), E.within(vars[x], r)));
+        // the step: the block at the control runs (unless idle)
+        std::map<mdf::nat, std::vector<std::pair<ALit, Word>>> writes;  // var ↦ (when, value)
+        std::map<mdf::nat, std::vector<ALit>> into;                     // label ↦ when the control moves there
+        for (const auto& [l, n] : ctl.nodes) {
+            const ALit go = A.AND(pc[l], A.neg(s.idle));
+            if (n.k == Control::Node::K::assign) {
+                if (!vars.contains(n.var)) throw Unsupported("an assignment to a variable that is no INTEGER (x" + std::to_string(n.var) + ")");
+                writes[n.var].emplace_back(go, E.saturate(E.value(*n.value)));
+                if (n.next) into[n.next].push_back(go);
+            } else if (n.k == Control::Node::K::test) {
+                const ALit c = E.cond(*n.cond);
+                if (n.next) into[n.next].push_back(A.AND(go, c));
+                if (n.other) into[n.other].push_back(A.AND(go, A.neg(c)));
+            } else if (n.next) {
+                into[n.next].push_back(go);
+            }
+        }
+        for (const auto& [l, n] : ctl.nodes) {
+            auto& latch = A.latches[(pc[l] >> 1) - 1];
+            const std::vector<ALit>& in = into[l];
+            latch.next = A.OR(A.AND(s.idle, pc[l]), A.OR(in));
+        }
+        for (const auto& [x, w] : vars) {
+            Word next = fresh.contains(x) ? fresh[x] : w;
+            if (!fresh.contains(x))
+                for (const auto& [when, v] : writes[x]) next = A.ITE(when, v, next);
+            for (std::size_t i = 0; i < w.size(); ++i) A.latches[(w[i] >> 1) - 1].next = next[i];
+        }
+        // the question: at the label, the value outside what is required
+        ALit out;
+        const auto& n = at->second;
+        if (q.var) {
+            if (n.k != Control::Node::K::assign || n.var != *q.var) throw Unsupported("the obligation's block assigns another variable");
+            out = A.neg(E.within(E.saturate(E.value(*n.value)), q.required));
+        } else if (q.operand) {
+            const bool there = n.k == Control::Node::K::assign ? contains(*n.value, *q.operand) : n.k == Control::Node::K::test && contains(*n.cond, *q.operand);
+            if (!there) throw Unsupported("the operation is not in its block");
+            const auto& app = std::get_if<mdf::Expr::App>(&q.operand->node());
+            const mdf::Expr& arg = app && app->args.size() == 1 && (app->fn == mdf::Fn::int64) ? app->args[0] : *q.operand;
+            out = A.neg(E.within(E.value(arg), q.required));
+        } else {
+            throw Unsupported("no obligation");
+        }
+        A.bad = A.AND(pc[q.label], out);
+    } catch (const Unsupported& e) {
+        res.reason = std::string("beyond the bit-precise encoding of programs: ") + e.what();
+        return res;
+    }
+    // a counterexample is replayed by mdf's own interpreter, from its inputs, step by step
+    auto replay = [&](const Result& r, std::string& why) -> std::optional<std::string> {
+        if (r.values.empty()) {
+            why = "no values";
+            return std::nullopt;
+        }
+        auto name = [&](mdf::nat x) { return q.name ? q.name(x) : "x" + std::to_string(x); };
+        mdf::Store st;
+        for (mdf::nat x : q.words)
+            if (q.inputs.contains(x) || q.havoc.contains(x)) st[x] = mdf::Number(r.values[0].at(name(x)));
+        mdf::nat pcl = ctl.init;
+        for (std::size_t t = 0; t < r.values.size(); ++t) {
+            for (const auto& [x, rg] : q.havoc) st[x] = mdf::Number(r.values[t].at(name(x)));
+            if (t + 1 == r.values.size()) break;
+            if (r.values[t].count("__idle") && r.values[t].at("__idle")) continue;
+            if (!pcl) break;
+            const auto& n = ctl.nodes.at(pcl);
+            if (n.k == Control::Node::K::assign) {
+                const mdf::Safe v = mdf::eval(*n.value, st);
+                st[n.var] = mdf::to_machine(v.value, mdf::Machine::int64).value;
+                pcl = n.next;
+            } else if (n.k == Control::Node::K::test) {
+                pcl = mdf::eval(*n.cond, st).value ? n.next : n.other;
+            } else {
+                pcl = n.next;
+            }
+        }
+        if (pcl != q.label) {
+            why = "the replay does not reach block " + std::to_string(q.label);
+            return std::nullopt;
+        }
+        const auto& n = ctl.nodes.at(pcl);
+        mdf::Number v;
+        if (q.var) v = mdf::to_machine(mdf::eval(*n.value, st).value, mdf::Machine::int64).value;
+        else {
+            const auto& app = std::get_if<mdf::Expr::App>(&q.operand->node());
+            v = mdf::eval(app && app->args.size() == 1 && app->fn == mdf::Fn::int64 ? app->args[0] : *q.operand, st).value;
+        }
+        const auto e = v.exact();
+        if (!e || q.required.contains(*e)) {
+            why = "the replay's value " + v.to_string() + " is within " + q.required.to_string();
+            return std::nullopt;
+        }
+        std::string inputs;
+        for (const auto& [x, rg] : q.inputs) inputs += (inputs.empty() ? "" : ", ") + name(x) + " = " + std::to_string(r.values[0].at(name(x)));
+        return "replayed by mdf's interpreter: with " + inputs + ", block " + std::to_string(q.label) + " gives " + v.to_string() +
+               ", outside " + q.required.to_string();
+    };
+    return engines(s, o, replay);
 }
 
 }  // namespace spec::bitprecise

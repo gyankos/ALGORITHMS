@@ -459,6 +459,9 @@ struct RunOptions {
     bool export_lts = false;           ///< keep the LTS of the intents in the report (Report::lts)
     /// the partial-order reduction (amb::Options::private_registers): off, every interleaving
     bool reduce = true;
+    /// an obligation the interval analysis leaves open (an INTEGER program's), decided bit-precisely
+    /// (spec/bitprecise.hpp: BMC, k-induction, IC3; certified), within this many seconds each (0: not asked)
+    double obligation_seconds = 10;
 };
 
 /// An ontology alignment, structured: concept correspondences with their field correspondences.
@@ -720,6 +723,8 @@ struct Report {
     std::vector<ServiceLink> links;                 ///< the same as `alignments`, structured
     std::vector<std::string> pruned;
     std::vector<std::string> unproven;
+    /// the obligations the intervals left open and the bit-precise decision proved (with how)
+    std::vector<std::string> bitprecise;
     std::size_t states = 0, transitions = 0, aborted = 0;
     std::vector<PathwayResult> pathways;
     std::vector<PropertyResult> properties;

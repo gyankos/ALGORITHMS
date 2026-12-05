@@ -651,6 +651,10 @@ private:
         for (const auto& [ok, line] : oks_)
             if (!tested.contains(ok))
                 throw ParseError(line, 1, "in " + f.name + ": " + ok + " is never tested -- whether the partial function was defined must decide what is done with its value");
+        if (!oks_.empty()) {
+            Guarded g;
+            guarded(f.body, g, f.name);
+        }
         return f;
     }
     // contractItem : 'requires' ID 'in' interval 'exact'? ';' | 'ensures' 'result' 'in' interval ';' | 'bounds' ID 'in' interval ';' ;
@@ -908,6 +912,159 @@ private:
             }
             check_partial(st.body, tested);
             check_partial(st.otherwise, tested);
+        }
+    }
+
+    // ---------------------------------------------------------------- x, ok := f(…): x read only where ok is 1
+    //
+    // A forward dataflow analysis of the function: at each point, the variables bound to a partial
+    // function's result (x ↦ its ok) and what the tests on the way say of each ok (1, 0, or not
+    // known).  A read of a bound x where its ok is not known to be 1 is refused; assigning x
+    // anything else unbinds it, assigning ok forgets what was known.  The tests that decide an ok:
+    // ok == 1, ok != 0, ok > 0, ok >= 1 (and their negations, on the other branch), alone or in a
+    // conjunction (on its true branch); branches join (what both say), loops to a fixpoint.
+    struct Guarded {
+        std::map<std::string, std::string> bound;  ///< x ↦ its ok
+        std::map<std::string, int> known;          ///< ok ↦ 1 or 0 (absent: not known)
+        std::string last_ok;                       ///< ok := defined(…), just before x := checked(…)
+        bool reachable = true;
+        bool operator==(const Guarded& o) const { return bound == o.bound && known == o.known && reachable == o.reachable; }
+    };
+    static Guarded join(const Guarded& a, const Guarded& b) {
+        if (!a.reachable) return b;
+        if (!b.reachable) return a;
+        Guarded r;
+        r.bound = a.bound;
+        for (const auto& [x, ok] : b.bound) r.bound.emplace(x, ok);  // (bound on one way: bound)
+        for (const auto& [ok, v] : a.known)
+            if (auto it = b.known.find(ok); it != b.known.end() && it->second == v) r.known[ok] = v;
+        return r;
+    }
+    /// what `c` (or its negation) says of the oks
+    static void refine(const Cond& c, bool truth, Guarded& g) {
+        if (c.kind == Cond::Kind::negation && c.kids.size() == 1) return refine(c.kids[0], !truth, g);
+        if (c.kind == Cond::Kind::conjunction && truth) {
+            for (const auto& k : c.kids) refine(k, true, g);
+            return;
+        }
+        if (c.kind == Cond::Kind::disjunction && !truth) {
+            for (const auto& k : c.kids) refine(k, false, g);
+            return;
+        }
+        if (c.kind != Cond::Kind::compare || c.sides.size() != 2) return;
+        const Expr *v = &c.sides[0], *k = &c.sides[1];
+        std::string op = c.op;
+        if (v->kind != Expr::Kind::target) {
+            std::swap(v, k);
+            op = op == "<" ? ">" : op == ">" ? "<" : op == "<=" ? ">=" : op == ">=" ? "<=" : op;
+        }
+        if (v->kind != Expr::Kind::target || k->kind != Expr::Kind::number) return;
+        const std::string ok = v->target.to_string();
+        bool one;  // does the test hold exactly when ok is 1 (ok being 0 or 1)?
+        const mdf::Number& n = k->value;
+        if ((op == "==" && n == mdf::Number(1)) || (op == "!=" && n.is_zero()) || (op == ">" && n.is_zero()) || (op == ">=" && n == mdf::Number(1)))
+            one = true;
+        else if ((op == "==" && n.is_zero()) || (op == "!=" && n == mdf::Number(1)) || (op == "<" && n == mdf::Number(1)) || (op == "<=" && n.is_zero()))
+            one = false;
+        else
+            return;
+        g.known[ok] = (one == truth) ? 1 : 0;
+    }
+    static void read_vars(const Expr& e, std::vector<std::string>& out) {
+        if (e.kind == Expr::Kind::target) out.push_back(e.target.to_string());
+        for (const auto& k : e.kids) read_vars(k, out);
+    }
+    static void read_vars(const Cond& c, std::vector<std::string>& out) {
+        for (const auto& x : c.sides) read_vars(x, out);
+        for (const auto& k : c.kids) read_vars(k, out);
+    }
+    static void check_reads(const std::vector<std::string>& vs, const Guarded& g, int line, const std::string& fn) {
+        if (!g.reachable) return;
+        for (const auto& x : vs) {
+            auto it = g.bound.find(x);
+            if (it == g.bound.end()) continue;
+            auto k = g.known.find(it->second);
+            if (k != g.known.end() && k->second == 1) continue;
+            throw ParseError(line, 1, "in " + fn + ": " + x + " is read where " + it->second +
+                                          " may be 0 (the partial function undefined): test " + it->second + " == 1 first");
+        }
+    }
+    static void assigned(const std::string& t, Guarded& g) {
+        g.bound.erase(t);
+        g.known.erase(t);
+    }
+    void guarded(const std::vector<Statement>& ss, Guarded& g, const std::string& fn) const {
+        for (const auto& st : ss) {
+            if (!g.reachable) return;
+            switch (st.kind) {
+                case Statement::Kind::assign: {
+                    const std::string t = st.target->to_string();
+                    const auto* ext = st.value.kind == Expr::Kind::apply ? st.value.ext.get() : nullptr;
+                    if (ext && ext->builtin == mdf::Extern::Builtin::defined) {
+                        std::vector<std::string> vs;
+                        for (const auto& k : st.value.kids) read_vars(k, vs);
+                        check_reads(vs, g, st.line, fn);
+                        assigned(t, g);
+                        g.last_ok = t;
+                        break;
+                    }
+                    std::vector<std::string> vs;
+                    read_vars(st.value, vs);
+                    check_reads(vs, g, st.line, fn);
+                    assigned(t, g);
+                    if (ext && ext->builtin == mdf::Extern::Builtin::checked && !g.last_ok.empty()) g.bound[t] = g.last_ok;
+                    g.last_ok.clear();
+                    break;
+                }
+                case Statement::Kind::ret: {
+                    std::vector<std::string> vs;
+                    read_vars(st.value, vs);
+                    check_reads(vs, g, st.line, fn);
+                    g.reachable = false;
+                    break;
+                }
+                case Statement::Kind::invoke: {
+                    std::vector<std::string> vs;
+                    if (st.invocation) {
+                        for (const auto& a : st.invocation->args) read_vars(a, vs);
+                        for (const auto& [n, a] : st.invocation->named) read_vars(a, vs);
+                    }
+                    check_reads(vs, g, st.line, fn);
+                    if (st.target) assigned(st.target->to_string(), g);
+                    break;
+                }
+                case Statement::Kind::ite: {
+                    std::vector<std::string> vs;
+                    read_vars(st.cond, vs);
+                    check_reads(vs, g, st.line, fn);
+                    Guarded t = g, e = g;
+                    refine(st.cond, true, t);
+                    refine(st.cond, false, e);
+                    guarded(st.body, t, fn);
+                    guarded(st.otherwise, e, fn);
+                    g = join(t, e);
+                    break;
+                }
+                case Statement::Kind::loop: {
+                    Guarded entry = g;
+                    for (int round = 0; round < 64; ++round) {
+                        std::vector<std::string> vs;
+                        read_vars(st.cond, vs);
+                        check_reads(vs, entry, st.line, fn);
+                        Guarded body = entry;
+                        refine(st.cond, true, body);
+                        guarded(st.body, body, fn);
+                        const Guarded next = join(g, body);
+                        if (next == entry) break;
+                        entry = next;
+                    }
+                    g = entry;
+                    refine(st.cond, false, g);
+                    break;
+                }
+                case Statement::Kind::atomic: guarded(st.body, g, fn); break;
+                default: break;
+            }
         }
     }
 

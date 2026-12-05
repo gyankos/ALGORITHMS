@@ -1180,12 +1180,42 @@ static void test_partial_functions() {
     CHECK(parse_fails_at(replace(text, "v, ok := atan2(b, a);", "v, ok := atan2(b / a, a);"), 10));
     // ok never tested
     CHECK(parse_fails_at(replace(text, "if (ok == 1) { out := v; } else { out := 9; }", "out := v;"), 10));
+    // v read where ok may be 0: on the other branch, after the test, or before it
+    CHECK(parse_fails_at(replace(text, "else { out := 9; }", "else { out := v; }"), 11));
+    CHECK(parse_fails_at(replace(text, "    return out;", "    out := v;\n    return out;"), 12));
+    CHECK(parse_fails_at(replace(text, "if (ok == 1) {", "out := v + 1;\n    if (ok == 1) {"), 11));
+    // the tests that decide ok: ok != 0, a conjunction; v assigned again is v's own
+    CHECK(spec::parse(replace(text, "if (ok == 1)", "if (ok != 0 && a > 0)")).services.size() == 1);
+    // (v := 9 where ok is 0 unbinds v there; on the join v is still bound on the other way: refused)
+    CHECK(parse_fails_at(replace(text, "if (ok == 1) { out := v; } else { out := 9; }",
+                                 "if (ok == 0) { v := 9; } else { skip; }\n    out := v;"), 12));
+    CHECK(spec::parse(replace(text, "if (ok == 1) { out := v; } else { out := 9; }",
+                              "if (ok == 0) { out := 9; } else { out := v; }")).services.size() == 1);
     // total with a constant: a division by 2, a square
     CHECK(spec::parse(replace(text, "if (ok == 1) { out := v; }", "if (ok == 1) { out := v / 2 + pow(v, 2); }")).services.size() == 1);
 }
 
+// An obligation the intervals leave open (b - a where a < b: relational) decided bit-precisely --
+// proved, with its certificate; violated (b - a alone), with a counterexample replayed
+static void test_bitprecise_obligations() {
+    const std::string text =
+        "architecture B;\nlocation L { var d : INTEGER = 0 in [0, 100]; }\nservice S at L {\n"
+        "  function f(a : INTEGER, b : INTEGER) -> INTEGER\n    requires a in [0, 100] exact;\n    requires b in [0, 100] exact;\n  {\n"
+        "    if (a < b) { d := b - a; } else { d := a - b; }\n    return d;\n  }\n}\nintent i : S.f(3, 10);\n";
+    spec::RunOptions intervals;
+    intervals.obligation_seconds = 0;
+    const auto r0 = spec::run(spec::parse(text), intervals);
+    CHECK(!r0.unproven.empty());  // the intervals alone: b - a ∈ [-99, 100]
+    const auto r = spec::run(spec::parse(text));
+    if (!r.certified) std::cerr << r.to_string();
+    CHECK(r.certified && r.unproven.empty() && !r.bitprecise.empty() && r.bitprecise[0].find("LRAT") != std::string::npos);
+    const auto bad = spec::run(spec::parse(replace(text, "if (a < b) { d := b - a; } else { d := a - b; }", "d := b - a;")));
+    CHECK(!bad.certified && !bad.unproven.empty() && bad.unproven[0].find("violated: replayed") != std::string::npos);
+}
+
 int main() {
     test_parser();
+    test_bitprecise_obligations();
     test_partial_functions();
     test_inject();
     test_certified();

@@ -71,6 +71,10 @@
 #include "ambient/cost.hpp"
 #include "ambient/data.hpp"
 #include "mdf/contract.hpp"
+#include "mdf/print.hpp"
+#include "mdf/program.hpp"
+#include <functional>
+#include <memory>
 
 namespace amb::arch {
 
@@ -174,8 +178,37 @@ struct FunctionReport {
     std::vector<std::string> warnings;
     std::set<nat> unproven_args;      ///< synthetic call-site argument variables not proven (internal use)
     std::set<std::string> unproven;   ///< "result", "bound:<x>", "arg:<site>:<i>"
+    /// what an obligation the intervals left open needs to be asked bit-precisely (Architecture::
+    /// set_obligation_decider): the function's program and contract, and per open obligation its
+    /// block and value
+    struct Open {
+        std::size_t item = 0;  ///< in `obligations`
+        std::string key;       ///< in `unproven`
+        nat label = 0;
+        std::optional<nat> var;
+        std::optional<mdf::Expr> operand;
+        Interval required;
+    };
+    std::vector<Open> open;
+    std::shared_ptr<const mdf::Program> program;
+    mdf::absint::Contract contract;
+    std::set<nat> havoc;   ///< the variables others write meanwhile
+    std::set<nat> words;   ///< the 64-bit INTEGER variables
     std::string to_string() const;
 };
+
+/// An obligation the interval analysis left open, and its answer from a decision procedure (the
+/// bit-precise one, spec/bitprecise.hpp, set by the driver: the architecture does not depend on it)
+struct ObligationQuery {
+    const FunctionReport* report = nullptr;
+    const FunctionReport::Open* open = nullptr;
+    std::function<std::string(nat)> name;
+};
+struct ObligationAnswer {
+    bool proven = false;
+    std::string note;  ///< how (proven), or the counterexample, or why it is still open
+};
+using ObligationDecider = std::function<ObligationAnswer(const ObligationQuery&)>;
 
 enum class SyncPolicy { none, automatic };
 enum class Monitoring { unproven, always, never };
@@ -189,6 +222,8 @@ struct CompileOptions {
     /// deadlock is reachable.
     bool deadlock_check = true;
     std::size_t deadlock_bound = 50000;  ///< states explored at most (beyond: a note, not an error)
+    /// obligations the intervals leave open are asked to it (none: they stay open)
+    ObligationDecider decider;
 };
 
 /// A deadlock: a reachable configuration without successors, not aborted, in
@@ -288,7 +323,9 @@ public:
 
     /// Verify every function; with SyncPolicy::automatic, as protected by the
     /// atomic regions the compiler inserts (no interference inside them).
-    std::vector<FunctionReport> verify(const mdf::MathConfig& math = {}, SyncPolicy sync = SyncPolicy::none) const;
+    /// The obligations the intervals leave open are asked to `decider` (after the last pass), if any.
+    std::vector<FunctionReport> verify(const mdf::MathConfig& math = {}, SyncPolicy sync = SyncPolicy::none,
+                                       const ObligationDecider& decider = {}) const;
     /// one pass of verify: the results of the functions without an output contract assumed as
     /// `inferred`, those this pass computes in `results`
     std::string named(const std::string& src) const;
@@ -296,6 +333,7 @@ public:
                                             std::map<std::string, Interval>& results) const;
 
     Compiled compile(const CompileOptions& opt = {}) const;
+
 
 private:
     RegisterTable regs_;
