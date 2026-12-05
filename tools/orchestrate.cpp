@@ -6,12 +6,14 @@
 // every user's computation, with the fee.
 // GNU GPL v3 or later (see COPYING).
 //
-// usage: orchestrate SPEC [--numberbatch FILE] [--max-states N] [--parametric-states N (0: none)] [--parametric-seconds S] [--keep-dead] [--parse-only] [--expand] [--json] [--deployed] [--caf DIR] [--parametric] [--requirements [--machine BITS | --exact] [--threads N] [--no-ic3] [--float 32|64] [--depth K]]
+// usage: orchestrate SPEC [--numberbatch FILE] [--max-states N] [--parametric-states N (0: none)] [--parametric-seconds S] [--keep-dead] [--parse-only] [--expand] [--json] [--deployed] [--caf DIR] [--parametric] [--requirements [--machine BITS | --exact] [--threads N] [--no-ic3] [--float 32|64] [--depth K] [--timeout S]]
 //   --requirements  only decide whether the requirements can hold together (the Reducer, then
 //                   their graph), with machine data by default (64-bit INTEGER, binary64 DOUBLE; --exact:
 //                   the exact tower); --machine BITS: with BITS-bit integers (bit-precise, BMC and
 //                   k-induction on CaDiCaL, IC3 in a child process), --threads N (0: IC3 alone),
-//                   --no-ic3, --float 32|64 (a DOUBLE: binary32 or binary64), --depth K (longest run, largest k)
+//                   --no-ic3, --float 32|64 (a DOUBLE: binary32 or binary64), --depth K (longest run, largest k),
+//                   --timeout S (seconds for each decision with machine data, every engine and its
+//                   certificate: 0 none, default 60)
 //   --expand  print the specification with its @inject "file" directives expanded
 //   --json    print what the IDE's dashboard shows (spec/ide.hpp), as JSON
 //   --deployed  print the specification as deployed: for a declarative one, the one generated
@@ -37,6 +39,7 @@ int main(int argc, char** argv) {
     bool ic3 = true;
     unsigned float_bits = 64;
     std::size_t depth = 32;
+    double timeout = 60.0;
     for (int i = 1; i < argc; ++i) {
         const std::string a = argv[i];
         if (a == "--numberbatch" && i + 1 < argc) opt.numberbatch_override = argv[++i];
@@ -57,14 +60,15 @@ int main(int argc, char** argv) {
         else if (a == "--float" && i + 1 < argc) float_bits = static_cast<unsigned>(std::strtoul(argv[++i], nullptr, 10));
         else if (a == "--threads" && i + 1 < argc) threads = static_cast<unsigned>(std::strtoul(argv[++i], nullptr, 10));
         else if (a == "--depth" && i + 1 < argc) depth = std::strtoull(argv[++i], nullptr, 10);
+        else if (a == "--timeout" && i + 1 < argc) timeout = std::strtod(argv[++i], nullptr);
         else if (file.empty() && a[0] != '-') file = a;
         else {
-            std::cerr << "usage: orchestrate SPEC [--numberbatch FILE] [--max-states N] [--parametric-states N (0: none)] [--parametric-seconds S] [--keep-dead] [--parse-only] [--expand] [--json] [--deployed] [--caf DIR] [--parametric] [--requirements [--machine BITS | --exact] [--threads N] [--no-ic3] [--float 32|64] [--depth K]]\n";
+            std::cerr << "usage: orchestrate SPEC [--numberbatch FILE] [--max-states N] [--parametric-states N (0: none)] [--parametric-seconds S] [--keep-dead] [--parse-only] [--expand] [--json] [--deployed] [--caf DIR] [--parametric] [--requirements [--machine BITS | --exact] [--threads N] [--no-ic3] [--float 32|64] [--depth K] [--timeout S]]\n";
             return 2;
         }
     }
     if (file.empty()) {
-        std::cerr << "usage: orchestrate SPEC [--numberbatch FILE] [--max-states N] [--parametric-states N (0: none)] [--parametric-seconds S] [--keep-dead] [--parse-only] [--expand] [--json] [--deployed] [--caf DIR] [--parametric] [--requirements [--machine BITS | --exact] [--threads N] [--no-ic3] [--float 32|64] [--depth K]]\n";
+        std::cerr << "usage: orchestrate SPEC [--numberbatch FILE] [--max-states N] [--parametric-states N (0: none)] [--parametric-seconds S] [--keep-dead] [--parse-only] [--expand] [--json] [--deployed] [--caf DIR] [--parametric] [--requirements [--machine BITS | --exact] [--threads N] [--no-ic3] [--float 32|64] [--depth K] [--timeout S]]\n";
         return 2;
     }
     if (deployed) {
@@ -109,6 +113,7 @@ int main(int argc, char** argv) {
         }
         o.threads = threads;
         o.ic3 = ic3;
+        o.timeout = timeout;
         o.float_bits = float_bits == 32 ? 32 : 64;
         try {
             const auto d = spec::reducer::decide(reqs, o, s.equations, 20000, depth);

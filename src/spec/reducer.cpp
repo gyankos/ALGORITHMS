@@ -1121,6 +1121,7 @@ Decided decide(const std::vector<Hml>& requirements, const Options& options, con
         bo.max_depth = max_length;
         bo.threads = options.threads;
         bo.ic3 = options.ic3;
+        bo.timeout = options.timeout;
         bo.ranges = options.ranges;
         bo.reals = options.reals;
         bo.float_bits = options.float_bits;

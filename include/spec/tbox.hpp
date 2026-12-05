@@ -62,8 +62,8 @@ public:
     std::optional<Model> consistent() const;
     /// C ⊑ D in every model of at most `bound` individuals.
     bool entails(const DLConcept& c, const DLConcept& d) const;
-    /// Every "no model of n individuals" the answers rest on was re-proved with an LRAT proof
-    /// and the proof checked (spec/lrat.hpp); a proof that does not check throws.  These count them.
+    /// Every "no model of n individuals" the answers rest on has its LRAT proof checked as the solver derives it
+    /// (spec/lrat.hpp); a proof that does not check throws.  These count them.
     std::size_t proofs() const noexcept { return proofs_; }
     std::size_t lemmas() const noexcept { return lemmas_; }
 

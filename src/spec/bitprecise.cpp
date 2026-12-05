@@ -33,6 +33,7 @@
 #include <fstream>
 #include <bit>
 #include <atomic>
+#include <memory>
 #include <chrono>
 #include <functional>
 #include <limits>
@@ -292,11 +293,18 @@ struct Unrolling {
     int T;
     std::vector<std::unordered_map<unsigned, int>> frame;  // per frame: AIG variable ↦ solver literal
     std::vector<std::vector<int>>* record = nullptr;       // every clause, for a certificate
+    /// the proof, checked as the solver derives it (spec/lrat.hpp): set when the answers are certified
+    std::unique_ptr<lrat::Online> proof;
 
-    Unrolling(const System& sys, bool from_initial, int variant, std::vector<std::vector<int>>* rec = nullptr) : s(sys), record(rec) {
+    Unrolling(const System& sys, bool from_initial, int variant, std::vector<std::vector<int>>* rec = nullptr, bool traced = false)
+        : s(sys), record(rec) {
         if (variant > 0) {  // a portfolio member: another seed and initial phase, before any clause
             solver.set("seed", variant);
             solver.set("phase", variant % 2);
+        }
+        if (traced && !rec) {
+            proof = std::make_unique<lrat::Online>();
+            proof->connect(solver);
         }
         T = ++vars;
         clause({T});
@@ -312,9 +320,16 @@ struct Unrolling {
             record->push_back(c);
             return;  // (recorded for a certificate: solved elsewhere)
         }
+        if (proof) proof->add(c);
         for (int x : c) solver.add(x);
         solver.add(0);
     }
+    void assume(int l) {
+        solver.assume(l);           // (first: leaving an answer's state resets the assumptions)
+        if (proof) proof->assume(l);
+    }
+    /// after an unsatisfiable answer: its proof, checked (ok without a proof traced: not certified)
+    lrat::Check concluded() { return proof ? proof->conclude(solver) : lrat::Check{false, 0, "no proof traced"}; }
     /// the solver literal of an AIG literal at a frame (Tseitin on demand, iteratively: the
     /// adders' carry chains are deep)
     int lit(std::size_t t, ALit a) {
@@ -391,8 +406,9 @@ struct Unrolling {
 
 struct Stop : CaDiCaL::Terminator {
     std::atomic<bool>& flag;
-    explicit Stop(std::atomic<bool>& f) : flag(f) {}
-    bool terminate() override { return flag.load(); }
+    std::optional<std::chrono::steady_clock::time_point> deadline;
+    Stop(std::atomic<bool>& f, std::optional<std::chrono::steady_clock::time_point> d) : flag(f), deadline(d) {}
+    bool terminate() override { return flag.load() || (deadline && std::chrono::steady_clock::now() > *deadline); }
 };
 
 // ================================================================ IC3ref, in a child process
@@ -430,9 +446,9 @@ aiger* to_aiger(const System& s) {
 
 // ================================================================ certificates
 
-/// The clauses re-solved by a fresh CaDiCaL writing an LRAT proof, the proof checked by
-/// spec/lrat.hpp (which shares nothing with CaDiCaL)
-lrat::Check certify_unsat(const std::vector<std::vector<int>>& cnf) { return lrat::certify(cnf); }
+/// The clauses solved by a fresh CaDiCaL, its proof checked as it is derived by spec/lrat.hpp
+/// (which shares nothing with CaDiCaL but the tracer's interface)
+lrat::Check certify_unsat(const std::vector<std::vector<int>>& cnf, double seconds) { return lrat::certify(cnf, seconds); }
 
 /// "some cube holds, or the bad state" at a frame, as clauses (y_c -> each literal of c; some y_c
 /// or bad): the negation of the invariant, which in IC3 is the property and the clauses
@@ -465,35 +481,10 @@ void no_cube(Unrolling& u, std::size_t t, const std::vector<std::vector<int>>& c
 
 std::string lemmas(const lrat::Check& c) { return std::to_string(c.lemmas) + " lemmas"; }
 
-/// k-induction's verdict at k: the base (no accepting configuration at k from the initial one --
-/// with stutters, none within k) and the step, each re-solved with an LRAT proof
-std::optional<std::string> certify_induction(const System& s, std::size_t k, std::string& why) {
-    std::vector<std::vector<int>> base, step;
-    {
-        Unrolling u(s, true, 0, &base);
-        for (std::size_t t = 1; t <= k; ++t) u.step();
-        u.clause({u.lit(k, s.a.bad)});
-    }
-    {
-        Unrolling u(s, false, 0, &step);
-        for (std::size_t t = 1; t <= k; ++t) {
-            u.step();
-            for (std::size_t i = 0; i < t; ++i) u.clause({u.differ(i, t)});
-            u.clause({-u.lit(t - 1, s.a.bad)});
-        }
-        u.clause({u.lit(k, s.a.bad)});
-    }
-    const auto b = certify_unsat(base);
-    if (!b.ok) { why = "the base's proof does not check: " + b.error; return std::nullopt; }
-    const auto st = certify_unsat(step);
-    if (!st.ok) { why = "the step's proof does not check: " + st.error; return std::nullopt; }
-    return "LRAT proofs checked: the base at " + std::to_string(k) + " (" + lemmas(b) + "), the step (" + lemmas(st) + ")";
-}
-
 /// IC3's inductive invariant -- the property (not bad) and its clauses (no cube holds; IC3's frames
 /// include the property, Bradley 2011) --: it holds initially, it is kept by every step, and it
 /// excludes the accepting configurations -- three LRAT proofs
-std::optional<std::string> certify_invariant(const System& s, const std::vector<std::vector<int>>& cubes, std::string& why) {
+std::optional<std::string> certify_invariant(const System& s, const std::vector<std::vector<int>>& cubes, double seconds, std::string& why) {
     const System is = ic3_system(s);
     for (const auto& cube : cubes)
         for (int l : cube)
@@ -521,7 +512,7 @@ std::optional<std::string> certify_invariant(const System& s, const std::vector<
     std::string out = "IC3's invariant (" + std::to_string(cubes.size()) + " clauses) checked by LRAT proofs:";
     int i = 0;
     for (const auto* cnf : {&init, &cons, &safe}) {
-        const auto c = certify_unsat(*cnf);
+        const auto c = certify_unsat(*cnf, seconds);
         if (!c.ok) {
             why = std::string("the invariant's ") + names[i] + " does not check: " + c.error;
             return std::nullopt;
@@ -643,12 +634,24 @@ Result decide(const declare::Graph& g, const Options& o) {
         return res;
     }
     const System& s = *sys;
+    // one time budget for the whole decision -- the engines, IC3 among them, and the certificates
+    const auto start = std::chrono::steady_clock::now();
+    const std::optional<std::chrono::steady_clock::time_point> deadline =
+        o.timeout > 0 ? std::optional(start + std::chrono::duration_cast<std::chrono::steady_clock::duration>(std::chrono::duration<double>(o.timeout)))
+                      : std::nullopt;
+    auto left = [&]() -> double {
+        if (!deadline) return 0;
+        return std::max(0.001, std::chrono::duration<double>(*deadline - std::chrono::steady_clock::now()).count());
+    };
 
     std::atomic<bool> done{false};
     std::mutex m;
     std::atomic<std::size_t> base_proved{0};    // BMC: no accepting state within this many steps
     std::atomic<bool> reachable{false};         // IC3: an accepting state is reachable
     std::vector<std::vector<int>> ic3_invariant;  // IC3's, when it proves
+    // the proofs checked as BMC (the base) and k-induction (the step) derived them, in memory
+    lrat::Check base_proof, step_proof;
+    std::size_t base_k = 0;
     auto finish = [&](Result r) {
         std::lock_guard<std::mutex> lock(m);
         if (done.load()) return;
@@ -661,12 +664,12 @@ Result decide(const declare::Graph& g, const Options& o) {
 
     // BMC: an accepting state within k steps (idle steps make "exactly k" mean "at most k")
     auto bmc = [&](int variant) {
-        Unrolling u(s, true, variant);
-        Stop stop(done);
+        Unrolling u(s, true, variant, nullptr, o.certify && variant == 0);
+        Stop stop(done, deadline);
         u.solver.connect_terminator(&stop);
         for (std::size_t k = 0; k <= o.max_depth && !done.load(); ++k) {
             if (k > 0) u.step();
-            u.solver.assume(u.lit(k, s.a.bad));
+            u.assume(u.lit(k, s.a.bad));
             const int r = u.solver.solve();
             if (r == 10) {
                 Result out;
@@ -697,13 +700,22 @@ Result decide(const declare::Graph& g, const Options& o) {
                 return;
             }
             if (r != 20) return;  // stopped
-            if (variant == 0) base_proved.store(k);
+            if (variant == 0) {
+                // (with idle steps, none at k means none within k: the proof of k covers the shorter)
+                if (o.certify) {
+                    lrat::Check c = u.concluded();
+                    std::lock_guard<std::mutex> lock(m);
+                    base_proof = std::move(c);
+                    base_k = k;
+                }
+                base_proved.store(k);
+            }
         }
     };
     // k-induction, the step: a simple path of k+1 configurations, the first k not accepting, the last accepting
     auto induction = [&]() {
-        Unrolling u(s, false, 0);
-        Stop stop(done);
+        Unrolling u(s, false, 0, nullptr, o.certify);
+        Stop stop(done, deadline);
         u.solver.connect_terminator(&stop);
         for (std::size_t k = 0; k <= o.max_depth && !done.load(); ++k) {
             if (k > 0) {
@@ -711,11 +723,17 @@ Result decide(const declare::Graph& g, const Options& o) {
                 for (std::size_t i = 0; i < k; ++i) u.clause({u.differ(i, k)});
                 u.clause({-u.lit(k - 1, s.a.bad)});
             }
-            u.solver.assume(u.lit(k, s.a.bad));
+            u.assume(u.lit(k, s.a.bad));
             const int r = u.solver.solve();
             if (r == 20) {
-                while (!done.load() && base_proved.load() < k) std::this_thread::sleep_for(std::chrono::milliseconds(1));
-                if (done.load()) return;
+                lrat::Check c = o.certify ? u.concluded() : lrat::Check{};
+                while (!done.load() && base_proved.load() < k && !(deadline && std::chrono::steady_clock::now() > *deadline))
+                    std::this_thread::sleep_for(std::chrono::milliseconds(1));
+                if (done.load() || base_proved.load() < k) return;
+                {
+                    std::lock_guard<std::mutex> lock(m);
+                    step_proof = std::move(c);
+                }
                 Result out;
                 out.answer = Result::Answer::unsatisfiable;
                 out.depth = k;
@@ -732,11 +750,8 @@ Result decide(const declare::Graph& g, const Options& o) {
     std::atomic<unsigned> running{0};  // the CaDiCaL engines still searching
     auto ic3_wait = [&]() {
         pollfd p{ic3.second, POLLIN, 0};
-        std::optional<std::chrono::steady_clock::time_point> deadline;
+        // (IC3 runs until an engine answers or the budget is spent: no grace period of its own)
         while (!done.load()) {
-            if (!deadline && o.threads > 0 && running.load() == 0)  // IC3 alone: no deadline
-                deadline = std::chrono::steady_clock::now() + std::chrono::duration_cast<std::chrono::steady_clock::duration>(
-                                                                   std::chrono::duration<double>(o.ic3_grace));
             if (deadline && std::chrono::steady_clock::now() > *deadline) return;
             if (poll(&p, 1, 20) <= 0) continue;
             char a = 0;
@@ -812,8 +827,15 @@ Result decide(const declare::Graph& g, const Options& o) {
         std::string why;
         std::optional<std::string> cert;
         if (res.answer == Result::Answer::satisfiable) cert = certify_run(g, o, res, why);
-        else if (res.engine == "k-induction") cert = certify_induction(s, res.depth, why);
-        else if (res.engine == "IC3, by IC3ref") cert = certify_invariant(s, ic3_invariant, why);
+        else if (res.engine == "k-induction") {
+            // the proofs the engines derived, checked as they were derived: no second solve
+            if (!base_proof.ok) why = "the base's proof does not check: " + base_proof.error;
+            else if (!step_proof.ok) why = "the step's proof does not check: " + step_proof.error;
+            else
+                cert = "LRAT proofs checked as derived: the base at " + std::to_string(base_k) + " (" + lemmas(base_proof) + "), the step at " +
+                       std::to_string(res.depth) + " (" + lemmas(step_proof) + ")";
+        } else if (res.engine == "IC3, by IC3ref")
+            cert = certify_invariant(s, ic3_invariant, deadline ? left() : 0, why);
         if (cert) {
             res.certified = true;
             res.certificate = *cert;

@@ -2,7 +2,10 @@
 // Poly-DECLARE, on HML read as LTLf; and a differential test against the automaton (every
 // reduction checked equivalent to its input, every ⊥ checked against the graph).
 // GNU GPL v3 or later (see COPYING).
+#include <atomic>
 #include <iostream>
+#include <mutex>
+#include <thread>
 #include <random>
 #include <string>
 #include <vector>
@@ -10,6 +13,7 @@
 #include "spec/declare.hpp"
 #include "spec/reducer.hpp"
 #include "spec/lrat.hpp"
+#include <cadical.hpp>
 
 #include <sstream>
 
@@ -17,7 +21,7 @@ using namespace spec;
 using reducer::Decision;
 using reducer::Verdict;
 
-static int failures = 0;
+static std::atomic<int> failures{0};
 #define CHECK(c)                                                                     \
     do {                                                                             \
         if (!(c)) {                                                                  \
@@ -181,6 +185,29 @@ static void test_lrat() {
     CHECK(!run("5 2 0 1 7 0\n6 0 5 3 4 0\n").ok);         // a hint to nothing
     // the input clauses interleaved with lemmas (as CaDiCaL writes them): 3 a lemma, the inputs 3 and 4 at 4 and 5
     CHECK(run("3 2 0 1 2 0\n6 0 3 4 5 0\n").ok);
+    // checked in memory, as the solver derives it: the clauses given, and a refutation
+    CHECK(spec::lrat::certify(cnf).ok && spec::lrat::certify(cnf).lemmas > 0);
+    CHECK(!spec::lrat::certify({{1, 2}, {-1, 2}}).ok);  // satisfiable: nothing to certify
+    {
+        // incremental, with an assumption: the core (a negated assumption) derived and checked
+        CaDiCaL::Solver s;
+        spec::lrat::Online p;
+        p.connect(s);
+        for (const auto& c : std::vector<std::vector<int>>{{-1, 2}, {-2, 3}}) {
+            p.add(c);
+            for (int x : c) s.add(x);
+            s.add(0);
+        }
+        s.assume(1);
+        p.assume(1);
+        s.assume(-3);
+        p.assume(-3);
+        CHECK(s.solve() == 20 && p.conclude(s).ok);
+        // a clause the program never gave: refused
+        s.add(-1);
+        s.add(0);
+        CHECK(p.failed());
+    }
 }
 
 static void test_machine() {
@@ -264,68 +291,95 @@ static void test_differential() {
     const std::vector<std::string> acts = {"event \"a\"", "event \"b\"", "event \"c\"", "event \"a\" where { L.x > 5 }",
                                            "event \"a\" where { L.x < 3 }"};
     std::mt19937 rng(20261204);
-    std::size_t checked = 0, unsat = 0, equivalent = 0, missed = 0, machine_agree = 0, ic3_agree = 0;
+    // the sets, drawn in order (the same 400 whatever the threads), then reduced and compared with
+    // their graphs on every core; the decisions with machine data (IC3 forks a child process: not
+    // from a process with other threads running) after, one at a time
+    struct Round {
+        std::vector<std::string> lines;
+        bool poly = false;
+        bool unsat = false, empty = false, equivalent = false, machine = false;
+    };
+    std::vector<Round> rounds(400);
     for (int round = 0; round < 400; ++round) {
-        const bool poly = round % 3 == 2;
+        Round& R = rounds[static_cast<std::size_t>(round)];
+        R.poly = round % 3 == 2;
         const bool data = round % 2 == 1;
         const std::size_t na = data ? acts.size() : 3;
-        std::vector<std::string> lines;
         const int n = 2 + static_cast<int>(rng() % 4);
         for (int i = 0; i < n; ++i) {
             const auto a = acts[rng() % na], b = acts[rng() % na];
-            if (rng() % 3 == 0) lines.push_back(un[rng() % un.size()] + "(" + a + ")");
-            else lines.push_back(bin[rng() % bin.size()] + "(" + a + ", " + b + ")");
+            if (rng() % 3 == 0) R.lines.push_back(un[rng() % un.size()] + "(" + a + ")");
+            else R.lines.push_back(bin[rng() % bin.size()] + "(" + a + ", " + b + ")");
         }
-        const auto in = reqs(lines, poly);
-        const auto o = opts(poly);
-        const auto r = reducer::reduce(in, o);
-        // the graph of the input
-        declare::Env env;
-        env.polyadic = poly;
-        Hml all{Hml::Kind::conjunction, false, {}, in, {}};
-        const Hml x = declare::expand(all, env);
-        const auto al = declare::alphabet(x, env);
-        const bool empty = declare::build(x, env, al, declare::representative_letters(al, poly)).empty();
-        ++checked;
-        if (r.verdict == Verdict::unsatisfiable) {
-            ++unsat;
-            if (!empty) {
-                std::cerr << "unsound ⊥ (" << (poly ? "polyadic" : "monadic") << "):\n";
-                for (const auto& l : lines) std::cerr << "  " << l << "\n";
+    }
+    std::mutex out;
+    std::atomic<std::size_t> next{0};
+    auto work = [&] {
+        for (std::size_t i; (i = next.fetch_add(1)) < rounds.size();) {
+            Round& R = rounds[i];
+            const auto in = reqs(R.lines, R.poly);
+            const auto o = opts(R.poly);
+            const auto r = reducer::reduce(in, o);
+            declare::Env env;
+            env.polyadic = R.poly;
+            Hml all{Hml::Kind::conjunction, false, {}, in, {}};
+            const Hml x = declare::expand(all, env);
+            const auto al = declare::alphabet(x, env);
+            R.empty = declare::build(x, env, al, declare::representative_letters(al, R.poly)).empty();
+            if (r.verdict == Verdict::unsatisfiable) {
+                R.unsat = true;
+                if (!R.empty) {
+                    std::lock_guard<std::mutex> g(out);
+                    std::cerr << "unsound ⊥ (" << (R.poly ? "polyadic" : "monadic") << "):\n";
+                    for (const auto& l : R.lines) std::cerr << "  " << l << "\n";
+                    std::cerr << r.to_string();
+                }
+                CHECK(R.empty);
+                continue;
+            }
+            R.machine = i % 8 == 0;
+            const auto res = r.verdict == Verdict::valid ? std::vector<Hml>{} : r.requirements;
+            const auto eq = reducer::equivalent(in, res, o);
+            CHECK(eq.has_value());
+            if (eq && !*eq) {
+                std::lock_guard<std::mutex> g(out);
+                std::cerr << "not equivalent (" << (R.poly ? "polyadic" : "monadic") << "):\n";
+                for (const auto& l : R.lines) std::cerr << "  " << l << "\n";
                 std::cerr << r.to_string();
             }
-            CHECK(empty);
-            continue;
+            R.equivalent = eq && *eq;
+            CHECK(!eq || *eq);
         }
-        if (empty) ++missed;  // the rules are incomplete: decide finds these
-        if (round % 8 == 0) {  // machine data agrees with exact data here (x in [0, 10]: no word limit reached)
-            reducer::Options m = o;
-            m.machine = true;
-            m.machine_bits = 16;
-            m.threads = 1 + round % 3;
-            const auto dm = reducer::decide(in, m), de = reducer::decide(in, o);
-            if (dm.decision != Decision::unknown && de.decision != Decision::unknown) {
-                CHECK(dm.decision == de.decision);
-                ++machine_agree;
-            }
-            m.threads = 0;  // IC3 alone: the same answer
-            const auto di = reducer::decide(in, m);
-            if (di.decision != Decision::unknown && dm.decision != Decision::unknown) {
-                CHECK(di.decision == dm.decision);
-                ++ic3_agree;
-            }
-            CHECK(dm.decision != Decision::satisfiable || !empty);
+    };
+    std::vector<std::thread> pool;
+    for (unsigned t = 0; t < std::max(1u, std::thread::hardware_concurrency()); ++t) pool.emplace_back(work);
+    for (auto& t : pool) t.join();
+    std::size_t checked = rounds.size(), unsat = 0, equivalent = 0, missed = 0, machine_agree = 0, ic3_agree = 0;
+    for (std::size_t round = 0; round < rounds.size(); ++round) {
+        const Round& R = rounds[round];
+        unsat += R.unsat;
+        equivalent += R.equivalent;
+        if (!R.unsat && R.empty) ++missed;  // the rules are incomplete: decide finds these
+        if (!R.machine) continue;
+        // machine data agrees with exact data here (x in [0, 10]: no word limit reached)
+        const auto in = reqs(R.lines, R.poly);
+        const auto o = opts(R.poly);
+        reducer::Options m = o;
+        m.machine = true;
+        m.machine_bits = 16;
+        m.threads = 1 + static_cast<unsigned>(round % 3);
+        const auto dm = reducer::decide(in, m), de = reducer::decide(in, o);
+        if (dm.decision != Decision::unknown && de.decision != Decision::unknown) {
+            CHECK(dm.decision == de.decision);
+            ++machine_agree;
         }
-        const auto out = r.verdict == Verdict::valid ? std::vector<Hml>{} : r.requirements;
-        const auto eq = reducer::equivalent(in, out, o);
-        CHECK(eq.has_value());
-        if (eq && !*eq) {
-            std::cerr << "not equivalent (" << (poly ? "polyadic" : "monadic") << "):\n";
-            for (const auto& l : lines) std::cerr << "  " << l << "\n";
-            std::cerr << r.to_string();
+        m.threads = 0;  // IC3 alone: the same answer
+        const auto di = reducer::decide(in, m);
+        if (di.decision != Decision::unknown && dm.decision != Decision::unknown) {
+            CHECK(di.decision == dm.decision);
+            ++ic3_agree;
         }
-        if (eq && *eq) ++equivalent;
-        CHECK(!eq || *eq);
+        CHECK(dm.decision != Decision::satisfiable || !R.empty);
     }
     std::cout << "  differential: " << checked << " random requirement sets, " << unsat << " found unsatisfiable (each confirmed by the graph), "
               << equivalent << " reductions equivalent to their input, " << missed << " unsatisfiable sets left to the graph, " << machine_agree

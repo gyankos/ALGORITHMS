@@ -150,18 +150,20 @@ public:
         : n_(n), values_(values), data_role_(data_role) {
         solver_ = std::make_unique<CaDiCaL::Solver>();
         solver_->set("quiet", 1);
+        proof_ = std::make_unique<lrat::Online>();
+        proof_->connect(*solver_);
         true_ = fresh();
         clause({true_});
     }
 
     int fresh() { return ++vars_; }
     void clause(std::vector<int> c) {
+        proof_->add(c);
         for (int l : c) solver_->add(l);
         solver_->add(0);
-        cnf_.push_back(std::move(c));
     }
-    /// every clause given, so that "no model" can be re-proved with a checked proof
-    const std::vector<std::vector<int>>& cnf() const { return cnf_; }
+    /// the solver's proof, checked as it derives it: "no model" is believed only when it checks
+    lrat::Online& proof() { return *proof_; }
     int T() const { return true_; }
     int F() const { return -true_; }
 
@@ -281,7 +283,7 @@ private:
     const std::vector<Value>& values_;
     const std::map<std::string, bool>& data_role_;
     std::unique_ptr<CaDiCaL::Solver> solver_;
-    std::vector<std::vector<int>> cnf_;
+    std::unique_ptr<lrat::Online> proof_;  ///< (after the solver: destroyed first, disconnecting itself)
     int vars_ = 0, true_ = 0;
     std::map<std::string, std::vector<int>> atoms_, roles_, data_;
     std::map<std::string, int> memo_;
@@ -522,7 +524,7 @@ std::optional<Model> Reasoner::solve(const std::optional<DLConcept>& instance) c
         if (instance) e.clause({e.holds_at(*instance, 0)});
         if (const int r = e.solver().solve(); r != 10) {
             // "no model of n individuals" is believed only with a checked proof (spec/lrat.hpp)
-            const auto proof = r == 20 ? lrat::certify(e.cnf()) : lrat::Check{false, 0, "the solver gave no answer"};
+            const auto proof = r == 20 ? e.proof().conclude(e.solver()) : lrat::Check{false, 0, "the solver gave no answer"};
             if (!proof.ok)
                 throw std::runtime_error("no model of " + std::to_string(n) + " individuals, but its proof does not check: " + proof.error);
             ++proofs_;

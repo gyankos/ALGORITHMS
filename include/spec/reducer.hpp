@@ -81,6 +81,7 @@ struct Options {
     unsigned float_bits = 64;     ///< a DOUBLE in machine mode: binary64 (or 32: binary32)
     unsigned threads = 2;
     bool ic3 = true;
+    double timeout = 60.0;        ///< machine mode: seconds for a decision, every engine and certificate (0: none)
     std::set<std::string> reals;  ///< variables that are floating point (machine mode: finite binary64)
 };
 
